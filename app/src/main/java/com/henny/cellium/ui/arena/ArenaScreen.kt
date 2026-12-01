@@ -1,9 +1,14 @@
 package com.henny.cellium.ui.arena
 
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -14,26 +19,44 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Code
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Forum
+import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PersonAdd
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.SelectAll
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -41,6 +64,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -52,6 +76,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -59,6 +84,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.henny.cellium.ai.ProviderCatalog
 import com.henny.cellium.data.BuiltInPersonas
+import com.henny.cellium.data.local.MessageEntity
 import com.henny.cellium.data.local.ProviderProfileEntity
 import com.henny.cellium.ui.chat.CelliumViewModel
 import com.henny.cellium.ui.chat.PersonaPickerSheet
@@ -66,6 +92,7 @@ import com.henny.cellium.ui.chat.ProviderSearchDropdownSheet
 import com.henny.cellium.ui.components.GlassCard
 import com.henny.cellium.ui.components.MarkdownMessageContent
 import com.henny.cellium.ui.components.VectorBadgeIcon
+import com.henny.cellium.ui.components.copyTextToClipboard
 import com.henny.cellium.ui.settings.ProviderEditDialog
 import com.henny.cellium.ui.theme.CelAmber
 import com.henny.cellium.ui.theme.CelEmeraldThought
@@ -76,8 +103,27 @@ import com.henny.cellium.ui.theme.CelTextPrimary
 import com.henny.cellium.ui.theme.CelTextSecondary
 import com.henny.cellium.ui.theme.JetBrainsMono
 import com.henny.cellium.ui.theme.LocalCelliumVisuals
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
+private val ARENA_SLOT_ACCENTS = listOf(
+    Color(0xFFA855F7), // A - Violet
+    Color(0xFF38BDF8), // B - Cyan
+    Color(0xFF10B981), // C - Emerald
+    Color(0xFFF59E0B), // D - Amber
+    Color(0xFFEC4899), // E - Pink
+    Color(0xFF6366F1), // F - Indigo
+    Color(0xFF14B8A6), // G - Teal
+    Color(0xFFF43F5E), // H - Rose
+)
+
+private fun slotAccent(slot: String, index: Int, primary: Color): Color {
+    if (index == 0 || slot == "A") return primary
+    return ARENA_SLOT_ACCENTS[index % ARENA_SLOT_ACCENTS.size]
+}
+
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun ArenaScreen(
     viewModel: CelliumViewModel,
@@ -90,6 +136,7 @@ fun ArenaScreen(
         onBack()
     }
 
+    val context = LocalContext.current
     val visuals = LocalCelliumVisuals.current
     val scope = rememberCoroutineScope()
     val ui by viewModel.uiState.collectAsStateWithLifecycle()
@@ -98,9 +145,48 @@ fun ArenaScreen(
     val listState = rememberLazyListState()
 
     var input by remember { mutableStateOf("") }
+    var showHamburgerMenu by remember { mutableStateOf(false) }
     var pickingProviderForSlot by remember { mutableStateOf<String?>(null) }
     var pickingPersonaForSlot by remember { mutableStateOf<String?>(null) }
     var configuringProviderForSlot by remember { mutableStateOf<Pair<String, ProviderProfileEntity>?>(null) }
+    var actionMessage by remember { mutableStateOf<MessageEntity?>(null) }
+    var selectTextMessage by remember { mutableStateOf<MessageEntity?>(null) }
+    var editingMessage by remember { mutableStateOf<MessageEntity?>(null) }
+    var exportNotice by remember { mutableStateOf<String?>(null) }
+
+    val exportJsonLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val payload = viewModel.arenaController.exportArenaJson()
+                val ok = withContext(Dispatchers.IO) {
+                    runCatching {
+                        context.contentResolver.openOutputStream(uri)?.use { os ->
+                            os.write(payload.toByteArray(Charsets.UTF_8))
+                        }
+                        true
+                    }.getOrDefault(false)
+                }
+                exportNotice = if (ok) "Exported Arena transcript as .JSON" else "Failed to write .JSON file."
+            }
+        }
+    }
+
+    val exportMdLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/markdown")) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val payload = viewModel.arenaController.exportArenaMarkdown()
+                val ok = withContext(Dispatchers.IO) {
+                    runCatching {
+                        context.contentResolver.openOutputStream(uri)?.use { os ->
+                            os.write(payload.toByteArray(Charsets.UTF_8))
+                        }
+                        true
+                    }.getOrDefault(false)
+                }
+                exportNotice = if (ok) "Exported Arena transcript as .MD" else "Failed to write .MD file."
+            }
+        }
+    }
 
     val starredModels = remember(prefs.starredModelsJson) {
         viewModel.prefsStore.decodeStarredModels(prefs.starredModelsJson)
@@ -115,25 +201,14 @@ fun ArenaScreen(
         if (count > 0) listState.animateScrollToItem(count - 1)
     }
 
-    val provAName = ui.providers.firstOrNull { it.id == arena.providerAId }?.name
-        ?: ProviderCatalog.byId(arena.providerAId)?.name ?: "Provider A"
-    val provBName = ui.providers.firstOrNull { it.id == arena.providerBId }?.name
-        ?: ProviderCatalog.byId(arena.providerBId)?.name ?: "Provider B"
-
     val allPersonas = ui.allPersonaSpecs
-    val personaA = allPersonas.firstOrNull { it.id == arena.personaAId }
-        ?: allPersonas.firstOrNull()
-        ?: BuiltInPersonas.ALL.first()
-    val personaB = allPersonas.firstOrNull { it.id == arena.personaBId }
-        ?: allPersonas.getOrNull(1)
-        ?: BuiltInPersonas.ALL.first()
 
     Column(
         modifier = Modifier
             .fillMaxSize()
             .windowInsetsPadding(WindowInsets.safeDrawing),
     ) {
-        // Header
+        // Header with SVG Hamburger Menu
         Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -145,16 +220,22 @@ fun ArenaScreen(
                 modifier = Modifier.weight(1f),
             ) {
                 IconButton(onClick = { viewModel.arenaController.pause(); onBack() }) {
-                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = CelTextPrimary)
+                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = visuals.textPrimary)
                 }
                 VectorBadgeIcon(iconKey = "forum", contentDescription = null, tint = Color(0xFF38BDF8), containerSize = 32.dp, iconSize = 18.dp)
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("Arena Mode · 2-AI Group Chat", style = MaterialTheme.typography.titleSmall, color = CelTextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(
+                        text = "Arena Mode · ${arena.participants.size}-AI Group Chat",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = visuals.textPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                     Text(
                         text = when {
                             arena.isRunning && arena.isPaused -> "Paused · Tap Resume or send a message"
                             arena.isRunning -> "Live · AI ${arena.activeSpeaker.ifBlank { arena.nextTurnSlot }} speaking"
-                            else -> "Pick 2 AIs, send a topic, chime in anytime"
+                            else -> "Long-press any bubble to edit, copy, or re-send"
                         },
                         style = MaterialTheme.typography.labelSmall,
                         color = CelLavender,
@@ -163,43 +244,110 @@ fun ArenaScreen(
                     )
                 }
             }
-            IconButton(
-                onClick = { viewModel.arenaController.startFreshArena() },
-                modifier = Modifier.testTag("arena_new_button"),
-            ) {
-                Icon(Icons.Rounded.Add, contentDescription = "New Arena", tint = CelLavender)
+
+            Box {
+                IconButton(
+                    onClick = {
+                        viewModel.soundEngine.playClick()
+                        showHamburgerMenu = true
+                    },
+                    modifier = Modifier.testTag("arena_hamburger_menu_button"),
+                ) {
+                    Icon(Icons.Rounded.Menu, contentDescription = "Arena Menu", tint = CelLavender)
+                }
+                DropdownMenu(
+                    expanded = showHamburgerMenu,
+                    onDismissRequest = { showHamburgerMenu = false },
+                ) {
+                    DropdownMenuItem(
+                        leadingIcon = { Icon(Icons.Rounded.Add, contentDescription = null, tint = visuals.primary) },
+                        text = { Text("New Arena") },
+                        onClick = {
+                            showHamburgerMenu = false
+                            viewModel.arenaController.startFreshArena()
+                        },
+                    )
+                    DropdownMenuItem(
+                        leadingIcon = { Icon(Icons.Rounded.PersonAdd, contentDescription = null, tint = Color(0xFF10B981)) },
+                        text = { Text("Add AI (${arena.participants.size}/8)") },
+                        enabled = arena.participants.size < 8,
+                        onClick = {
+                            showHamburgerMenu = false
+                            viewModel.arenaController.addParticipant()
+                        },
+                    )
+                    HorizontalDivider()
+                    DropdownMenuItem(
+                        leadingIcon = { Icon(Icons.Rounded.Code, contentDescription = null, tint = Color(0xFF38BDF8)) },
+                        text = { Text("Export as .JSON") },
+                        enabled = arena.messages.isNotEmpty(),
+                        onClick = {
+                            showHamburgerMenu = false
+                            exportJsonLauncher.launch("Cellium_Arena_${System.currentTimeMillis()}.json")
+                        },
+                    )
+                    DropdownMenuItem(
+                        leadingIcon = { Icon(Icons.Rounded.Description, contentDescription = null, tint = CelAmber) },
+                        text = { Text("Export as .MD") },
+                        enabled = arena.messages.isNotEmpty(),
+                        onClick = {
+                            showHamburgerMenu = false
+                            exportMdLauncher.launch("Cellium_Arena_${System.currentTimeMillis()}.md")
+                        },
+                    )
+                }
             }
         }
 
-        // Slot A & Slot B Picker Row
+        // Scrollable Multi-AI Participant Strip (2 to 8 competing AIs)
         Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 12.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            ArenaSlotCard(
-                slotLabel = "AI A",
-                accent = visuals.primary,
-                providerName = provAName,
-                modelName = arena.modelA,
-                personaName = personaA.name,
-                personaIconKey = personaA.iconKey,
-                isSpeaking = arena.activeSpeaker == "A",
-                onPickProvider = { pickingProviderForSlot = "A" },
-                onPickPersona = { pickingPersonaForSlot = "A" },
-                modifier = Modifier.weight(1f),
-            )
-            ArenaSlotCard(
-                slotLabel = "AI B",
-                accent = Color(0xFF38BDF8),
-                providerName = provBName,
-                modelName = arena.modelB,
-                personaName = personaB.name,
-                personaIconKey = personaB.iconKey,
-                isSpeaking = arena.activeSpeaker == "B",
-                onPickProvider = { pickingProviderForSlot = "B" },
-                onPickPersona = { pickingPersonaForSlot = "B" },
-                modifier = Modifier.weight(1f),
-            )
+            arena.participants.forEachIndexed { idx, participant ->
+                val provName = ui.providers.firstOrNull { it.id == participant.providerId }?.name
+                    ?: ProviderCatalog.byId(participant.providerId)?.name ?: "Provider ${participant.slot}"
+                val persona = allPersonas.firstOrNull { it.id == participant.personaId }
+                    ?: BuiltInPersonas.ALL[idx % BuiltInPersonas.ALL.size]
+                val accent = slotAccent(participant.slot, idx, visuals.primary)
+                ArenaSlotCard(
+                    slotLabel = "AI ${participant.slot}",
+                    accent = accent,
+                    providerName = provName,
+                    modelName = participant.modelName,
+                    personaName = persona.name,
+                    personaIconKey = persona.iconKey,
+                    isSpeaking = arena.activeSpeaker == participant.slot,
+                    canRemove = arena.participants.size > 2,
+                    onRemove = { viewModel.arenaController.removeParticipant(participant.slot) },
+                    onPickProvider = { pickingProviderForSlot = participant.slot },
+                    onPickPersona = { pickingPersonaForSlot = participant.slot },
+                    modifier = if (arena.participants.size == 2) Modifier.width(172.dp) else Modifier.width(162.dp),
+                )
+            }
+            if (arena.participants.size < 8) {
+                Surface(
+                    onClick = { viewModel.arenaController.addParticipant() },
+                    shape = RoundedCornerShape(14.dp),
+                    color = visuals.glassSurface,
+                    border = androidx.compose.foundation.BorderStroke(1.dp, visuals.subtleBorder),
+                    modifier = Modifier.height(74.dp),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 12.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center,
+                    ) {
+                        Icon(Icons.Rounded.PersonAdd, contentDescription = "Add AI", tint = CelLavender, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.height(2.dp))
+                        Text("Add AI", style = MaterialTheme.typography.labelSmall, color = visuals.textSecondary, maxLines = 1, softWrap = false)
+                    }
+                }
+            }
         }
 
         // Playback Controls Bar (Single-line buttons)
@@ -249,6 +397,25 @@ fun ArenaScreen(
             }
         }
 
+        exportNotice?.let { note ->
+            Surface(
+                color = CelEmeraldThought.copy(alpha = 0.16f),
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(note, style = MaterialTheme.typography.labelSmall, color = CelEmeraldThought, modifier = Modifier.weight(1f))
+                    IconButton(onClick = { exportNotice = null }, modifier = Modifier.size(22.dp)) {
+                        Icon(Icons.Rounded.Close, contentDescription = "Dismiss", tint = CelEmeraldThought, modifier = Modifier.size(14.dp))
+                    }
+                }
+            }
+        }
+
         arena.errorMessage?.let { err ->
             Text(
                 text = err,
@@ -268,12 +435,12 @@ fun ArenaScreen(
                 ) {
                     Icon(Icons.Rounded.Forum, contentDescription = null, tint = Color(0xFF38BDF8), modifier = Modifier.size(48.dp))
                     Spacer(Modifier.height(10.dp))
-                    Text("Start a 2-AI Group Chat", style = MaterialTheme.typography.titleMedium, color = CelTextPrimary)
+                    Text("Start a ${arena.participants.size}-AI Group Chat", style = MaterialTheme.typography.titleMedium, color = visuals.textPrimary)
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        text = "Send a topic below. AI A and AI B will debate, collaborate, or brainstorm turn-by-turn. Pause, resume, or jump into the chat anytime.",
+                        text = "Add up to 8 AIs, send a topic below, and watch them debate or collaborate turn-by-turn. Long-press any bubble to select text, edit in place, or edit & re-send.",
                         style = MaterialTheme.typography.bodySmall,
-                        color = CelTextSecondary,
+                        color = visuals.textSecondary,
                     )
                 }
             } else {
@@ -285,18 +452,22 @@ fun ArenaScreen(
                 ) {
                     items(arena.messages, key = { it.id }) { msg ->
                         val isUser = msg.role == "user"
-                        val isSlotB = msg.speakerLabel.startsWith("AI B")
-                        val accent = when {
-                            isUser -> CelEmeraldThought
-                            isSlotB -> Color(0xFF38BDF8)
-                            else -> visuals.primary
-                        }
+                        val slotLetter = Regex("""^AI\s+([A-Z0-9]+)""").find(msg.speakerLabel)?.groupValues?.getOrNull(1)
+                        val slotIdx = arena.participants.indexOfFirst { it.slot == slotLetter }.coerceAtLeast(0)
+                        val accent = if (isUser) CelEmeraldThought else slotAccent(slotLetter ?: "A", slotIdx, visuals.primary)
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(16.dp))
                                 .background(if (isUser) accent.copy(alpha = 0.16f) else visuals.glassSurface)
                                 .border(1.dp, accent.copy(alpha = 0.55f), RoundedCornerShape(16.dp))
+                                .combinedClickable(
+                                    onClick = {},
+                                    onLongClick = {
+                                        viewModel.soundEngine.playClick()
+                                        actionMessage = msg
+                                    },
+                                )
                                 .padding(12.dp),
                             verticalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
@@ -320,7 +491,7 @@ fun ArenaScreen(
                                     Text(
                                         text = msg.modelName.take(20),
                                         style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMono),
-                                        color = CelTextMuted,
+                                        color = visuals.textMuted,
                                         maxLines = 1,
                                         softWrap = false,
                                     )
@@ -335,7 +506,8 @@ fun ArenaScreen(
 
                     if (arena.activeSpeaker.isNotEmpty()) {
                         item(key = "arena_streaming") {
-                            val accent = if (arena.activeSpeaker == "B") Color(0xFF38BDF8) else visuals.primary
+                            val activeIdx = arena.participants.indexOfFirst { it.slot == arena.activeSpeaker }.coerceAtLeast(0)
+                            val accent = slotAccent(arena.activeSpeaker, activeIdx, visuals.primary)
                             GlassCard(highlighted = true, contentPadding = 12.dp, modifier = Modifier.fillMaxWidth()) {
                                 Text(
                                     text = "AI ${arena.activeSpeaker} is replying...",
@@ -397,28 +569,171 @@ fun ArenaScreen(
         }
     }
 
+    // Long-press Bubble Action Dialog
+    actionMessage?.let { msg ->
+        AlertDialog(
+            onDismissRequest = { actionMessage = null },
+            containerColor = Color(0xFF140D26),
+            title = {
+                Text(
+                    text = msg.speakerLabel.ifBlank { if (msg.role == "user") "You" else "AI" },
+                    color = CelTextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        onClick = {
+                            actionMessage = null
+                            selectTextMessage = msg
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Icon(Icons.Rounded.SelectAll, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.size(8.dp))
+                        Text("Select & Copy Text")
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            copyTextToClipboard(context, msg.content)
+                            actionMessage = null
+                            exportNotice = "Copied bubble text to clipboard."
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.size(8.dp))
+                        Text("Copy Entire Bubble")
+                    }
+                    Button(
+                        onClick = {
+                            actionMessage = null
+                            editingMessage = msg
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = visuals.primary),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Icon(Icons.Rounded.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.size(8.dp))
+                        Text("Edit / Edit & Re-send")
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = {
+                TextButton(onClick = { actionMessage = null }) { Text("Close") }
+            },
+        )
+    }
+
+    // Select Text Dialog
+    selectTextMessage?.let { msg ->
+        AlertDialog(
+            onDismissRequest = { selectTextMessage = null },
+            containerColor = Color(0xFF140D26),
+            title = { Text("Select Text · ${msg.speakerLabel.ifBlank { "Bubble" }}", color = CelTextPrimary) },
+            text = {
+                Column(
+                    modifier = Modifier.fillMaxWidth().heightIn(max = 340.dp).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    SelectionContainer {
+                        Text(msg.content, style = MaterialTheme.typography.bodyMedium, color = CelTextPrimary)
+                    }
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    copyTextToClipboard(context, msg.content)
+                    selectTextMessage = null
+                }) { Text("Copy All") }
+            },
+            dismissButton = {
+                TextButton(onClick = { selectTextMessage = null }) { Text("Done") }
+            },
+        )
+    }
+
+    // Edit Bubble / Edit & Re-send Dialog
+    editingMessage?.let { msg ->
+        var draft by remember(msg.id) { mutableStateOf(msg.content) }
+        AlertDialog(
+            onDismissRequest = { editingMessage = null },
+            containerColor = Color(0xFF140D26),
+            title = { Text("Edit ${msg.speakerLabel.ifBlank { "Message" }}", color = CelTextPrimary) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = draft,
+                        onValueChange = { draft = it },
+                        label = { Text("Bubble content") },
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 100.dp, max = 240.dp),
+                    )
+                    Text(
+                        text = "Save updates this bubble in place. Edit & Re-send deletes subsequent turns and lets the next AI respond to this edited bubble.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = CelTextMuted,
+                    )
+                }
+            },
+            confirmButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OutlinedButton(
+                        onClick = {
+                            viewModel.arenaController.editArenaMessage(msg, draft, resendAfter = false)
+                            editingMessage = null
+                        },
+                        enabled = draft.isNotBlank(),
+                    ) {
+                        Text("Save", maxLines = 1, softWrap = false)
+                    }
+                    Button(
+                        onClick = {
+                            viewModel.arenaController.editArenaMessage(msg, draft, resendAfter = true)
+                            editingMessage = null
+                        },
+                        enabled = draft.isNotBlank(),
+                        colors = ButtonDefaults.buttonColors(containerColor = visuals.primary),
+                    ) {
+                        Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(15.dp))
+                        Spacer(Modifier.size(4.dp))
+                        Text("Re-send", maxLines = 1, softWrap = false)
+                    }
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { editingMessage = null }) { Text("Cancel") }
+            },
+        )
+    }
+
     pickingProviderForSlot?.let { slot ->
+        val current = arena.participants.firstOrNull { it.slot == slot }
         ProviderSearchDropdownSheet(
             savedProviders = ui.providers,
-            activeProviderId = if (slot == "A") arena.providerAId else arena.providerBId,
+            activeProviderId = current?.providerId ?: arena.providerAId,
             onSelectCatalogProvider = { entry ->
                 viewModel.ensureCatalogProviderSaved(entry)
                 val saved = ui.providers.firstOrNull { it.id == entry.id }
                 val resolvedModel = saved?.selectedModel?.takeIf { it.isNotBlank() }
                     ?: entry.defaultModel.takeIf { it.isNotBlank() }
                     ?: ""
-                if (slot == "A") {
-                    viewModel.arenaController.updateSlotA(entry.id, resolvedModel, arena.personaAId)
-                } else {
-                    viewModel.arenaController.updateSlotB(entry.id, resolvedModel, arena.personaBId)
-                }
+                viewModel.arenaController.updateParticipant(
+                    slot = slot,
+                    providerId = entry.id,
+                    model = resolvedModel,
+                    personaId = current?.personaId ?: "default",
+                )
             },
             onSelectSavedProviderModel = { pid, model ->
-                if (slot == "A") {
-                    viewModel.arenaController.updateSlotA(pid, model, arena.personaAId)
-                } else {
-                    viewModel.arenaController.updateSlotB(pid, model, arena.personaBId)
-                }
+                viewModel.arenaController.updateParticipant(
+                    slot = slot,
+                    providerId = pid,
+                    model = model,
+                    personaId = current?.personaId ?: "default",
+                )
             },
             onFetchActiveModels = { viewModel.fetchLiveModels(it) },
             onOpenSettingsProviders = onOpenSettingsProviders,
@@ -433,17 +748,19 @@ fun ArenaScreen(
     }
 
     configuringProviderForSlot?.let { (slot, prov) ->
+        val current = arena.participants.firstOrNull { it.slot == slot }
         ProviderEditDialog(
             provider = prov,
             onDismiss = { configuringProviderForSlot = null },
             onSave = { updated ->
                 scope.launch {
                     viewModel.saveProviderProfile(updated)
-                    if (slot == "A") {
-                        viewModel.arenaController.updateSlotA(updated.id, updated.selectedModel, arena.personaAId)
-                    } else {
-                        viewModel.arenaController.updateSlotB(updated.id, updated.selectedModel, arena.personaBId)
-                    }
+                    viewModel.arenaController.updateParticipant(
+                        slot = slot,
+                        providerId = updated.id,
+                        model = updated.selectedModel,
+                        personaId = current?.personaId ?: "default",
+                    )
                 }
                 configuringProviderForSlot = null
             },
@@ -460,15 +777,17 @@ fun ArenaScreen(
     }
 
     pickingPersonaForSlot?.let { slot ->
+        val current = arena.participants.firstOrNull { it.slot == slot }
         PersonaPickerSheet(
-            activePersonaId = if (slot == "A") arena.personaAId else arena.personaBId,
+            activePersonaId = current?.personaId ?: arena.personaAId,
             customPersonas = ui.customPersonas,
             onSelect = { pid ->
-                if (slot == "A") {
-                    viewModel.arenaController.updateSlotA(arena.providerAId, arena.modelA, pid)
-                } else {
-                    viewModel.arenaController.updateSlotB(arena.providerBId, arena.modelB, pid)
-                }
+                viewModel.arenaController.updateParticipant(
+                    slot = slot,
+                    providerId = current?.providerId ?: arena.providerAId,
+                    model = current?.modelName ?: arena.modelA,
+                    personaId = pid,
+                )
             },
             onDismiss = { pickingPersonaForSlot = null },
         )
@@ -484,6 +803,8 @@ private fun ArenaSlotCard(
     personaName: String,
     personaIconKey: String,
     isSpeaking: Boolean,
+    canRemove: Boolean = false,
+    onRemove: () -> Unit = {},
     onPickProvider: () -> Unit,
     onPickPersona: () -> Unit,
     modifier: Modifier = Modifier,
@@ -500,16 +821,25 @@ private fun ArenaSlotCard(
         Row(
             modifier = Modifier.fillMaxWidth().clickable(onClick = onPickPersona),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
         ) {
             VectorBadgeIcon(iconKey = personaIconKey, contentDescription = null, tint = accent, containerSize = 22.dp, iconSize = 13.dp)
             Text(
                 text = "$slotLabel · $personaName",
                 style = MaterialTheme.typography.labelMedium,
-                color = CelTextPrimary,
+                color = visuals.textPrimary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
             )
+            if (canRemove) {
+                Icon(
+                    imageVector = Icons.Rounded.Close,
+                    contentDescription = "Remove $slotLabel",
+                    tint = visuals.textMuted,
+                    modifier = Modifier.size(15.dp).clickable(onClick = onRemove),
+                )
+            }
         }
         Surface(
             onClick = onPickProvider,
@@ -519,7 +849,7 @@ private fun ArenaSlotCard(
             val cleanModel = modelName.removePrefix("models/").substringAfterLast('/').ifBlank { "select model" }
             val shortProv = providerName.substringBefore(" (").trim()
             Text(
-                text = "${cleanModel.take(18)} · ${shortProv.take(12)}",
+                text = "${cleanModel.take(16)} · ${shortProv.take(10)}",
                 style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMono),
                 color = CelLavender,
                 maxLines = 1,

@@ -71,6 +71,8 @@ data class CelliumPreferences(
     val settingsVisitCountsJson: String = "{}",
 
     // Theme & Liquid Glass Visuals
+    val mainThemeMode: String = "cellium", // "cellium" (cosmic liquid glass) | "normal" (clean flat Gemini/Claude style)
+    val normalThemeTone: String = "system", // "system" | "dark" | "light"
     val themePresetId: String = "neon_violet",
     val customPrimaryHex: String = "#A855F7",
     val customWallpaperUri: String = "",
@@ -86,16 +88,26 @@ data class CelliumPreferences(
     val floatingIdlePeekEnabled: Boolean = true,
     val codeWordWrap: Boolean = true,
 
-    // Shizuku, Agent & Tools
+    // Shizuku, Agent, Assistant & Tools
     val shizukuAutoGuard: Boolean = true,
     val ramGuardThresholdMb: Int = 1536,
     val agentModeEnabled: Boolean = false,
+    val agentModeOnboardingSeen: Boolean = false,
     val agentAutoApproveSafe: Boolean = false,
     val agentWorkspacePath: String = "/sdcard/Documents/CelliumProjects",
     val agentWorkspacePrompted: Boolean = false,
     val webSearchAutoEnabled: Boolean = false,
     val notificationsEnabled: Boolean = true,
     val imageGenEnabled: Boolean = true,
+    val assistantAutoAttachScreenshot: Boolean = true,
+    val appIndexIntervalDays: Int = 7, // 1 = Daily, 7 = Weekly, 0 = Manual
+    val lastAppIndexMs: Long = 0L,
+    val appIndexCacheJson: String = "[]",
+
+    // Cloud Storage Tier, Exclusions & Owner Override
+    val cloudStorageTier: String = "free", // "free" | "cellium_plus"
+    val ownerUnlimitedStorage: Boolean = false,
+    val excludedSyncSessionIds: Set<String> = emptySet(),
 
     // Mood Engine, Retry & Providers UX
     val moodMethod: String = "inline_tag", // "inline_tag" (Method 1 default) or "background_ai" (Method 2)
@@ -202,6 +214,8 @@ class PreferencesStore(context: Context) {
         onboardingCompleted = bootCache.getBoolean("onboarding_completed", false),
         activeProviderId = bootCache.getString("active_provider_id", "preset_pollinations_free") ?: "preset_pollinations_free",
         themePresetId = bootCache.getString("theme_preset", "neon_violet") ?: "neon_violet",
+        mainThemeMode = bootCache.getString("main_theme_mode", "cellium") ?: "cellium",
+        normalThemeTone = bootCache.getString("normal_theme_tone", "system") ?: "system",
     )
 
     private object Keys {
@@ -212,6 +226,8 @@ class PreferencesStore(context: Context) {
         val AVATAR_GENDER = stringPreferencesKey("avatar_gender")
         val DEFAULT_PERSONA = stringPreferencesKey("default_persona")
         val ACTIVE_PROVIDER_ID = stringPreferencesKey("active_provider_id")
+        val MAIN_THEME_MODE = stringPreferencesKey("main_theme_mode")
+        val NORMAL_THEME_TONE = stringPreferencesKey("normal_theme_tone")
         val THEME_PRESET = stringPreferencesKey("theme_preset")
         val CUSTOM_PRIMARY_HEX = stringPreferencesKey("custom_primary_hex")
         val CUSTOM_WALLPAPER_URI = stringPreferencesKey("custom_wallpaper_uri")
@@ -227,11 +243,19 @@ class PreferencesStore(context: Context) {
         val SHIZUKU_AUTO_GUARD = booleanPreferencesKey("shizuku_auto_guard")
         val RAM_GUARD_THRESHOLD_MB = intPreferencesKey("ram_guard_threshold_mb")
         val AGENT_MODE = booleanPreferencesKey("agent_mode")
+        val AGENT_MODE_ONBOARDING_SEEN = booleanPreferencesKey("agent_mode_onboarding_seen")
         val AGENT_AUTO_APPROVE_SAFE = booleanPreferencesKey("agent_auto_approve_safe")
         val AGENT_WORKSPACE_PATH = stringPreferencesKey("agent_workspace_path")
         val AGENT_WORKSPACE_PROMPTED = booleanPreferencesKey("agent_workspace_prompted")
         val WEB_SEARCH_AUTO = booleanPreferencesKey("web_search_auto")
         val NOTIFICATIONS_ENABLED = booleanPreferencesKey("notifications_enabled")
+        val ASSISTANT_AUTO_SCREENSHOT = booleanPreferencesKey("assistant_auto_screenshot")
+        val APP_INDEX_INTERVAL_DAYS = intPreferencesKey("app_index_interval_days")
+        val LAST_APP_INDEX_MS = longPreferencesKey("last_app_index_ms")
+        val APP_INDEX_CACHE_JSON = stringPreferencesKey("app_index_cache_json")
+        val CLOUD_STORAGE_TIER = stringPreferencesKey("cloud_storage_tier")
+        val OWNER_UNLIMITED_STORAGE = booleanPreferencesKey("owner_unlimited_storage")
+        val EXCLUDED_SYNC_SESSION_IDS = stringSetPreferencesKey("excluded_sync_session_ids")
         val MOOD_METHOD = stringPreferencesKey("mood_method")
         val MAX_AUTO_RETRIES = intPreferencesKey("max_auto_retries")
         val HIDDEN_PROVIDER_IDS = stringSetPreferencesKey("hidden_provider_ids")
@@ -359,6 +383,8 @@ class PreferencesStore(context: Context) {
             settingsAdvancedMode = p[Keys.SETTINGS_ADVANCED_MODE] ?: false,
             showAvatarAnimName = p[Keys.SHOW_AVATAR_ANIM_NAME] ?: false,
             settingsVisitCountsJson = p[Keys.SETTINGS_VISIT_COUNTS_JSON] ?: "{}",
+            mainThemeMode = p[Keys.MAIN_THEME_MODE] ?: "cellium",
+            normalThemeTone = p[Keys.NORMAL_THEME_TONE] ?: "system",
             themePresetId = p[Keys.THEME_PRESET] ?: "neon_violet",
             customPrimaryHex = p[Keys.CUSTOM_PRIMARY_HEX] ?: "#A855F7",
             customWallpaperUri = p[Keys.CUSTOM_WALLPAPER_URI] ?: "",
@@ -376,12 +402,20 @@ class PreferencesStore(context: Context) {
             shizukuAutoGuard = p[Keys.SHIZUKU_AUTO_GUARD] ?: true,
             ramGuardThresholdMb = p[Keys.RAM_GUARD_THRESHOLD_MB] ?: 1536,
             agentModeEnabled = p[Keys.AGENT_MODE] ?: false,
+            agentModeOnboardingSeen = p[Keys.AGENT_MODE_ONBOARDING_SEEN] ?: false,
             agentAutoApproveSafe = p[Keys.AGENT_AUTO_APPROVE_SAFE] ?: false,
             agentWorkspacePath = p[Keys.AGENT_WORKSPACE_PATH] ?: "/sdcard/Documents/CelliumProjects",
             agentWorkspacePrompted = p[Keys.AGENT_WORKSPACE_PROMPTED] ?: false,
             webSearchAutoEnabled = p[Keys.WEB_SEARCH_AUTO] ?: false,
             notificationsEnabled = p[Keys.NOTIFICATIONS_ENABLED] ?: true,
             imageGenEnabled = p[Keys.IMAGE_GEN_ENABLED] ?: true,
+            assistantAutoAttachScreenshot = p[Keys.ASSISTANT_AUTO_SCREENSHOT] ?: true,
+            appIndexIntervalDays = (p[Keys.APP_INDEX_INTERVAL_DAYS] ?: 7).coerceIn(0, 30),
+            lastAppIndexMs = p[Keys.LAST_APP_INDEX_MS] ?: 0L,
+            appIndexCacheJson = p[Keys.APP_INDEX_CACHE_JSON] ?: "[]",
+            cloudStorageTier = p[Keys.CLOUD_STORAGE_TIER] ?: "free",
+            ownerUnlimitedStorage = p[Keys.OWNER_UNLIMITED_STORAGE] ?: false,
+            excludedSyncSessionIds = p[Keys.EXCLUDED_SYNC_SESSION_IDS] ?: emptySet(),
             moodMethod = p[Keys.MOOD_METHOD] ?: "inline_tag",
             maxAutoRetries = (p[Keys.MAX_AUTO_RETRIES] ?: 10).coerceIn(0, 15),
             hiddenProviderIds = p[Keys.HIDDEN_PROVIDER_IDS] ?: emptySet(),
@@ -515,17 +549,75 @@ class PreferencesStore(context: Context) {
         }
     }
     suspend fun markPersonasSeeded() { dataStore.edit { it[Keys.PERSONAS_SEEDED] = true } }
-    suspend fun updateAvatarGender(gender: String) { dataStore.edit { it[Keys.AVATAR_GENDER] = gender } }
-    suspend fun updateDefaultPersona(id: String) { dataStore.edit { it[Keys.DEFAULT_PERSONA] = id } }
+    suspend fun updateAvatarGender(gender: String) {
+        dataStore.edit {
+            it[Keys.AVATAR_GENDER] = gender
+            it[Keys.PREFS_UPDATED_AT_MS] = System.currentTimeMillis()
+        }
+    }
+    suspend fun updateDefaultPersona(id: String) {
+        dataStore.edit {
+            it[Keys.DEFAULT_PERSONA] = id
+            it[Keys.PREFS_UPDATED_AT_MS] = System.currentTimeMillis()
+        }
+    }
     suspend fun updateActiveProviderId(id: String) {
         bootCache.edit().putString("active_provider_id", id).apply()
         dataStore.edit { it[Keys.ACTIVE_PROVIDER_ID] = id }
+    }
+    suspend fun updateMainThemeMode(mode: String, normalTone: String? = null) {
+        val safeMode = if (mode == "normal") "normal" else "cellium"
+        bootCache.edit().putString("main_theme_mode", safeMode).apply()
+        if (normalTone != null) bootCache.edit().putString("normal_theme_tone", normalTone).apply()
+        dataStore.edit {
+            it[Keys.MAIN_THEME_MODE] = safeMode
+            if (normalTone != null) it[Keys.NORMAL_THEME_TONE] = normalTone
+            it[Keys.PREFS_UPDATED_AT_MS] = System.currentTimeMillis()
+        }
     }
     suspend fun updateThemePreset(id: String) {
         bootCache.edit().putString("theme_preset", id).apply()
         dataStore.edit {
             it[Keys.THEME_PRESET] = id
             it[Keys.PREFS_UPDATED_AT_MS] = System.currentTimeMillis()
+        }
+    }
+    suspend fun updateAssistantAutoScreenshot(enabled: Boolean) {
+        dataStore.edit {
+            it[Keys.ASSISTANT_AUTO_SCREENSHOT] = enabled
+            it[Keys.PREFS_UPDATED_AT_MS] = System.currentTimeMillis()
+        }
+    }
+    suspend fun updateAppIndexSettings(intervalDays: Int) {
+        dataStore.edit { it[Keys.APP_INDEX_INTERVAL_DAYS] = intervalDays.coerceIn(0, 30) }
+    }
+    suspend fun saveAppIndexCache(jsonString: String, scannedAtMs: Long) {
+        dataStore.edit {
+            it[Keys.APP_INDEX_CACHE_JSON] = jsonString
+            it[Keys.LAST_APP_INDEX_MS] = scannedAtMs
+        }
+    }
+    suspend fun markAgentModeOnboardingSeen() {
+        dataStore.edit { it[Keys.AGENT_MODE_ONBOARDING_SEEN] = true }
+    }
+    suspend fun updateCloudStorageTier(tier: String) {
+        dataStore.edit {
+            it[Keys.CLOUD_STORAGE_TIER] = tier
+            it[Keys.PREFS_UPDATED_AT_MS] = System.currentTimeMillis()
+        }
+    }
+    suspend fun updateOwnerUnlimitedStorage(enabled: Boolean) {
+        dataStore.edit {
+            it[Keys.OWNER_UNLIMITED_STORAGE] = enabled
+            it[Keys.PREFS_UPDATED_AT_MS] = System.currentTimeMillis()
+        }
+    }
+    suspend fun toggleExcludedSyncSession(sessionId: String, excluded: Boolean) {
+        dataStore.edit { prefs ->
+            val next = (prefs[Keys.EXCLUDED_SYNC_SESSION_IDS] ?: emptySet()).toMutableSet()
+            if (excluded) next.add(sessionId) else next.remove(sessionId)
+            prefs[Keys.EXCLUDED_SYNC_SESSION_IDS] = next
+            prefs[Keys.PREFS_UPDATED_AT_MS] = System.currentTimeMillis()
         }
     }
     suspend fun updateCustomPrimaryHex(hex: String) {
@@ -869,6 +961,11 @@ class PreferencesStore(context: Context) {
         arenaPersonaB: String? = null,
         maxAutoRetries: Int? = null,
         codeWordWrap: Boolean? = null,
+        mainThemeMode: String? = null,
+        normalThemeTone: String? = null,
+        assistantAutoAttachScreenshot: Boolean? = null,
+        cloudStorageTier: String? = null,
+        excludedSyncSessionIds: Set<String>? = null,
         remoteUpdatedAtMs: Long? = null,
     ) {
         if (!activeProviderId.isNullOrBlank()) {
@@ -877,10 +974,18 @@ class PreferencesStore(context: Context) {
         if (!themePresetId.isNullOrBlank()) {
             bootCache.edit().putString("theme_preset", themePresetId).apply()
         }
+        if (!mainThemeMode.isNullOrBlank()) {
+            bootCache.edit().putString("main_theme_mode", mainThemeMode).apply()
+        }
+        if (!normalThemeTone.isNullOrBlank()) {
+            bootCache.edit().putString("normal_theme_tone", normalThemeTone).apply()
+        }
         dataStore.edit { p ->
             if (!activeProviderId.isNullOrBlank()) p[Keys.ACTIVE_PROVIDER_ID] = activeProviderId
             if (!defaultPersonaId.isNullOrBlank()) p[Keys.DEFAULT_PERSONA] = defaultPersonaId
             if (!themePresetId.isNullOrBlank()) p[Keys.THEME_PRESET] = themePresetId
+            if (!mainThemeMode.isNullOrBlank()) p[Keys.MAIN_THEME_MODE] = mainThemeMode
+            if (!normalThemeTone.isNullOrBlank()) p[Keys.NORMAL_THEME_TONE] = normalThemeTone
             if (!customPrimaryHex.isNullOrBlank()) p[Keys.CUSTOM_PRIMARY_HEX] = customPrimaryHex
             if (!avatarGender.isNullOrBlank()) p[Keys.AVATAR_GENDER] = avatarGender
             if (!imagineProvider.isNullOrBlank()) p[Keys.IMAGINE_PROVIDER] = imagineProvider
@@ -915,6 +1020,9 @@ class PreferencesStore(context: Context) {
             if (!arenaPersonaB.isNullOrBlank()) p[Keys.ARENA_PERSONA_B] = arenaPersonaB
             if (maxAutoRetries != null) p[Keys.MAX_AUTO_RETRIES] = maxAutoRetries.coerceIn(0, 15)
             if (codeWordWrap != null) p[Keys.CODE_WORD_WRAP] = codeWordWrap
+            if (assistantAutoAttachScreenshot != null) p[Keys.ASSISTANT_AUTO_SCREENSHOT] = assistantAutoAttachScreenshot
+            if (!cloudStorageTier.isNullOrBlank()) p[Keys.CLOUD_STORAGE_TIER] = cloudStorageTier
+            if (excludedSyncSessionIds != null) p[Keys.EXCLUDED_SYNC_SESSION_IDS] = excludedSyncSessionIds
             if (remoteUpdatedAtMs != null && remoteUpdatedAtMs > 0L) p[Keys.PREFS_UPDATED_AT_MS] = remoteUpdatedAtMs
         }
     }

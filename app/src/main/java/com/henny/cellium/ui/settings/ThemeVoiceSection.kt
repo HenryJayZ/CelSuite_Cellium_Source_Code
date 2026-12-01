@@ -93,6 +93,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.henny.cellium.assistant.CelliumVoiceInteractionService
 import com.henny.cellium.assistant.FloatingCelOverlayService
+import com.henny.cellium.assistant.InstalledAppIndexer
 import com.henny.cellium.assistant.WakeWordService
 import com.henny.cellium.core.CelliumPreferences
 import com.henny.cellium.core.CelliumSoundEngine
@@ -176,8 +177,62 @@ fun ThemeWallpaperStudioCard(
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Icon(Icons.Rounded.Palette, contentDescription = null, tint = visuals.primary)
             Column {
-                Text("Theme, Wallpaper & Liquid Glass", style = MaterialTheme.typography.titleMedium, color = CelTextPrimary)
-                Text("6 presets + custom accent hex + glass controls", style = MaterialTheme.typography.labelSmall, color = CelTextSecondary)
+                Text("Theme, Wallpaper & Liquid Glass", style = MaterialTheme.typography.titleMedium, color = visuals.textPrimary)
+                Text("Dual main themes (Cellium vs Normal), 6 presets & glass controls", style = MaterialTheme.typography.labelSmall, color = visuals.textSecondary)
+            }
+        }
+
+        Spacer(Modifier.height(10.dp))
+
+        // Main App Theme Mode: Cellium (Liquid Glass) vs Normal (Clean Minimal Gemini/Claude style) (#14)
+        Text("Main App Style", style = MaterialTheme.typography.labelSmall, color = visuals.primary)
+        Spacer(Modifier.height(4.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            FilterChip(
+                selected = prefs.mainThemeMode != "normal",
+                onClick = {
+                    viewModel.soundEngine.playToggle(true)
+                    scope.launch {
+                        viewModel.prefsStore.updateMainThemeMode("cellium", prefs.normalThemeTone)
+                        viewModel.notifyPrefsChangedForSync()
+                    }
+                },
+                label = { Text("Cellium (Liquid Glass)", maxLines = 1, softWrap = false) },
+                modifier = Modifier.weight(1f),
+            )
+            FilterChip(
+                selected = prefs.mainThemeMode == "normal",
+                onClick = {
+                    viewModel.soundEngine.playToggle(true)
+                    scope.launch {
+                        viewModel.prefsStore.updateMainThemeMode("normal", prefs.normalThemeTone)
+                        viewModel.notifyPrefsChangedForSync()
+                    }
+                },
+                label = { Text("Normal (Clean Flat)", maxLines = 1, softWrap = false) },
+                modifier = Modifier.weight(1f),
+            )
+        }
+
+        if (prefs.mainThemeMode == "normal") {
+            Spacer(Modifier.height(6.dp))
+            Text("Normal Theme Tone", style = MaterialTheme.typography.labelSmall, color = visuals.textSecondary)
+            Spacer(Modifier.height(4.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                listOf("system" to "Follow System", "dark" to "Dark", "light" to "Light").forEach { (toneId, toneLabel) ->
+                    FilterChip(
+                        selected = prefs.normalThemeTone == toneId,
+                        onClick = {
+                            viewModel.soundEngine.playClick()
+                            scope.launch {
+                                viewModel.prefsStore.updateMainThemeMode("normal", toneId)
+                                viewModel.notifyPrefsChangedForSync()
+                            }
+                        },
+                        label = { Text(toneLabel, maxLines = 1, softWrap = false) },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
             }
         }
 
@@ -1057,286 +1112,6 @@ fun VoiceAndAudioLabCard(
             )
         }
 
-        // 2. Cel Start-up Sound Studio (22 Gentle Presets + Persistent Shuffle + Per-Preset Exclude/Include + Custom Audio) (#10)
-        GlassCard(shape = RoundedCornerShape(22.dp)) {
-            val visiblePresets = remember(prefs.deletedStartupSoundIds) {
-                CelliumSoundEngine.STARTUP_SOUND_PRESETS.filter { it.id !in prefs.deletedStartupSoundIds }
-            }
-            val includedInShuffleCount = remember(visiblePresets, prefs.startupSoundExcludedIds) {
-                visiblePresets.count { it.id !in prefs.startupSoundExcludedIds }
-            }
-            val activeStartupLabel = if (prefs.startupSoundShuffleEnabled) {
-                "Shuffle Mode ($includedInShuffleCount active)"
-            } else if (prefs.startupSoundId == "custom" && prefs.startupSoundCustomPath.isNotBlank()) {
-                "Custom Audio File"
-            } else {
-                CelliumSoundEngine.findStartupPreset(prefs.startupSoundId).label
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.weight(1f),
-                ) {
-                    Icon(Icons.Rounded.MusicNote, contentDescription = null, tint = visuals.primary)
-                    Column {
-                        Text("Cel Start-up Sound Studio", style = MaterialTheme.typography.titleMedium, color = CelTextPrimary)
-                        Text(
-                            text = "Active: $activeStartupLabel · ${visiblePresets.size}/22 presets · ${"%.1f".format(startupCacheBytes / 1024f)} KB cache",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = CelTextSecondary,
-                        )
-                    }
-                }
-            }
-
-            Spacer(Modifier.height(8.dp))
-
-            SettingSwitchRow("Shuffle Start-up Sound on Every Summon", prefs.startupSoundShuffleEnabled) { enabled ->
-                viewModel.soundEngine.startupSoundShuffleEnabled = enabled
-                viewModel.soundEngine.startupSoundExcludedIds = prefs.startupSoundExcludedIds
-                scope.launch {
-                    viewModel.prefsStore.updateStartupSoundShuffle(enabled = enabled)
-                    viewModel.notifyPrefsChangedForSync()
-                }
-                if (enabled) {
-                    viewModel.soundEngine.playAssistantSummon()
-                    viewModel.showSettingsFeedback("Start-up sound shuffle ON ($includedInShuffleCount chimes in rotation).")
-                } else {
-                    viewModel.showSettingsFeedback("Start-up sound shuffle OFF.")
-                }
-            }
-            Text(
-                text = "Tap the red minus button on any sound to exclude it from shuffle rotation (grayed out), or tap green plus to include it again.",
-                style = MaterialTheme.typography.labelSmall,
-                color = CelTextMuted,
-            )
-
-            Spacer(Modifier.height(8.dp))
-
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                OutlinedButton(
-                    onClick = {
-                        val activePool = visiblePresets.filter { it.id !in prefs.startupSoundExcludedIds }.ifEmpty { visiblePresets }
-                        val pool = activePool.filter { it.id != prefs.startupSoundId }.ifEmpty { activePool }
-                        val picked = pool.randomOrNull() ?: return@OutlinedButton
-                        viewModel.soundEngine.startupSoundId = picked.id
-                        viewModel.soundEngine.playAssistantSummon(picked.id)
-                        scope.launch {
-                            viewModel.prefsStore.updateStartupSound(picked.id)
-                            viewModel.notifyPrefsChangedForSync()
-                            startupCacheBytes = viewModel.soundEngine.getStartupCacheBytes()
-                            viewModel.showSettingsFeedback("Picked start-up sound: ${picked.label}")
-                        }
-                    },
-                    shape = RoundedCornerShape(10.dp),
-                    modifier = Modifier.weight(1f),
-                ) {
-                    Icon(Icons.Rounded.Shuffle, contentDescription = null, modifier = Modifier.size(15.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("Roll One Now", maxLines = 1, softWrap = false)
-                }
-                OutlinedButton(
-                    onClick = { customStartupAudioPicker.launch(arrayOf("audio/*")) },
-                    shape = RoundedCornerShape(10.dp),
-                    modifier = Modifier.weight(1f),
-                ) {
-                    Icon(Icons.Rounded.AudioFile, contentDescription = null, modifier = Modifier.size(15.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("Upload Audio", maxLines = 1, softWrap = false)
-                }
-            }
-
-            if (prefs.deletedStartupSoundIds.isNotEmpty() || prefs.startupSoundExcludedIds.isNotEmpty()) {
-                Spacer(Modifier.height(6.dp))
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (prefs.startupSoundExcludedIds.isNotEmpty()) {
-                        TextButton(
-                            onClick = {
-                                viewModel.soundEngine.startupSoundExcludedIds = emptySet()
-                                scope.launch {
-                                    viewModel.prefsStore.updateStartupSoundShuffle(
-                                        enabled = prefs.startupSoundShuffleEnabled,
-                                        excludedIds = emptySet(),
-                                    )
-                                    viewModel.notifyPrefsChangedForSync()
-                                    viewModel.showSettingsFeedback("Re-included all excluded sounds in shuffle.")
-                                }
-                            },
-                        ) {
-                            Icon(Icons.Rounded.AddCircleOutline, contentDescription = null, tint = CelEmeraldThought, modifier = Modifier.size(15.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("Re-Include All (${prefs.startupSoundExcludedIds.size} excluded)")
-                        }
-                    }
-                    if (prefs.deletedStartupSoundIds.isNotEmpty()) {
-                        TextButton(
-                            onClick = {
-                                scope.launch {
-                                    viewModel.prefsStore.updateDeletedStartupSounds(emptySet())
-                                    viewModel.showSettingsFeedback("Restored all 22 start-up sound presets.")
-                                }
-                            },
-                        ) {
-                            Icon(Icons.Rounded.Restore, contentDescription = null, modifier = Modifier.size(15.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("Restore Deleted (${prefs.deletedStartupSoundIds.size})")
-                        }
-                    }
-                }
-            }
-
-            Spacer(Modifier.height(6.dp))
-
-            LazyColumn(
-                modifier = Modifier.fillMaxWidth().heightIn(max = 228.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                if (prefs.startupSoundCustomPath.isNotBlank() && File(prefs.startupSoundCustomPath).exists()) {
-                    item(key = "startup_custom") {
-                        val sel = prefs.startupSoundId == "custom"
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(if (sel) visuals.primary.copy(alpha = 0.22f) else CelTerminalBg)
-                                .clickable {
-                                    viewModel.soundEngine.startupSoundId = "custom"
-                                    viewModel.soundEngine.startupSoundCustomPath = prefs.startupSoundCustomPath
-                                    viewModel.soundEngine.playAssistantSummon("custom", prefs.startupSoundCustomPath)
-                                    scope.launch { viewModel.prefsStore.updateStartupSound("custom", prefs.startupSoundCustomPath) }
-                                }
-                                .padding(horizontal = 10.dp, vertical = 7.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text("Custom Uploaded Audio", style = MaterialTheme.typography.labelMedium, color = CelEmeraldThought)
-                                Text("Saved locally in app storage", style = MaterialTheme.typography.labelSmall, color = CelTextSecondary)
-                            }
-                            if (sel) Icon(Icons.Rounded.Check, contentDescription = null, tint = visuals.primary, modifier = Modifier.size(16.dp))
-                            IconButton(
-                                onClick = {
-                                    runCatching { File(prefs.startupSoundCustomPath).delete() }
-                                    val fallback = visiblePresets.firstOrNull()?.id ?: "soft_celesta"
-                                    scope.launch {
-                                        viewModel.prefsStore.updateStartupSound(fallback, customPath = "")
-                                        viewModel.showSettingsFeedback("Deleted custom start-up audio.")
-                                    }
-                                },
-                                modifier = Modifier.size(30.dp),
-                            ) {
-                                Icon(Icons.Rounded.Delete, contentDescription = "Delete custom audio", tint = CelDangerRed, modifier = Modifier.size(16.dp))
-                            }
-                        }
-                    }
-                }
-
-                items(visiblePresets, key = { it.id }) { preset ->
-                    val sel = prefs.startupSoundId == preset.id
-                    val isExcluded = preset.id in prefs.startupSoundExcludedIds
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(if (sel && !isExcluded) visuals.primary.copy(alpha = 0.22f) else CelTerminalBg)
-                            .clickable {
-                                viewModel.soundEngine.startupSoundId = preset.id
-                                viewModel.soundEngine.playAssistantSummon(preset.id)
-                                scope.launch {
-                                    viewModel.prefsStore.updateStartupSound(preset.id)
-                                    viewModel.notifyPrefsChangedForSync()
-                                    startupCacheBytes = viewModel.soundEngine.getStartupCacheBytes()
-                                }
-                            }
-                            .padding(horizontal = 10.dp, vertical = 7.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .weight(1f)
-                                .alpha(if (isExcluded) 0.42f else 1f),
-                        ) {
-                            Text(
-                                text = preset.label,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = if (isExcluded) CelTextMuted else CelTextPrimary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Text(
-                                text = if (isExcluded) "Excluded from shuffle" else preset.vibe,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = if (isExcluded) CelDangerRed.copy(alpha = 0.8f) else CelTextSecondary,
-                                maxLines = 1,
-                            )
-                        }
-                        if (sel && !isExcluded) {
-                            Icon(Icons.Rounded.Check, contentDescription = null, tint = visuals.primary, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(4.dp))
-                        }
-                        // Red minus = exclude from shuffle; Green plus = re-include in shuffle
-                        IconButton(
-                            onClick = {
-                                val nextExcluded = if (isExcluded) {
-                                    prefs.startupSoundExcludedIds - preset.id
-                                } else {
-                                    prefs.startupSoundExcludedIds + preset.id
-                                }
-                                viewModel.soundEngine.startupSoundExcludedIds = nextExcluded
-                                scope.launch {
-                                    viewModel.prefsStore.updateStartupSoundShuffle(
-                                        enabled = prefs.startupSoundShuffleEnabled,
-                                        excludedIds = nextExcluded,
-                                    )
-                                    viewModel.notifyPrefsChangedForSync()
-                                    viewModel.showSettingsFeedback(
-                                        if (isExcluded) "Included '${preset.label}' in shuffle."
-                                        else "Excluded '${preset.label}' from shuffle."
-                                    )
-                                }
-                            },
-                            modifier = Modifier.size(30.dp),
-                        ) {
-                            Icon(
-                                imageVector = if (isExcluded) Icons.Rounded.AddCircleOutline else Icons.Rounded.RemoveCircleOutline,
-                                contentDescription = if (isExcluded) "Include in shuffle" else "Exclude from shuffle",
-                                tint = if (isExcluded) CelEmeraldThought else CelDangerRed,
-                                modifier = Modifier.size(18.dp),
-                            )
-                        }
-                        if (visiblePresets.size > 1) {
-                            IconButton(
-                                onClick = {
-                                    val freed = viewModel.soundEngine.deleteStartupPresetCache(preset.id)
-                                    val nextDeleted = prefs.deletedStartupSoundIds + preset.id
-                                    scope.launch {
-                                        viewModel.prefsStore.updateDeletedStartupSounds(nextDeleted)
-                                        if (prefs.startupSoundId == preset.id) {
-                                            val nextFallback = visiblePresets.firstOrNull { it.id != preset.id }?.id ?: "soft_celesta"
-                                            viewModel.prefsStore.updateStartupSound(nextFallback)
-                                        }
-                                        startupCacheBytes = viewModel.soundEngine.getStartupCacheBytes()
-                                        val freedKb = "%.1f".format(freed / 1024f)
-                                        viewModel.showSettingsFeedback("Deleted '${preset.label}' (freed $freedKb KB).")
-                                    }
-                                },
-                                modifier = Modifier.size(28.dp),
-                            ) {
-                                Icon(Icons.Rounded.Delete, contentDescription = "Delete preset", tint = CelTextMuted, modifier = Modifier.size(15.dp))
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
         // 3. Speech-to-Text (STT) Engine Selector
         GlassCard(shape = RoundedCornerShape(22.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1860,7 +1635,7 @@ fun VoiceAndAudioLabCard(
             }
 
             Spacer(Modifier.height(6.dp))
-            Text("SFX Volume: ${(sfxVolDraft * 100).toInt()}%", style = MaterialTheme.typography.labelSmall, color = CelTextSecondary)
+            Text("SFX Volume: ${(sfxVolDraft * 100).toInt()}%", style = MaterialTheme.typography.labelSmall, color = visuals.textSecondary)
             Slider(
                 value = sfxVolDraft,
                 onValueChange = { sfxVolDraft = it },
@@ -1873,14 +1648,112 @@ fun VoiceAndAudioLabCard(
                 valueRange = 0f..1f,
             )
         }
+    }
+}
 
-        // 5. Default Android Assistant & "Okay Cel" Wake Word Engine (#5)
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun AssistantAndWakeWordCard(
+    prefs: CelliumPreferences,
+    viewModel: CelliumViewModel,
+) {
+    val visuals = LocalCelliumVisuals.current
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
+    var wakeUiSensDraft by remember(prefs.wakeWordSensitivity) {
+        mutableFloatStateOf((1f - prefs.wakeWordSensitivity.coerceIn(0.05f, 0.90f)).coerceIn(0.10f, 0.95f))
+    }
+    var startupCacheBytes by remember(prefs.deletedStartupSoundIds, prefs.startupSoundId) {
+        mutableStateOf(viewModel.soundEngine.getStartupCacheBytes())
+    }
+    var indexedAppCount by remember(prefs.lastAppIndexMs) {
+        mutableIntStateOf(InstalledAppIndexer.loadFromJsonIfNeeded(prefs.appIndexCacheJson).size)
+    }
+    var scanningApps by remember { mutableStateOf(false) }
+
+    val liveWakeScore by WakeWordService.liveScore.collectAsStateWithLifecycle()
+    val wakeRunning by WakeWordService.isRunning.collectAsStateWithLifecycle()
+    val wakeMicActive by WakeWordService.micActive.collectAsStateWithLifecycle()
+    val isDefaultAssistantBound by CelliumVoiceInteractionService.isBoundFlow.collectAsStateWithLifecycle()
+
+    val assistantRoleLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) {
+        if (CelliumVoiceInteractionService.isBoundAsDefaultAssistant()) {
+            viewModel.showSettingsFeedback("Cel.Cellium is now your Default Assistant (zero-notification wake word ready).")
+        }
+    }
+
+    val wakeMicLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) {
+            scope.launch { viewModel.prefsStore.updateWakeWordSettings(enabled = true) }
+            WakeWordService.start(context)
+            viewModel.showSettingsFeedback("Okay Cel wake word listening active.")
+        } else {
+            viewModel.showSettingsFeedback("Microphone permission required for Okay Cel wake word.", isError = true)
+        }
+    }
+
+    val customTflitePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val savedPath = withContext(Dispatchers.IO) {
+                    runCatching {
+                        val dest = File(context.filesDir, "wakeword_custom.tflite")
+                        context.contentResolver.openInputStream(uri)?.use { input ->
+                            FileOutputStream(dest).use { output -> input.copyTo(output) }
+                        }
+                        dest.absolutePath
+                    }.getOrNull()
+                }
+                if (savedPath != null) {
+                    viewModel.prefsStore.updateWakeWordSettings(enabled = prefs.wakeWordEnabled, customPath = savedPath)
+                    if (prefs.wakeWordEnabled) {
+                        WakeWordService.stop(context)
+                        WakeWordService.start(context)
+                    }
+                    viewModel.showSettingsFeedback("Custom wake word .tflite imported.")
+                } else {
+                    viewModel.showSettingsFeedback("Failed to import custom .tflite file.", isError = true)
+                }
+            }
+        }
+    }
+
+    val customStartupAudioPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val savedPath = withContext(Dispatchers.IO) {
+                    runCatching {
+                        val dest = File(context.filesDir, "custom_startup_audio")
+                        context.contentResolver.openInputStream(uri)?.use { input ->
+                            FileOutputStream(dest).use { output -> input.copyTo(output) }
+                        }
+                        dest.absolutePath
+                    }.getOrNull()
+                }
+                if (savedPath != null) {
+                    viewModel.prefsStore.updateStartupSound("custom", customPath = savedPath)
+                    viewModel.soundEngine.startupSoundId = "custom"
+                    viewModel.soundEngine.startupSoundCustomPath = savedPath
+                    viewModel.soundEngine.playAssistantSummon("custom", savedPath)
+                    viewModel.showSettingsFeedback("Custom Start-up sound uploaded & selected.")
+                } else {
+                    viewModel.showSettingsFeedback("Could not import custom audio file.", isError = true)
+                }
+            }
+        }
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        // 1. Default Android Assistant & "Okay Cel" Wake Word Engine
         GlassCard(highlighted = prefs.wakeWordEnabled, shape = RoundedCornerShape(22.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Icon(Icons.Rounded.Assistant, contentDescription = null, tint = visuals.primary)
                 Column {
-                    Text("Default Android Assistant & Wake Word", style = MaterialTheme.typography.titleMedium, color = CelTextPrimary)
-                    Text("Summon Cel from Power/Home hold or say \"Okay Cel\"", style = MaterialTheme.typography.labelSmall, color = CelTextSecondary)
+                    Text("Default Android Assistant & Wake Word", style = MaterialTheme.typography.titleMedium, color = visuals.textPrimary)
+                    Text("Summon Cel from Power/Home hold or say \"Okay Cel\"", style = MaterialTheme.typography.labelSmall, color = visuals.textSecondary)
                 }
             }
             Spacer(Modifier.height(10.dp))
@@ -1921,20 +1794,28 @@ fun VoiceAndAudioLabCard(
             ) {
                 OutlinedButton(
                     onClick = {
-                        var launched = false
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                            val rm = context.getSystemService(RoleManager::class.java)
-                            if (rm != null && rm.isRoleAvailable(RoleManager.ROLE_ASSISTANT) && !rm.isRoleHeld(RoleManager.ROLE_ASSISTANT)) {
-                                runCatching {
-                                    assistantRoleLauncher.launch(rm.createRequestRoleIntent(RoleManager.ROLE_ASSISTANT))
-                                    launched = true
+                        viewModel.soundEngine.playClick()
+                        // Fix #2: Always open Android's Digital Assistant picker directly (works on Samsung One UI & Android 14-16)
+                        val openedVoiceSettings = runCatching {
+                            context.startActivity(
+                                Intent(Settings.ACTION_VOICE_INPUT_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            )
+                            true
+                        }.getOrDefault(false)
+                        if (!openedVoiceSettings) {
+                            val openedDefaultApps = runCatching {
+                                context.startActivity(
+                                    Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                )
+                                true
+                            }.getOrDefault(false)
+                            if (!openedDefaultApps && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                                val rm = context.getSystemService(RoleManager::class.java)
+                                if (rm != null && rm.isRoleAvailable(RoleManager.ROLE_ASSISTANT)) {
+                                    runCatching {
+                                        assistantRoleLauncher.launch(rm.createRequestRoleIntent(RoleManager.ROLE_ASSISTANT))
+                                    }
                                 }
-                            }
-                        }
-                        if (!launched) {
-                            val intent = Intent(Settings.ACTION_VOICE_INPUT_SETTINGS)
-                            runCatching { context.startActivity(intent) }.onFailure {
-                                runCatching { context.startActivity(Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS)) }
                             }
                         }
                     },
@@ -1953,6 +1834,7 @@ fun VoiceAndAudioLabCard(
 
                 OutlinedButton(
                     onClick = {
+                        viewModel.soundEngine.playClick()
                         val summoned = CelliumVoiceInteractionService.requestShowSession()
                         if (!summoned) {
                             viewModel.showSettingsFeedback(
@@ -1966,6 +1848,20 @@ fun VoiceAndAudioLabCard(
                     Text("Test Summon", maxLines = 1, softWrap = false)
                 }
             }
+
+            Spacer(Modifier.height(10.dp))
+            SettingSwitchRow("Auto-attach screenshot in Popup Assistant", prefs.assistantAutoAttachScreenshot) { enabled ->
+                viewModel.soundEngine.playToggle(enabled)
+                scope.launch {
+                    viewModel.prefsStore.updateAssistantAutoScreenshot(enabled)
+                    viewModel.notifyPrefsChangedForSync()
+                }
+            }
+            Text(
+                text = "When OFF, summoning Cel won't automatically grab a screenshot of your screen unless you ask or tap attach.",
+                style = MaterialTheme.typography.labelSmall,
+                color = visuals.textMuted,
+            )
 
             Spacer(Modifier.height(10.dp))
             HorizontalDivider(color = visuals.subtleBorder)
@@ -2111,8 +2007,347 @@ fun VoiceAndAudioLabCard(
                 Text(
                     text = "Active model: ${if (prefs.wakeWordCustomPath.isBlank()) "Built-in oh_kay_sell.tflite" else File(prefs.wakeWordCustomPath).name} (exact 1760-sample openWakeWord LiteRT). When Cel.Cellium is set as your Default Digital Assistant, \"Okay Cel\" runs natively inside Android's VoiceInteractionService with zero persistent notification, just like Google Gemini. Keep Smart Screen-On Only ON to save battery when locked.",
                     style = MaterialTheme.typography.labelSmall,
-                    color = CelTextMuted,
+                    color = visuals.textMuted,
                 )
+            }
+        }
+
+        // 2. Installed App Scanner for Instant App Launching (#12)
+        GlassCard(shape = RoundedCornerShape(22.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Icon(Icons.Rounded.Search, contentDescription = null, tint = visuals.secondary)
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Installed Apps Indexer", style = MaterialTheme.typography.titleMedium, color = visuals.textPrimary)
+                    Text(
+                        text = "$indexedAppCount apps indexed · Lets Floating & Popup Cel launch any app instantly",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = visuals.textSecondary,
+                    )
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            Text("Auto-Scan Frequency", style = MaterialTheme.typography.labelSmall, color = visuals.primary)
+            Spacer(Modifier.height(4.dp))
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf(1 to "Daily", 7 to "Weekly (Default)", 30 to "Monthly", 0 to "Manual Only").forEach { (days, label) ->
+                    FilterChip(
+                        selected = prefs.appIndexIntervalDays == days,
+                        onClick = {
+                            viewModel.soundEngine.playClick()
+                            scope.launch {
+                                viewModel.prefsStore.updateAppIndexSettings(days)
+                                viewModel.notifyPrefsChangedForSync()
+                            }
+                        },
+                        label = { Text(label, maxLines = 1, softWrap = false) },
+                    )
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            OutlinedButton(
+                onClick = {
+                    if (scanningApps) return@OutlinedButton
+                    viewModel.soundEngine.playClick()
+                    scanningApps = true
+                    scope.launch {
+                        val count = InstalledAppIndexer.scanAndCacheNow(context, viewModel.prefsStore)
+                        indexedAppCount = count
+                        scanningApps = false
+                        viewModel.showSettingsFeedback("Scanned & indexed $count installed apps for Cel.")
+                    }
+                },
+                enabled = !scanningApps,
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                if (scanningApps) {
+                    CircularProgressIndicator(modifier = Modifier.size(15.dp), strokeWidth = 2.dp)
+                    Spacer(Modifier.width(6.dp))
+                    Text("Scanning installed apps...", maxLines = 1, softWrap = false)
+                } else {
+                    Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Scan Installed Apps Now", maxLines = 1, softWrap = false)
+                }
+            }
+        }
+
+        // 3. Cel Start-up Sound Studio (22 Gentle Presets + Persistent Shuffle + Per-Preset Exclude/Include + Custom Audio)
+        GlassCard(shape = RoundedCornerShape(22.dp)) {
+            val visiblePresets = remember(prefs.deletedStartupSoundIds) {
+                CelliumSoundEngine.STARTUP_SOUND_PRESETS.filter { it.id !in prefs.deletedStartupSoundIds }
+            }
+            val includedInShuffleCount = remember(visiblePresets, prefs.startupSoundExcludedIds) {
+                visiblePresets.count { it.id !in prefs.startupSoundExcludedIds }
+            }
+            val activeStartupLabel = if (prefs.startupSoundShuffleEnabled) {
+                "Shuffle Mode ($includedInShuffleCount active)"
+            } else if (prefs.startupSoundId == "custom" && prefs.startupSoundCustomPath.isNotBlank()) {
+                "Custom Audio File"
+            } else {
+                CelliumSoundEngine.findStartupPreset(prefs.startupSoundId).label
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Icon(Icons.Rounded.MusicNote, contentDescription = null, tint = visuals.primary)
+                    Column {
+                        Text("Cel Start-up Sound Studio", style = MaterialTheme.typography.titleMedium, color = visuals.textPrimary)
+                        Text(
+                            text = "Active: $activeStartupLabel · ${visiblePresets.size}/22 presets · ${"%.1f".format(startupCacheBytes / 1024f)} KB cache",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = visuals.textSecondary,
+                        )
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(8.dp))
+
+            SettingSwitchRow("Shuffle Start-up Sound on Every Summon", prefs.startupSoundShuffleEnabled) { enabled ->
+                viewModel.soundEngine.startupSoundShuffleEnabled = enabled
+                viewModel.soundEngine.startupSoundExcludedIds = prefs.startupSoundExcludedIds
+                scope.launch {
+                    viewModel.prefsStore.updateStartupSoundShuffle(enabled = enabled)
+                    viewModel.notifyPrefsChangedForSync()
+                }
+                if (enabled) {
+                    viewModel.soundEngine.playAssistantSummon()
+                    viewModel.showSettingsFeedback("Start-up sound shuffle ON ($includedInShuffleCount chimes in rotation).")
+                } else {
+                    viewModel.showSettingsFeedback("Start-up sound shuffle OFF.")
+                }
+            }
+            Text(
+                text = "Tap the red minus button on any sound to exclude it from shuffle rotation (grayed out), or tap green plus to include it again.",
+                style = MaterialTheme.typography.labelSmall,
+                color = visuals.textMuted,
+            )
+
+            Spacer(Modifier.height(8.dp))
+
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                OutlinedButton(
+                    onClick = {
+                        val activePool = visiblePresets.filter { it.id !in prefs.startupSoundExcludedIds }.ifEmpty { visiblePresets }
+                        val pool = activePool.filter { it.id != prefs.startupSoundId }.ifEmpty { activePool }
+                        val picked = pool.randomOrNull() ?: return@OutlinedButton
+                        viewModel.soundEngine.startupSoundId = picked.id
+                        viewModel.soundEngine.playAssistantSummon(picked.id)
+                        scope.launch {
+                            viewModel.prefsStore.updateStartupSound(picked.id)
+                            viewModel.notifyPrefsChangedForSync()
+                            startupCacheBytes = viewModel.soundEngine.getStartupCacheBytes()
+                            viewModel.showSettingsFeedback("Picked start-up sound: ${picked.label}")
+                        }
+                    },
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Icon(Icons.Rounded.Shuffle, contentDescription = null, modifier = Modifier.size(15.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Roll One Now", maxLines = 1, softWrap = false)
+                }
+                OutlinedButton(
+                    onClick = { customStartupAudioPicker.launch(arrayOf("audio/*")) },
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Icon(Icons.Rounded.AudioFile, contentDescription = null, modifier = Modifier.size(15.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Upload Audio", maxLines = 1, softWrap = false)
+                }
+            }
+
+            if (prefs.deletedStartupSoundIds.isNotEmpty() || prefs.startupSoundExcludedIds.isNotEmpty()) {
+                Spacer(Modifier.height(6.dp))
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (prefs.startupSoundExcludedIds.isNotEmpty()) {
+                        TextButton(
+                            onClick = {
+                                viewModel.soundEngine.startupSoundExcludedIds = emptySet()
+                                scope.launch {
+                                    viewModel.prefsStore.updateStartupSoundShuffle(
+                                        enabled = prefs.startupSoundShuffleEnabled,
+                                        excludedIds = emptySet(),
+                                    )
+                                    viewModel.notifyPrefsChangedForSync()
+                                    viewModel.showSettingsFeedback("Re-included all excluded sounds in shuffle.")
+                                }
+                            },
+                        ) {
+                            Icon(Icons.Rounded.AddCircleOutline, contentDescription = null, tint = CelEmeraldThought, modifier = Modifier.size(15.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Re-Include All (${prefs.startupSoundExcludedIds.size} excluded)")
+                        }
+                    }
+                    if (prefs.deletedStartupSoundIds.isNotEmpty()) {
+                        TextButton(
+                            onClick = {
+                                scope.launch {
+                                    viewModel.prefsStore.updateDeletedStartupSounds(emptySet())
+                                    viewModel.showSettingsFeedback("Restored all 22 start-up sound presets.")
+                                }
+                            },
+                        ) {
+                            Icon(Icons.Rounded.Restore, contentDescription = null, modifier = Modifier.size(15.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Restore Deleted (${prefs.deletedStartupSoundIds.size})")
+                        }
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(6.dp))
+
+            LazyColumn(
+                modifier = Modifier.fillMaxWidth().heightIn(max = 228.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                if (prefs.startupSoundCustomPath.isNotBlank() && File(prefs.startupSoundCustomPath).exists()) {
+                    item(key = "startup_custom_a") {
+                        val sel = prefs.startupSoundId == "custom"
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (sel) visuals.primary.copy(alpha = 0.22f) else visuals.cardBg)
+                                .clickable {
+                                    viewModel.soundEngine.startupSoundId = "custom"
+                                    viewModel.soundEngine.startupSoundCustomPath = prefs.startupSoundCustomPath
+                                    viewModel.soundEngine.playAssistantSummon("custom", prefs.startupSoundCustomPath)
+                                    scope.launch { viewModel.prefsStore.updateStartupSound("custom", prefs.startupSoundCustomPath) }
+                                }
+                                .padding(horizontal = 10.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Custom Uploaded Audio", style = MaterialTheme.typography.labelMedium, color = CelEmeraldThought)
+                                Text("Saved locally in app storage", style = MaterialTheme.typography.labelSmall, color = visuals.textSecondary)
+                            }
+                            if (sel) Icon(Icons.Rounded.Check, contentDescription = null, tint = visuals.primary, modifier = Modifier.size(16.dp))
+                            IconButton(
+                                onClick = {
+                                    runCatching { File(prefs.startupSoundCustomPath).delete() }
+                                    val fallback = visiblePresets.firstOrNull()?.id ?: "soft_celesta"
+                                    scope.launch {
+                                        viewModel.prefsStore.updateStartupSound(fallback, customPath = "")
+                                        viewModel.showSettingsFeedback("Deleted custom start-up audio.")
+                                    }
+                                },
+                                modifier = Modifier.size(30.dp),
+                            ) {
+                                Icon(Icons.Rounded.Delete, contentDescription = "Delete custom audio", tint = CelDangerRed, modifier = Modifier.size(16.dp))
+                            }
+                        }
+                    }
+                }
+
+                items(visiblePresets, key = { "asst_${it.id}" }) { preset ->
+                    val sel = prefs.startupSoundId == preset.id
+                    val isExcluded = preset.id in prefs.startupSoundExcludedIds
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(if (sel && !isExcluded) visuals.primary.copy(alpha = 0.22f) else visuals.cardBg)
+                            .clickable {
+                                viewModel.soundEngine.startupSoundId = preset.id
+                                viewModel.soundEngine.playAssistantSummon(preset.id)
+                                scope.launch {
+                                    viewModel.prefsStore.updateStartupSound(preset.id)
+                                    viewModel.notifyPrefsChangedForSync()
+                                    startupCacheBytes = viewModel.soundEngine.getStartupCacheBytes()
+                                }
+                            }
+                            .padding(horizontal = 10.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .alpha(if (isExcluded) 0.42f else 1f),
+                        ) {
+                            Text(
+                                text = preset.label,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (isExcluded) visuals.textMuted else visuals.textPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = if (isExcluded) "Excluded from shuffle" else preset.vibe,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (isExcluded) CelDangerRed.copy(alpha = 0.8f) else visuals.textSecondary,
+                                maxLines = 1,
+                            )
+                        }
+                        if (sel && !isExcluded) {
+                            Icon(Icons.Rounded.Check, contentDescription = null, tint = visuals.primary, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                        }
+                        IconButton(
+                            onClick = {
+                                val nextExcluded = if (isExcluded) {
+                                    prefs.startupSoundExcludedIds - preset.id
+                                } else {
+                                    prefs.startupSoundExcludedIds + preset.id
+                                }
+                                viewModel.soundEngine.startupSoundExcludedIds = nextExcluded
+                                scope.launch {
+                                    viewModel.prefsStore.updateStartupSoundShuffle(
+                                        enabled = prefs.startupSoundShuffleEnabled,
+                                        excludedIds = nextExcluded,
+                                    )
+                                    viewModel.notifyPrefsChangedForSync()
+                                    viewModel.showSettingsFeedback(
+                                        if (isExcluded) "Included '${preset.label}' in shuffle."
+                                        else "Excluded '${preset.label}' from shuffle."
+                                    )
+                                }
+                            },
+                            modifier = Modifier.size(30.dp),
+                        ) {
+                            Icon(
+                                imageVector = if (isExcluded) Icons.Rounded.AddCircleOutline else Icons.Rounded.RemoveCircleOutline,
+                                contentDescription = if (isExcluded) "Include in shuffle" else "Exclude from shuffle",
+                                tint = if (isExcluded) CelEmeraldThought else CelDangerRed,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                        if (visiblePresets.size > 1) {
+                            IconButton(
+                                onClick = {
+                                    val freed = viewModel.soundEngine.deleteStartupPresetCache(preset.id)
+                                    val nextDeleted = prefs.deletedStartupSoundIds + preset.id
+                                    scope.launch {
+                                        viewModel.prefsStore.updateDeletedStartupSounds(nextDeleted)
+                                        if (prefs.startupSoundId == preset.id) {
+                                            val nextFallback = visiblePresets.firstOrNull { it.id != preset.id }?.id ?: "soft_celesta"
+                                            viewModel.prefsStore.updateStartupSound(nextFallback)
+                                        }
+                                        startupCacheBytes = viewModel.soundEngine.getStartupCacheBytes()
+                                        val freedKb = "%.1f".format(freed / 1024f)
+                                        viewModel.showSettingsFeedback("Deleted '${preset.label}' (freed $freedKb KB).")
+                                    }
+                                },
+                                modifier = Modifier.size(28.dp),
+                            ) {
+                                Icon(Icons.Rounded.Delete, contentDescription = "Delete preset", tint = visuals.textMuted, modifier = Modifier.size(15.dp))
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -2124,14 +2359,21 @@ fun SettingSwitchRow(
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
 ) {
+    val visuals = LocalCelliumVisuals.current
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable { onCheckedChange(!checked) },
+            .clickable { onCheckedChange(!checked) }
+            .padding(vertical = 2.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(label, style = MaterialTheme.typography.bodySmall, color = CelTextPrimary, modifier = Modifier.weight(1f))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodySmall,
+            color = visuals.textPrimary,
+            modifier = Modifier.weight(1f).padding(end = 8.dp),
+        )
         Switch(checked = checked, onCheckedChange = onCheckedChange)
     }
 }

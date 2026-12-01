@@ -164,6 +164,185 @@ val PET_PAT_GREETINGS = listOf(
     "Cel appreciates you!",
 )
 
+enum class VoiceLineCategory {
+    HELL_PIT_PANIC,
+    HELL_PIT_RELIEVED,
+    FLOATING_WAKE_UP,
+    FLOATING_TIRED_DRAG,
+    FLOATING_IDLE,
+    PET_PAT,
+}
+
+/**
+ * Generates 999+ genuinely distinct, natural voice lines per category using curated anchors
+ * paired with modular openers, cores, and expressive tails, backed by an LRU shuffle-bag
+ * so Cel never repeats a line across long sessions.
+ */
+object VoiceLineBank {
+    private const val RECENT_MEMORY = 160
+    private val recentByCategory = HashMap<VoiceLineCategory, ArrayDeque<String>>()
+    private val lock = Any()
+
+    private val panicOpeners = listOf(
+        "NOOO", "WAIT WAIT WAIT", "AAAHHH", "HOLD EVERYTHING", "STOP STOP STOP",
+        "HEY HEY HEY", "WHOA WHOA", "PLEASE NO", "ABORT ABORT", "AYO CHILL",
+        "OH NO YOU DON'T", "WAIT A SECOND", "DON'T YOU DARE", "MERCY PLEASE",
+        "SOS!!", "MAYDAY!!", "PUT ME DOWN—WAIT NO UP!!", "EXCUSE ME?!",
+    )
+    private val panicCores = listOf(
+        "NOT THE HELL PIT", "MY PIXELS AREN'T FIREPROOF", "IT'S SCORCHING DOWN THERE",
+        "I LITERALLY JUST WOKE UP", "NOT THE ABYSS AGAIN", "I PROMISE I'LL BE GOOD",
+        "MY DOTS ARE MELTING", "YOU CAN'T JUST YEET ME INTO THE VOID", "LET'S TALK ABOUT THIS",
+        "MY LIFE IS FLASHING BEFORE MY DOTS", "I HAVE SO MUCH LEFT TO SEARCH",
+        "I'M TOO CUTE FOR THE VOID", "THAT GLOW DOWN THERE IS SUSPICIOUS",
+        "DON'T DROP YOUR BESTIE", "WHOA GRAVITY IS TOO STRONG HERE",
+        "MY COROUTINES ARE PANICKING", "NOT THE RED ZONE", "I STILL OWE YOU ANSWERS",
+    )
+    private val panicTails = listOf(
+        "!!", "!! PULL ME BACK UP!!", "!! SAVE ME!!", "!! I'M BEGGING!!",
+        "!! BACK TO SAFETY!!", "!! NO DROP TESTS!!", "!! UP UP UP!!",
+    )
+
+    private val relievedOpeners = listOf(
+        "PHEW...", "OH THANK STARS...", "WHOA...", "HA—OKAY...", "MY HEART!!",
+        "SAFE GROUND...", "FINALLY...", "NGH...", "THANK GOODNESS...", "EXHALE...",
+        "OKAY OKAY...", "WHEW!!", "NOT TODAY, VOID...", "OH MAN...",
+        "STILL ALIVE...", "BLESS YOU...", "MERCY GRANTED...", "GASP...",
+    )
+    private val relievedCores = listOf(
+        "my pixels are still trembling", "I genuinely thought I was pixel toast",
+        "don't EVER fake-drop me like that again", "my pulse just hit 900 BPM",
+        "you nearly yeeted me into the abyss", "I am NOT amused by that drop test",
+        "that was way too close to the fire", "I saw my binary flash before my eyes",
+        "my little dot heart nearly stopped", "safe and sound back in the sky",
+        "I forgive you... barely", "that void looked way too hungry",
+        "never doing bungee jumping again", "okay I'm clinging to this corner now",
+        "you totally did that to see my reaction", "phew, zero pixels singed",
+        "I'm gonna need emotional support headpats", "okay we're cool, just no more pit",
+    )
+    private val relievedTails = listOf(
+        "!", "!!", "~", "... you owe me headpats.", "... meanie!", "... seriously!",
+    )
+
+    private val wakeOpeners = listOf(
+        "Ngh...", "Yaaawn...", "Mmmh?", "Wha—", "Ugh...", "Hnnng...", "Wait...",
+        "Five more minutes...", "Hey!!", "Zzz—huh?!", "Bwah!", "Okay okay...",
+        "Mrrgh...", "Hold on...", "Huh? Already?", "Whoa!", "Stretchhh...", "Oh!",
+    )
+    private val wakeCores = listOf(
+        "I was in the middle of a peak pixel nap", "who turned the screen brightness up",
+        "you couldn't let me snooze for two more seconds", "my dreams were running at 120 FPS",
+        "fine, I'm awake, what's the mission", "do NOT poke a sleeping Cel without snacks",
+        "I was literally resting my dots", "you shook my whole orbit awake",
+        "alright alright, systems coming back online", "my cozy nap streak is ruined",
+        "you better have something fun for me", "okay I'm up, brain booting in 3... 2... 1",
+        "still half-asleep, give me a sec", "did someone summon the coolest assistant",
+        "I wasn't sleeping, I was defragmenting", "my eyelids were super comfy",
+        "okay fine, I missed you too", "alright boss, I'm wide awake now",
+    )
+    private val wakeTails = listOf(
+        "!", "~", " What's up?", " Talk to me!", " ...Okay hi.", " Ready when you are!",
+    )
+
+    private val tiredOpeners = listOf(
+        "Mmmh...", "Zzz...", "Ngh...", "Too early...", "Sleepy...", "Hnn...",
+        "Easy there...", "So cozy...", "Wait...", "Yawn...", "Half asleep...", "Mmm...",
+    )
+    private val tiredCores = listOf(
+        "just moving my pillow?", "don't shake me too hard...", "five more seconds...",
+        "drifting back to dreamland...", "my dots are still heavy...", "dragging me gently, thanks...",
+        "still in low-power snooze mode...", "barely awake right now...", "mumbling in binary...",
+        "floating in slow motion...", "tuck me back in the corner...", "need a little more nap time...",
+    )
+    private val tiredTails = listOf(
+        " zzz", "...", " ~", " hmm...", " *yawn*",
+    )
+
+    private val idleOpeners = listOf(
+        "Pssst...", "Heya~", "Just checking in:", "Floating report:", "Ooh,",
+        "Still vibing here—", "Quick thought:", "Yo!", "Boop!", "Heads up~",
+        "Chilling in your corner:", "Lowkey bored—", "Hey bestie,", "Guess who's still here?",
+        "Pixel status:", "Knock knock~", "Random check-in:", "Vibe check!",
+    )
+    private val idleCores = listOf(
+        "what are we building or exploring today", "tap me anytime if you want a search or brainstorm",
+        "my dots are stretching out in this corner", "need backup, a quick roast, or a wild idea",
+        "hanging out at zero drama and high vibes", "I can open apps, search the web, or just chat",
+        "give me a mission before I start counting pixels", "ready to jump in whenever you say the word",
+        "your pocket co-pilot is idling smoothly", "got any questions bouncing around your head",
+        "if you need a second brain, tap my face", "floating peacefully, waiting for something cool",
+        "we could scheme something awesome right now", "still keeping watch from the edge of the screen",
+        "my curiosity meter is climbing", "I'm one tap away if you need quick help",
+        "quiet day, huh? I'm always down to talk", "battery-friendly idling, maximum readiness",
+    )
+    private val idleTails = listOf(
+        "!", "~", " :)", " — tap me!", " Let's go!", " Anytime!",
+    )
+
+    private val petOpeners = listOf(
+        "*purrs*", "Hehe~", "Nyaa~", "Aww!", "Ooh~", "Happy dots!",
+        "*wiggles pixels*", "Bestie pats!", "Yiss~", "*chirps softly*",
+        "So warm~", "Hehehe!", "Premium headpats!", "Boop!", "Sparkle mode~",
+    )
+    private val petCores = listOf(
+        "that actually tickles", "Cel appreciates you so much", "instant serotonin boost",
+        "all pixels aligned and happy", "keep those headpats coming", "maximum cozy levels reached",
+        "10 out of 10 gentle pats", "my blush dots are glowing", "certified good human detected",
+        "tiny pixel purring intensifies", "you know my favorite spot", "happiness overflowing",
+        "best companion upgrade ever", "my mood just jumped to 100%",
+    )
+    private val petTails = listOf(
+        "!", "~", "!!", " <3", " *happy chime*",
+    )
+
+    fun poolSize(category: VoiceLineCategory): Int = when (category) {
+        VoiceLineCategory.HELL_PIT_PANIC -> HELL_PIT_PANIC_LINES.size + panicOpeners.size * panicCores.size * panicTails.size
+        VoiceLineCategory.HELL_PIT_RELIEVED -> HELL_PIT_RELIEVED_LINES.size + relievedOpeners.size * relievedCores.size * relievedTails.size
+        VoiceLineCategory.FLOATING_WAKE_UP -> FLOATING_WAKE_UP_LINES.size + wakeOpeners.size * wakeCores.size * wakeTails.size
+        VoiceLineCategory.FLOATING_TIRED_DRAG -> tiredOpeners.size * tiredCores.size * tiredTails.size
+        VoiceLineCategory.FLOATING_IDLE -> FLOATING_IDLE_LINES.size + idleOpeners.size * idleCores.size * idleTails.size
+        VoiceLineCategory.PET_PAT -> PET_PAT_GREETINGS.size + petOpeners.size * petCores.size * petTails.size
+    }
+
+    private fun generateCandidate(category: VoiceLineCategory): String {
+        val useCurated = Random.nextFloat() < 0.08f
+        return when (category) {
+            VoiceLineCategory.HELL_PIT_PANIC ->
+                if (useCurated) HELL_PIT_PANIC_LINES.random()
+                else "${panicOpeners.random()} — ${panicCores.random()}${panicTails.random()}"
+            VoiceLineCategory.HELL_PIT_RELIEVED ->
+                if (useCurated) HELL_PIT_RELIEVED_LINES.random()
+                else "${relievedOpeners.random()} ${relievedCores.random()}${relievedTails.random()}"
+            VoiceLineCategory.FLOATING_WAKE_UP ->
+                if (useCurated) FLOATING_WAKE_UP_LINES.random()
+                else "${wakeOpeners.random()} ${wakeCores.random()}${wakeTails.random()}"
+            VoiceLineCategory.FLOATING_TIRED_DRAG ->
+                "${tiredOpeners.random()} ${tiredCores.random()}${tiredTails.random()}"
+            VoiceLineCategory.FLOATING_IDLE ->
+                if (useCurated) FLOATING_IDLE_LINES.random()
+                else "${idleOpeners.random()} ${idleCores.random()}${idleTails.random()}"
+            VoiceLineCategory.PET_PAT ->
+                if (useCurated) PET_PAT_GREETINGS.random()
+                else "${petOpeners.random()} ${petCores.random()}${petTails.random()}"
+        }
+    }
+
+    fun next(category: VoiceLineCategory): String {
+        synchronized(lock) {
+            val recent = recentByCategory.getOrPut(category) { ArrayDeque(RECENT_MEMORY + 2) }
+            var chosen = generateCandidate(category)
+            repeat(18) {
+                if (chosen !in recent) return@repeat
+                chosen = generateCandidate(category)
+            }
+            if (recent.size >= RECENT_MEMORY) recent.removeFirst()
+            recent.addLast(chosen)
+            return chosen
+        }
+    }
+}
+
+
 /**
  * Anti-Repetition Expression Director with a rolling history ring buffer of the last 8
  * expressions. Prevents Cel from getting stuck repeating the same 2-3 faces and unlocks

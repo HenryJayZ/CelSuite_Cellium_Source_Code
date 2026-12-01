@@ -7,9 +7,11 @@ import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
+import android.graphics.SweepGradient
 import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
@@ -18,7 +20,9 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.provider.Settings
+import android.view.animation.DecelerateInterpolator
 import android.service.voice.VoiceInteractionService
 import android.service.voice.VoiceInteractionSession
 import android.service.voice.VoiceInteractionSessionService
@@ -63,6 +67,7 @@ import com.henny.cellium.data.CustomPersona
 import com.henny.cellium.data.local.CelliumDatabase
 import com.henny.cellium.data.local.MessageEntity
 import com.henny.cellium.data.local.SessionEntity
+import com.henny.cellium.shizuku.ShizukuBridge
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -431,6 +436,285 @@ private data class CroppedSelection(
 )
 
 /**
+ * #16: Native sweeping purple velocity glow frame around the Popup Assistant input pill.
+ * Runs a lightweight 30 FPS sweep only while active (listening/thinking) for zero idle battery drain.
+ */
+private class VelocityGlowPillFrame(context: Context) : FrameLayout(context) {
+    private var glowActive = false
+    private val startMs = SystemClock.uptimeMillis()
+    private val sweepMatrix = Matrix()
+    private val rect = RectF()
+    private var cachedWidth = -1
+    private var cachedHeight = -1
+    private var sweepShader: SweepGradient? = null
+    private val handler = Handler(Looper.getMainLooper())
+    private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+    }
+    private val outerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+    }
+
+    private val tick = object : Runnable {
+        override fun run() {
+            if (!glowActive) return
+            invalidate()
+            handler.postDelayed(this, 32L)
+        }
+    }
+
+    init {
+        setWillNotDraw(false)
+    }
+
+    fun setGlowActive(active: Boolean) {
+        if (glowActive == active) return
+        glowActive = active
+        handler.removeCallbacks(tick)
+        if (active) {
+            handler.post(tick)
+        }
+        invalidate()
+    }
+
+    override fun onDetachedFromWindow() {
+        handler.removeCallbacks(tick)
+        super.onDetachedFromWindow()
+    }
+
+    override fun dispatchDraw(canvas: Canvas) {
+        super.dispatchDraw(canvas)
+        if (!glowActive) return
+        val w = width
+        val h = height
+        if (w <= 4 || h <= 4) return
+        if (w != cachedWidth || h != cachedHeight || sweepShader == null) {
+            cachedWidth = w
+            cachedHeight = h
+            sweepShader = SweepGradient(
+                w * 0.5f,
+                h * 0.5f,
+                intArrayOf(
+                    Color.argb(40, 168, 85, 247),
+                    Color.argb(235, 192, 132, 252),
+                    Color.argb(255, 232, 121, 249),
+                    Color.argb(180, 139, 92, 246),
+                    Color.argb(40, 168, 85, 247),
+                ),
+                floatArrayOf(0f, 0.25f, 0.50f, 0.75f, 1f),
+            )
+        }
+        val deg = ((SystemClock.uptimeMillis() - startMs) * 0.22f) % 360f
+        sweepMatrix.setRotate(deg, w * 0.5f, h * 0.5f)
+        sweepShader?.setLocalMatrix(sweepMatrix)
+
+        val d = resources.displayMetrics.density
+        val radius = 26f * d
+        rect.set(2f * d, 2f * d, w - 2f * d, h - 2f * d)
+        outerPaint.shader = sweepShader
+        outerPaint.strokeWidth = 5.5f * d
+        outerPaint.alpha = 115
+        canvas.drawRoundRect(rect, radius, radius, outerPaint)
+
+        strokePaint.shader = sweepShader
+        strokePaint.strokeWidth = 2.4f * d
+        strokePaint.alpha = 250
+        canvas.drawRoundRect(rect, radius, radius, strokePaint)
+    }
+}
+
+/**
+ * #32: Crisp rotated `><` SVG-style vector glyph for minimizing the Popup Assistant to a compact orb.
+ */
+private class MinimizeGlyphView(context: Context) : View(context) {
+    private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+        color = Color.parseColor("#E9D5FF")
+    }
+    private val path = Path()
+
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        val w = width.toFloat()
+        val h = height.toFloat()
+        if (w <= 4f || h <= 4f) return
+        val cx = w * 0.5f
+        val cy = h * 0.5f
+        val s = minOf(w, h) * 0.28f
+        strokePaint.strokeWidth = (minOf(w, h) * 0.085f).coerceIn(2.6f, 5.5f)
+
+        canvas.save()
+        // Rotate 45 degrees so `><` points inward diagonally like a modern minimize collapse glyph
+        canvas.rotate(-45f, cx, cy)
+        path.reset()
+        // Left chevron `>` pointing right toward center
+        path.moveTo(cx - s * 1.15f, cy - s * 0.72f)
+        path.lineTo(cx - s * 0.22f, cy)
+        path.lineTo(cx - s * 1.15f, cy + s * 0.72f)
+        // Right chevron `<` pointing left toward center
+        path.moveTo(cx + s * 1.15f, cy - s * 0.72f)
+        path.lineTo(cx + s * 0.22f, cy)
+        path.lineTo(cx + s * 1.15f, cy + s * 0.72f)
+        canvas.drawPath(path, strokePaint)
+        canvas.restore()
+    }
+}
+
+/**
+ * #24: Interactive Freehand Pen Markup Canvas for drawing highlights/arrows directly onto
+ * captured screenshots or cropped regions before sending to the AI.
+ */
+private class BitmapMarkupCanvasView(
+    context: Context,
+    private val sourceBitmap: Bitmap,
+) : View(context) {
+    private data class StrokeItem(
+        val points: MutableList<Pair<Float, Float>>,
+        val color: Int,
+        val widthNorm: Float,
+    )
+
+    var penColor: Int = Color.parseColor("#EF4444")
+    var penWidthNorm: Float = 0.012f
+    private val strokes = ArrayList<StrokeItem>()
+    private var currentStroke: StrokeItem? = null
+    private val drawRect = RectF()
+    private val path = Path()
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+    }
+
+    fun undo() {
+        if (strokes.isNotEmpty()) {
+            strokes.removeAt(strokes.lastIndex)
+            invalidate()
+        }
+    }
+
+    fun clear() {
+        strokes.clear()
+        currentStroke = null
+        invalidate()
+    }
+
+    private fun computeDrawRect() {
+        val vw = width.toFloat().coerceAtLeast(1f)
+        val vh = height.toFloat().coerceAtLeast(1f)
+        val bw = sourceBitmap.width.toFloat().coerceAtLeast(1f)
+        val bh = sourceBitmap.height.toFloat().coerceAtLeast(1f)
+        val scale = minOf(vw / bw, vh / bh)
+        val dw = bw * scale
+        val dh = bh * scale
+        val left = (vw - dw) * 0.5f
+        val top = (vh - dh) * 0.5f
+        drawRect.set(left, top, left + dw, top + dh)
+    }
+
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        computeDrawRect()
+        if (drawRect.width() <= 2f || drawRect.height() <= 2f) return false
+        val nx = ((event.x - drawRect.left) / drawRect.width()).coerceIn(0f, 1f)
+        val ny = ((event.y - drawRect.top) / drawRect.height()).coerceIn(0f, 1f)
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                val item = StrokeItem(mutableListOf(nx to ny), penColor, penWidthNorm)
+                currentStroke = item
+                strokes.add(item)
+                invalidate()
+                return true
+            }
+            MotionEvent.ACTION_MOVE -> {
+                currentStroke?.points?.add(nx to ny)
+                invalidate()
+                return true
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                currentStroke = null
+                invalidate()
+                return true
+            }
+        }
+        return false
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        if (sourceBitmap.isRecycled) return
+        computeDrawRect()
+        canvas.drawBitmap(sourceBitmap, null, drawRect, null)
+        val baseDim = minOf(drawRect.width(), drawRect.height())
+        for (st in strokes) {
+            if (st.points.isEmpty()) continue
+            paint.color = st.color
+            paint.strokeWidth = (st.widthNorm * baseDim).coerceIn(4f, 22f)
+            path.reset()
+            val p0 = st.points[0]
+            path.moveTo(drawRect.left + p0.first * drawRect.width(), drawRect.top + p0.second * drawRect.height())
+            if (st.points.size == 1) {
+                path.lineTo(drawRect.left + p0.first * drawRect.width() + 1f, drawRect.top + p0.second * drawRect.height() + 1f)
+            } else {
+                for (i in 1 until st.points.size) {
+                    val prev = st.points[i - 1]
+                    val curr = st.points[i]
+                    path.quadTo(
+                        drawRect.left + prev.first * drawRect.width(),
+                        drawRect.top + prev.second * drawRect.height(),
+                        drawRect.left + (prev.first + curr.first) * 0.5f * drawRect.width(),
+                        drawRect.top + (prev.second + curr.second) * 0.5f * drawRect.height(),
+                    )
+                }
+                val last = st.points.last()
+                path.lineTo(drawRect.left + last.first * drawRect.width(), drawRect.top + last.second * drawRect.height())
+            }
+            canvas.drawPath(path, paint)
+        }
+    }
+
+    fun exportAnnotatedBitmap(): Bitmap {
+        val out = sourceBitmap.copy(Bitmap.Config.ARGB_8888, true)
+        val c = Canvas(out)
+        val bw = out.width.toFloat()
+        val bh = out.height.toFloat()
+        val baseDim = minOf(bw, bh)
+        val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
+        }
+        val pt = Path()
+        for (st in strokes) {
+            if (st.points.isEmpty()) continue
+            p.color = st.color
+            p.strokeWidth = (st.widthNorm * baseDim).coerceIn(4f, 26f)
+            pt.reset()
+            pt.moveTo(st.points[0].first * bw, st.points[0].second * bh)
+            if (st.points.size == 1) {
+                pt.lineTo(st.points[0].first * bw + 1f, st.points[0].second * bh + 1f)
+            } else {
+                for (i in 1 until st.points.size) {
+                    val prev = st.points[i - 1]
+                    val curr = st.points[i]
+                    pt.quadTo(
+                        prev.first * bw,
+                        prev.second * bh,
+                        (prev.first + curr.first) * 0.5f * bw,
+                        (prev.second + curr.second) * 0.5f * bh,
+                    )
+                }
+                val last = st.points.last()
+                pt.lineTo(last.first * bw, last.second * bh)
+            }
+            c.drawPath(pt, p)
+        }
+        return out
+    }
+}
+
+/**
  * Gemini-style transparent Assistant overlay right over the current app (v2611.26.1):
  * - 4a–4f: Drawing ALWAYS ON (no Circle button); drawing cancels STT, crops cleanly to multi-crop
  *   thumbnail strip above input box, unselects full screenshot by default, NEVER auto-sends.
@@ -455,6 +739,13 @@ class CelliumVoiceInteractionSession(context: Context) : VoiceInteractionSession
         ContextThemeWrapper(context, R.style.Theme_Cellium_AssistantSession)
     }
     private var rootContainer: FrameLayout? = null
+    private var celRowContainer: LinearLayout? = null
+    private var bottomColContainer: LinearLayout? = null
+    private var pillGlowFrame: VelocityGlowPillFrame? = null
+    private var minimizeBtnContainer: View? = null
+    private var minimizedOrbContainer: FrameLayout? = null
+    private var minimizedFaceView: AssistantDotFaceView? = null
+    private var markupOverlayHost: FrameLayout? = null
 
     private var faceView: AssistantDotFaceView? = null
     private var speechBubble: TextView? = null
@@ -469,6 +760,7 @@ class CelliumVoiceInteractionSession(context: Context) : VoiceInteractionSession
     private var inputEdit: EditText? = null
 
     private var capturedScreenshot: Bitmap? = null
+    private var autoAttachScreenshotPref = true
     private var includeScreenVision = true
     private val croppedRegions = ArrayList<CroppedSelection>()
 
@@ -483,10 +775,12 @@ class CelliumVoiceInteractionSession(context: Context) : VoiceInteractionSession
     private lateinit var soundEngine: CelliumSoundEngine
     private lateinit var celliumTts: CelliumTtsEngine
     private lateinit var celliumStt: CelliumSttEngine
+    private var shizukuBridge: ShizukuBridge? = null
 
     private var isListening = false
     private var isTypingMode = false
     private var isVisible = false
+    private var isMinimized = false
     private var assistSessionId: String? = null
     private var lastMessageId: String? = null
 
@@ -506,6 +800,7 @@ class CelliumVoiceInteractionSession(context: Context) : VoiceInteractionSession
             soundEngine = CelliumSoundEngine(context.applicationContext)
             celliumTts = CelliumTtsEngine(context.applicationContext, sharedSoundEngine = soundEngine)
             celliumStt = CelliumSttEngine(context.applicationContext)
+            shizukuBridge = ShizukuBridge(context.applicationContext).also { it.registerListeners() }
         }.onFailure { err ->
             DevLogBuffer.add("ERROR", "Assistant", "Session audio init error: ${err.localizedMessage}")
         }
@@ -527,6 +822,9 @@ class CelliumVoiceInteractionSession(context: Context) : VoiceInteractionSession
         super.onHandleScreenshot(screenshot)
         capturedScreenshot = screenshot
         mainHandler.post {
+            if (croppedRegions.isEmpty()) {
+                includeScreenVision = autoAttachScreenshotPref && screenshot != null
+            }
             drawOverlay?.drawEnabled = screenshot != null
             screenChip?.apply {
                 visibility = if (screenshot != null) View.VISIBLE else View.GONE
@@ -589,6 +887,7 @@ class CelliumVoiceInteractionSession(context: Context) : VoiceInteractionSession
             gravity = Gravity.CENTER_VERTICAL
             setOnClickListener { /* consume */ }
         }
+        celRowContainer = celRow
 
         val faceSize = dp(92f)
         val face = AssistantDotFaceView(uiContext).apply {
@@ -679,6 +978,7 @@ class CelliumVoiceInteractionSession(context: Context) : VoiceInteractionSession
             setPadding(dp(14f), dp(6f), dp(14f), baseBottomPad)
             setOnClickListener { /* consume */ }
         }
+        bottomColContainer = bottomCol
 
         // #6: Gemini-style swipe-up handle -> opens exact active conversation in main Chat tab!
         var handleDownY = 0f
@@ -877,6 +1177,11 @@ class CelliumVoiceInteractionSession(context: Context) : VoiceInteractionSession
             ).apply { bottomMargin = dp(8f) }
         )
 
+        val pillHost = VelocityGlowPillFrame(uiContext).apply {
+            setPadding(dp(2f), dp(2f), dp(2f), dp(2f))
+        }
+        pillGlowFrame = pillHost
+
         val pill = LinearLayout(uiContext).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -940,9 +1245,10 @@ class CelliumVoiceInteractionSession(context: Context) : VoiceInteractionSession
             setPadding(dp(8f), dp(6f), dp(8f), dp(6f))
             setOnFocusChangeListener { _, hasFocus ->
                 if (hasFocus) {
-                    // 4i: Focusing the text box immediately cancels hands-free listening!
+                    // 4i & #16: Focusing text box immediately stops listening & clears listening indicator
                     isTypingMode = true
                     cancelListeningQuietly()
+                    hideListeningBubbleIfShowing()
                     sendBtnView?.visibility = View.VISIBLE
                 }
             }
@@ -951,9 +1257,10 @@ class CelliumVoiceInteractionSession(context: Context) : VoiceInteractionSession
                 override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
                     val hasText = !s.isNullOrBlank()
                     if (hasText) {
-                        // 4i: Typing cancels voice listening and waits for explicit Send
+                        // 4i & #16: Typing cancels voice listening and clears listening indicator
                         isTypingMode = true
                         cancelListeningQuietly()
+                        hideListeningBubbleIfShowing()
                         sendBtnView?.visibility = View.VISIBLE
                     } else if (!isFocused) {
                         sendBtnView?.visibility = View.GONE
@@ -967,7 +1274,14 @@ class CelliumVoiceInteractionSession(context: Context) : VoiceInteractionSession
         pill.addView(micBtn)
         pill.addView(edit, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
         pill.addView(sendBtn)
-        bottomCol.addView(pill)
+        pillHost.addView(
+            pill,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+            )
+        )
+        bottomCol.addView(pillHost)
 
         root.addView(
             bottomCol,
@@ -976,6 +1290,79 @@ class CelliumVoiceInteractionSession(context: Context) : VoiceInteractionSession
                 FrameLayout.LayoutParams.WRAP_CONTENT,
                 Gravity.BOTTOM,
             )
+        )
+
+        // #32: Top-right rotated `><` Minimize button (keeps active conversation/job running while shrunk!)
+        val minBtn = FrameLayout(uiContext).apply {
+            background = GradientDrawable().apply {
+                setColor(Color.argb(220, 20, 14, 38))
+                shape = GradientDrawable.OVAL
+                setStroke(dp(1.2f), Color.argb(185, 192, 132, 252))
+            }
+            addView(
+                MinimizeGlyphView(uiContext),
+                FrameLayout.LayoutParams(dp(24f), dp(24f), Gravity.CENTER),
+            )
+            setOnClickListener {
+                if (::soundEngine.isInitialized) soundEngine.playClick()
+                setMinimized(true)
+            }
+        }
+        minimizeBtnContainer = minBtn
+        root.addView(
+            minBtn,
+            FrameLayout.LayoutParams(dp(42f), dp(42f), Gravity.TOP or Gravity.END).apply {
+                topMargin = dp(44f)
+                rightMargin = dp(16f)
+            }
+        )
+
+        // #32: Compact draggable mini Cel orb shown while Popup Assistant is minimized
+        val miniFace = AssistantDotFaceView(uiContext)
+        minimizedFaceView = miniFace
+        val miniOrb = FrameLayout(uiContext).apply {
+            visibility = View.GONE
+            addView(miniFace, FrameLayout.LayoutParams(dp(64f), dp(64f)))
+        }
+        var miniDownX = 0f
+        var miniDownY = 0f
+        var miniStartTx = 0f
+        var miniStartTy = 0f
+        var miniDragged = false
+        miniOrb.setOnTouchListener { v, ev ->
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    miniDownX = ev.rawX
+                    miniDownY = ev.rawY
+                    miniStartTx = v.translationX
+                    miniStartTy = v.translationY
+                    miniDragged = false
+                    true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = ev.rawX - miniDownX
+                    val dy = ev.rawY - miniDownY
+                    if (abs(dx) > dp(6f) || abs(dy) > dp(6f)) miniDragged = true
+                    v.translationX = miniStartTx + dx
+                    v.translationY = miniStartTy + dy
+                    true
+                }
+                MotionEvent.ACTION_UP -> {
+                    if (!miniDragged) {
+                        if (::soundEngine.isInitialized) soundEngine.playOpen()
+                        setMinimized(false)
+                    }
+                    true
+                }
+                else -> false
+            }
+        }
+        minimizedOrbContainer = miniOrb
+        root.addView(
+            miniOrb,
+            FrameLayout.LayoutParams(dp(64f), dp(64f), Gravity.CENTER_VERTICAL or Gravity.END).apply {
+                rightMargin = dp(14f)
+            }
         )
 
         // Overlay chat picker container (#4s)
@@ -987,6 +1374,21 @@ class CelliumVoiceInteractionSession(context: Context) : VoiceInteractionSession
         chatPickerOverlay = pickerHost
         root.addView(
             pickerHost,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT,
+            )
+        )
+
+        // #24: Full-screen Pen Markup overlay host
+        val markupHost = FrameLayout(uiContext).apply {
+            setBackgroundColor(Color.argb(236, 8, 6, 16))
+            visibility = View.GONE
+            setOnClickListener { /* consume */ }
+        }
+        markupOverlayHost = markupHost
+        root.addView(
+            markupHost,
             FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.MATCH_PARENT,
@@ -1077,6 +1479,145 @@ class CelliumVoiceInteractionSession(context: Context) : VoiceInteractionSession
         rebuildAttachmentPreviewStrip()
     }
 
+    private fun hideListeningBubbleIfShowing() {
+        val txt = speechBubble?.text?.toString().orEmpty()
+        if (txt.equals("Listening...", ignoreCase = true) || txt.equals("Starting mic...", ignoreCase = true)) {
+            speechBubble?.visibility = View.GONE
+        }
+    }
+
+    private fun setMinimized(minimize: Boolean) {
+        isMinimized = minimize
+        mainHandler.post {
+            rootContainer?.setBackgroundColor(
+                if (minimize) Color.TRANSPARENT else Color.argb(95, 4, 3, 10)
+            )
+            drawOverlay?.visibility = if (minimize) View.GONE else View.VISIBLE
+            celRowContainer?.visibility = if (minimize) View.GONE else View.VISIBLE
+            bottomColContainer?.visibility = if (minimize) View.GONE else View.VISIBLE
+            minimizeBtnContainer?.visibility = if (minimize) View.GONE else View.VISIBLE
+            if (minimize) {
+                chatPickerOverlay?.visibility = View.GONE
+                markupOverlayHost?.visibility = View.GONE
+                val thinkingActive = askJob?.isActive == true
+                minimizedFaceView?.updateState(
+                    newMood = if (thinkingActive) "thinking" else "idle",
+                    newRingMode = if (thinkingActive) AssistantDotFaceView.RingMode.THINKING_PURPLE else AssistantDotFaceView.RingMode.IDLE,
+                )
+            }
+            minimizedOrbContainer?.visibility = if (minimize) View.VISIBLE else View.GONE
+        }
+    }
+
+    private fun openBitmapMarkupOverlay(
+        source: Bitmap,
+        title: String,
+        onSaved: (Bitmap) -> Unit,
+    ) {
+        val host = markupOverlayHost ?: return
+        cancelListeningQuietly()
+        host.removeAllViews()
+
+        val canvasView = BitmapMarkupCanvasView(uiContext, source)
+        val col = LinearLayout(uiContext).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(14f), dp(42f), dp(14f), dp(22f))
+        }
+
+        // Top toolbar: Title + Undo + Clear + Cancel + Save
+        val topBar = LinearLayout(uiContext).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        topBar.addView(
+            TextView(uiContext).apply {
+                text = "Mark up: $title"
+                setTextColor(Color.WHITE)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+                typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+            },
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
+        )
+        fun toolBtn(label: String, bg: Int, fg: Int = Color.WHITE, onTap: () -> Unit): TextView =
+            TextView(uiContext).apply {
+                text = label
+                setTextColor(fg)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+                setPadding(dp(10f), dp(6f), dp(10f), dp(6f))
+                background = GradientDrawable().apply {
+                    setColor(bg)
+                    cornerRadius = dp(12f).toFloat()
+                }
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                ).apply { leftMargin = dp(6f) }
+                setOnClickListener {
+                    if (::soundEngine.isInitialized) soundEngine.playClick()
+                    onTap()
+                }
+            }
+        topBar.addView(toolBtn("Undo", Color.argb(180, 44, 34, 72)) { canvasView.undo() })
+        topBar.addView(toolBtn("Clear", Color.argb(180, 74, 24, 36), Color.parseColor("#FCA5A5")) { canvasView.clear() })
+        topBar.addView(toolBtn("Cancel", Color.argb(180, 36, 30, 56)) { host.visibility = View.GONE })
+        topBar.addView(toolBtn("Save", Color.parseColor("#A855F7")) {
+            val annotated = canvasView.exportAnnotatedBitmap()
+            host.visibility = View.GONE
+            onSaved(annotated)
+        })
+        col.addView(topBar, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+            bottomMargin = dp(10f)
+        })
+
+        col.addView(canvasView, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
+
+        // Color swatches row
+        val palette = listOf(
+            Color.parseColor("#EF4444"),
+            Color.parseColor("#C084FC"),
+            Color.parseColor("#FACC15"),
+            Color.parseColor("#38BDF8"),
+            Color.parseColor("#34D399"),
+            Color.WHITE,
+        )
+        val colorRow = LinearLayout(uiContext).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            setPadding(0, dp(12f), 0, dp(4f))
+        }
+        val swatchViews = ArrayList<View>()
+        fun refreshSwatches(selectedColor: Int) {
+            swatchViews.forEachIndexed { idx, v ->
+                val c = palette[idx]
+                v.background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(c)
+                    setStroke(if (c == selectedColor) dp(3f) else dp(1f), if (c == selectedColor) Color.WHITE else Color.argb(140, 255, 255, 255))
+                }
+            }
+        }
+        palette.forEach { color ->
+            val v = View(uiContext).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(34f), dp(34f)).apply {
+                    leftMargin = dp(7f)
+                    rightMargin = dp(7f)
+                }
+                setOnClickListener {
+                    canvasView.penColor = color
+                    refreshSwatches(color)
+                }
+            }
+            swatchViews.add(v)
+            colorRow.addView(v)
+        }
+        refreshSwatches(canvasView.penColor)
+        col.addView(colorRow, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+
+        host.addView(col, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+        host.visibility = View.VISIBLE
+    }
+
     private fun rebuildAttachmentPreviewStrip() {
         mainHandler.post {
             val row = previewStripRow ?: return@post
@@ -1088,8 +1629,15 @@ class CelliumVoiceInteractionSession(context: Context) : VoiceInteractionSession
                 row.addView(
                     buildThumbCard(
                         bitmap = fullBmp,
-                        label = "Full Screen",
+                        label = "Full · Edit",
                         accentColor = Color.parseColor("#C084FC"),
+                        onTapMarkup = {
+                            openBitmapMarkupOverlay(fullBmp, "Full Screen") { annotated ->
+                                capturedScreenshot = annotated
+                                rebuildAttachmentPreviewStrip()
+                                showBubble("Marked up full screenshot! Speak or type your question.")
+                            }
+                        },
                         onRemove = {
                             includeScreenVision = false
                             updateScreenChipAppearance()
@@ -1105,18 +1653,38 @@ class CelliumVoiceInteractionSession(context: Context) : VoiceInteractionSession
                             bitmap = sel.bitmap,
                             label = "Crop #${idx + 1}",
                             accentColor = Color.parseColor("#38BDF8"),
+                            onTapMarkup = {
+                                openBitmapMarkupOverlay(sel.bitmap, "Crop #${idx + 1}") { annotated ->
+                                    if (idx in croppedRegions.indices) {
+                                        val old = croppedRegions[idx]
+                                        croppedRegions[idx] = old.copy(bitmap = annotated)
+                                        if (!old.bitmap.isRecycled && old.bitmap !== annotated) old.bitmap.recycle()
+                                        rebuildAttachmentPreviewStrip()
+                                        showBubble("Marked up Crop #${idx + 1}! Speak or type your question.")
+                                    }
+                                }
+                            },
                             onRemove = {
-                                val target = croppedRegions.removeAt(idx)
-                                if (!target.bitmap.isRecycled) target.bitmap.recycle()
-                                drawOverlay?.setRegions(croppedRegions.map { it.normRect })
-                                clearCropsChip?.visibility = if (croppedRegions.isNotEmpty()) View.VISIBLE else View.GONE
-                                rebuildAttachmentPreviewStrip()
+                                if (idx in croppedRegions.indices) {
+                                    val target = croppedRegions.removeAt(idx)
+                                    if (!target.bitmap.isRecycled) target.bitmap.recycle()
+                                    drawOverlay?.setRegions(croppedRegions.map { it.normRect })
+                                    clearCropsChip?.visibility = if (croppedRegions.isNotEmpty()) View.VISIBLE else View.GONE
+                                    rebuildAttachmentPreviewStrip()
+                                }
                             },
                         )
                     )
                 }
             }
-            scroll.visibility = if (row.childCount > 0) View.VISIBLE else View.GONE
+            val hasStrip = row.childCount > 0
+            scroll.visibility = if (hasStrip) View.VISIBLE else View.GONE
+            // #23: Smoothly slide Cel down into the reclaimed vertical space when preview strip is hidden
+            celRowContainer?.animate()
+                ?.translationY(if (hasStrip) 0f else dp(72f).toFloat())
+                ?.setDuration(240L)
+                ?.setInterpolator(DecelerateInterpolator())
+                ?.start()
         }
     }
 
@@ -1124,6 +1692,7 @@ class CelliumVoiceInteractionSession(context: Context) : VoiceInteractionSession
         bitmap: Bitmap,
         label: String,
         accentColor: Int,
+        onTapMarkup: () -> Unit,
         onRemove: () -> Unit,
     ): View {
         val card = FrameLayout(uiContext).apply {
@@ -1136,6 +1705,10 @@ class CelliumVoiceInteractionSession(context: Context) : VoiceInteractionSession
                 rightMargin = dp(8f)
             }
             setPadding(dp(2f), dp(2f), dp(2f), dp(2f))
+            setOnClickListener {
+                if (::soundEngine.isInitialized) soundEngine.playClick()
+                onTapMarkup()
+            }
         }
         val img = ImageView(uiContext).apply {
             setImageBitmap(bitmap)
@@ -1281,23 +1854,29 @@ class CelliumVoiceInteractionSession(context: Context) : VoiceInteractionSession
         super.onShow(args, showFlags)
         DevLogBuffer.add("INFO", "Assistant", "CelliumVoiceInteractionSession onShow (flags=$showFlags)")
         configureSessionWindow()
+        setMinimized(false)
         rootContainer?.visibility = View.VISIBLE
         rootContainer?.requestLayout()
+        WakeWordService.markMicHolderActive(true)
         WakeWordService.setPaused(context.applicationContext, true)
         isVisible = true
         isTypingMode = false
         bubbleIsRetryAction = false
-        includeScreenVision = true
         clearAllCrops()
         drawOverlay?.drawEnabled = capturedScreenshot != null
         sendBtnView?.visibility = View.GONE
         inputEdit?.setText("")
-        updateScreenChipAppearance()
-        rebuildAttachmentPreviewStrip()
 
         scope.launch {
             runCatching {
                 val prefs = PreferencesStore(context.applicationContext).preferencesFlow.first()
+                // #37: Respect user's auto-attach screenshot preference
+                autoAttachScreenshotPref = prefs.assistantAutoAttachScreenshot
+                includeScreenVision = prefs.assistantAutoAttachScreenshot && capturedScreenshot != null
+                mainHandler.post {
+                    updateScreenChipAppearance()
+                    rebuildAttachmentPreviewStrip()
+                }
                 if (::soundEngine.isInitialized) {
                     soundEngine.enabled = prefs.soundsEnabled
                     soundEngine.hapticsEnabled = prefs.hapticsEnabled
@@ -1310,6 +1889,7 @@ class CelliumVoiceInteractionSession(context: Context) : VoiceInteractionSession
                     soundEngine.playAssistantSummon()
                 }
                 faceView?.updateState(newGender = prefs.avatarGender, newMood = "happy")
+                minimizedFaceView?.updateState(newGender = prefs.avatarGender, newMood = "happy")
             }
         }
 
@@ -1333,24 +1913,42 @@ class CelliumVoiceInteractionSession(context: Context) : VoiceInteractionSession
         askJob = null
         llmClient.cancelActiveRequests()
         if (::celliumTts.isInitialized) celliumTts.stop()
-        faceView?.updateState(isListening = false, isMicReady = false, isTalking = false)
+        pillGlowFrame?.setGlowActive(false)
+        faceView?.updateState(
+            isListening = false,
+            isMicReady = false,
+            isTalking = false,
+            newRingMode = AssistantDotFaceView.RingMode.IDLE,
+        )
+        minimizedFaceView?.updateState(
+            isListening = false,
+            isMicReady = false,
+            isTalking = false,
+            newRingMode = AssistantDotFaceView.RingMode.IDLE,
+        )
     }
 
     override fun onHide() {
         isVisible = false
+        isMinimized = false
         rootContainer?.visibility = View.GONE
         // 4h: Closing Cel IMMEDIATELY aborts any background LLM / STT / TTS work!
         cancelAllActiveWork()
+        WakeWordService.markMicHolderActive(false)
         WakeWordService.setPaused(context.applicationContext, false)
         super.onHide()
     }
 
     override fun onDestroy() {
         isVisible = false
+        isMinimized = false
         cancelAllActiveWork()
+        WakeWordService.markMicHolderActive(false)
         WakeWordService.setPaused(context.applicationContext, false)
         clearAllCrops()
         runCatching { speechRecognizer?.destroy() }
+        runCatching { shizukuBridge?.unregisterListeners() }
+        shizukuBridge = null
         if (::celliumTts.isInitialized) runCatching { celliumTts.release() }
         if (::soundEngine.isInitialized) runCatching { soundEngine.release() }
         scope.cancel()
@@ -1369,9 +1967,17 @@ class CelliumVoiceInteractionSession(context: Context) : VoiceInteractionSession
         cloudSttJob?.cancel()
         cloudSttJob = null
         if (::celliumStt.isInitialized) celliumStt.cancelRecording()
+        WakeWordService.markMicHolderActive(false)
         mainHandler.post {
             runCatching { speechRecognizer?.cancel() }
-            faceView?.updateState(isListening = false, isMicReady = false)
+            if (askJob?.isActive != true) {
+                pillGlowFrame?.setGlowActive(false)
+            }
+            faceView?.updateState(
+                isListening = false,
+                isMicReady = false,
+                newRingMode = if (askJob?.isActive == true) AssistantDotFaceView.RingMode.THINKING_PURPLE else AssistantDotFaceView.RingMode.IDLE,
+            )
         }
     }
 
@@ -1407,7 +2013,15 @@ class CelliumVoiceInteractionSession(context: Context) : VoiceInteractionSession
         cancelListeningQuietly()
         isListening = true
         bubbleIsRetryAction = false
-        faceView?.updateState(newMood = "listening", isListening = true, isMicReady = false)
+        WakeWordService.markMicHolderActive(true)
+        WakeWordService.setPaused(context.applicationContext, true)
+        pillGlowFrame?.setGlowActive(true)
+        faceView?.updateState(
+            newMood = "listening",
+            isListening = true,
+            isMicReady = false,
+            newRingMode = AssistantDotFaceView.RingMode.LISTENING_GREEN,
+        )
         showBubble("Starting mic...")
 
         sttLaunchJob = scope.launch {
@@ -1437,10 +2051,16 @@ class CelliumVoiceInteractionSession(context: Context) : VoiceInteractionSession
                         modelOverride = prefs.sttModel,
                         preSpeechTimeoutMs = 60_000L,
                         silenceAutoStopMs = 2_400L,
+                        keepListeningOnBlank = true,
                         onReadyForSpeech = {
                             mainHandler.post {
                                 if (isListening && isVisible && !isTypingMode) {
-                                    faceView?.updateState(newMood = "listening", isListening = true, isMicReady = true)
+                                    faceView?.updateState(
+                                        newMood = "listening",
+                                        isListening = true,
+                                        isMicReady = true,
+                                        newRingMode = AssistantDotFaceView.RingMode.LISTENING_GREEN,
+                                    )
                                     showBubble("Listening...")
                                 }
                             }
@@ -1449,25 +2069,39 @@ class CelliumVoiceInteractionSession(context: Context) : VoiceInteractionSession
                             mainHandler.post {
                                 if (isVisible && !isTypingMode) {
                                     isListening = false
-                                    faceView?.updateState(newMood = "thinking", isListening = false, isMicReady = false)
+                                    faceView?.updateState(
+                                        newMood = "thinking",
+                                        isListening = false,
+                                        isMicReady = false,
+                                        newRingMode = AssistantDotFaceView.RingMode.THINKING_PURPLE,
+                                    )
                                     showBubble("Transcribing...")
                                 }
                             }
                         },
                     )
                     isListening = false
+                    WakeWordService.markMicHolderActive(false)
                     if (!isVisible || isTypingMode) return@launch
                     res.onSuccess { rawTxt ->
                         val cleaned = CelliumSttEngine.sanitizeTranscript(rawTxt)
                         if (cleaned.isNotBlank()) {
                             askCel(cleaned)
                         } else {
-                            faceView?.updateState(newMood = "idle", isListening = false, isMicReady = false)
-                            showBubble("Didn't catch that — tap Mic or type!")
+                            // #21: Never nag "Didn't catch that" — silently stay armed until real speech or close!
+                            mainHandler.postDelayed({
+                                if (isVisible && !isTypingMode && askJob?.isActive != true) {
+                                    startListening()
+                                }
+                            }, 220L)
                         }
                     }.onFailure {
-                        faceView?.updateState(newMood = "idle", isListening = false, isMicReady = false)
-                        showBubble("Mic idle — tap Mic or type!")
+                        // #21: Silent re-arm on timeout/no-speech instead of nagging
+                        mainHandler.postDelayed({
+                            if (isVisible && !isTypingMode && askJob?.isActive != true) {
+                                startListening()
+                            }
+                        }, 360L)
                     }
                 }
             } else {
@@ -1496,9 +2130,9 @@ class CelliumVoiceInteractionSession(context: Context) : VoiceInteractionSession
             runCatching { speechRecognizer?.cancel() }
             if (combined.isNotEmpty()) {
                 askCel(combined)
-            } else {
-                faceView?.updateState(newMood = "idle", isListening = false, isMicReady = false)
-                showBubble("Didn't catch that — tap Mic or type!")
+            } else if (isVisible && !isTypingMode) {
+                // #21: Silently stay armed waiting for real speech
+                startDeviceSpeechRecognizer()
             }
         }
     }
@@ -1515,7 +2149,12 @@ class CelliumVoiceInteractionSession(context: Context) : VoiceInteractionSession
                     override fun onReadyForSpeech(params: Bundle?) {
                         mainHandler.post {
                             if (isListening && isVisible && !isTypingMode) {
-                                faceView?.updateState(newMood = "listening", isListening = true, isMicReady = true)
+                                faceView?.updateState(
+                                    newMood = "listening",
+                                    isListening = true,
+                                    isMicReady = true,
+                                    newRingMode = AssistantDotFaceView.RingMode.LISTENING_GREEN,
+                                )
                                 if (deviceSpeechBuffer.isEmpty()) showBubble("Listening...")
                             }
                         }
@@ -1543,8 +2182,26 @@ class CelliumVoiceInteractionSession(context: Context) : VoiceInteractionSession
                             if (deviceSilenceFlushJob?.isActive != true) scheduleDeviceUtteranceFlush()
                             return
                         }
-                        isListening = false
-                        faceView?.updateState(newMood = "idle", isListening = false, isMicReady = false)
+                        // #21: Silently re-arm on silence/no-match instead of giving up or nagging!
+                        val retryable = error == SpeechRecognizer.ERROR_NO_MATCH ||
+                            error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT ||
+                            error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY
+                        if (retryable) {
+                            mainHandler.postDelayed({
+                                if (isVisible && !isTypingMode && isListening) {
+                                    runCatching { speechRecognizer?.startListening(buildDeviceSpeechIntent()) }
+                                }
+                            }, 240L)
+                        } else {
+                            isListening = false
+                            pillGlowFrame?.setGlowActive(false)
+                            faceView?.updateState(
+                                newMood = "idle",
+                                isListening = false,
+                                isMicReady = false,
+                                newRingMode = AssistantDotFaceView.RingMode.IDLE,
+                            )
+                        }
                     }
                     override fun onResults(results: Bundle?) {
                         if (!isVisible || isTypingMode || !isListening) return
@@ -1564,9 +2221,12 @@ class CelliumVoiceInteractionSession(context: Context) : VoiceInteractionSession
                         } else if (deviceSpeechBuffer.isNotEmpty()) {
                             if (deviceSilenceFlushJob?.isActive != true) scheduleDeviceUtteranceFlush()
                         } else {
-                            isListening = false
-                            faceView?.updateState(newMood = "idle", isListening = false, isMicReady = false)
-                            showBubble("Didn't catch that — tap Mic or type!")
+                            // #21: Blank transcript -> stay silently armed without nagging!
+                            mainHandler.postDelayed({
+                                if (isVisible && !isTypingMode && isListening) {
+                                    runCatching { speechRecognizer?.startListening(buildDeviceSpeechIntent()) }
+                                }
+                            }, 220L)
                         }
                     }
                     override fun onPartialResults(partialResults: Bundle?) {
@@ -1626,7 +2286,17 @@ class CelliumVoiceInteractionSession(context: Context) : VoiceInteractionSession
         if (cleanedUserText.isEmpty()) return
         cancelListeningQuietly()
         bubbleIsRetryAction = false
-        faceView?.updateState(newMood = "thinking", isListening = false, isMicReady = false)
+        pillGlowFrame?.setGlowActive(true)
+        faceView?.updateState(
+            newMood = "thinking",
+            isListening = false,
+            isMicReady = false,
+            newRingMode = AssistantDotFaceView.RingMode.THINKING_PURPLE,
+        )
+        minimizedFaceView?.updateState(
+            newMood = "thinking",
+            newRingMode = AssistantDotFaceView.RingMode.THINKING_PURPLE,
+        )
         showBubble("Thinking...")
 
         val usedFullScreenThisTurn = explicitBitmaps == null && includeScreenVision &&
@@ -1766,6 +2436,22 @@ class CelliumVoiceInteractionSession(context: Context) : VoiceInteractionSession
                         } catch (e: Exception) {
                             if (!UniversalLlmClient.isRetryableError(e) || attempt >= maxRetries) throw e
                             attempt++
+                            val retryExpr = when (attempt) {
+                                1 -> "Nervous"
+                                2 -> "Sad"
+                                3 -> "Crying"
+                                else -> "Heavy Sobbing"
+                            }
+                            faceView?.updateState(
+                                newMood = "worried",
+                                expressionOverride = retryExpr,
+                                newRingMode = AssistantDotFaceView.RingMode.RETRYING_RED,
+                            )
+                            minimizedFaceView?.updateState(
+                                newMood = "worried",
+                                expressionOverride = retryExpr,
+                                newRingMode = AssistantDotFaceView.RingMode.RETRYING_RED,
+                            )
                             showBubble("Busy — retrying ($attempt/$maxRetries)...")
                             delay(1200L * attempt)
                         }
@@ -1778,15 +2464,33 @@ class CelliumVoiceInteractionSession(context: Context) : VoiceInteractionSession
                         val resultsText = buildString {
                             if (actions.isNotEmpty()) {
                                 showBubble("Running action...")
-                                faceView?.updateState(newMood = "working", newGender = prefs.avatarGender)
+                                faceView?.updateState(
+                                    newMood = "working",
+                                    newGender = prefs.avatarGender,
+                                    newRingMode = AssistantDotFaceView.RingMode.BUSY_ORANGE,
+                                )
+                                minimizedFaceView?.updateState(
+                                    newMood = "working",
+                                    newGender = prefs.avatarGender,
+                                    newRingMode = AssistantDotFaceView.RingMode.BUSY_ORANGE,
+                                )
                                 for (payload in actions.take(3)) {
-                                    val res = AndroidDeviceActions.executePayload(appCtx, payload, webTools)
+                                    val res = AndroidDeviceActions.executePayload(
+                                        context = appCtx,
+                                        rawPayload = payload,
+                                        webTools = webTools,
+                                        shizukuBridge = shizukuBridge,
+                                    )
                                     appendLine("[DEVICE_ACTION_RESULT (${res.action}, success=${res.success})]: ${res.output}")
                                 }
                             }
                             if (!webQuery.isNullOrBlank()) {
                                 showBubble("Searching web...")
-                                faceView?.updateState(newMood = "curious", newGender = prefs.avatarGender)
+                                faceView?.updateState(
+                                    newMood = "curious",
+                                    newGender = prefs.avatarGender,
+                                    newRingMode = AssistantDotFaceView.RingMode.BUSY_ORANGE,
+                                )
                                 val searchRes = webTools.searchWeb(webQuery, maxResults = 4)
                                 val block = searchRes.fold(
                                     onSuccess = { items ->
@@ -1859,7 +2563,17 @@ class CelliumVoiceInteractionSession(context: Context) : VoiceInteractionSession
                 lastFailedImages = emptyList()
 
                 if (!isVisible) return@launch
-                faceView?.updateState(newMood = mood, newGender = prefs.avatarGender)
+                pillGlowFrame?.setGlowActive(false)
+                faceView?.updateState(
+                    newMood = mood,
+                    newGender = prefs.avatarGender,
+                    newRingMode = AssistantDotFaceView.RingMode.IDLE,
+                )
+                minimizedFaceView?.updateState(
+                    newMood = mood,
+                    newGender = prefs.avatarGender,
+                    newRingMode = AssistantDotFaceView.RingMode.IDLE,
+                )
 
                 // 4j & 4t: Hold text reveal until voice audio starts playing (or typewriter for Synth!)
                 val voiceEngine = prefs.liveTtsEngine
@@ -1885,6 +2599,7 @@ class CelliumVoiceInteractionSession(context: Context) : VoiceInteractionSession
                             mainHandler.post {
                                 if (!isVisible) return@post
                                 faceView?.updateState(isTalking = true)
+                                minimizedFaceView?.updateState(isTalking = true)
                                 if (!isSynth) showBubble(reply)
                             }
                         },
@@ -1894,12 +2609,14 @@ class CelliumVoiceInteractionSession(context: Context) : VoiceInteractionSession
                         onComplete = {
                             mainHandler.post {
                                 faceView?.updateState(isTalking = false)
+                                minimizedFaceView?.updateState(isTalking = false)
                                 if (isVisible) showBubble(reply)
                                 // #2d: Hold emotional expression naturally before relaxing back to idle
                                 moodRelaxRunnable?.let { mainHandler.removeCallbacks(it) }
                                 val r = Runnable {
                                     if (isVisible && !isListening) {
                                         faceView?.updateState(newMood = "idle")
+                                        minimizedFaceView?.updateState(newMood = "idle")
                                     }
                                 }
                                 moodRelaxRunnable = r
@@ -1914,10 +2631,12 @@ class CelliumVoiceInteractionSession(context: Context) : VoiceInteractionSession
                 // Aborted cleanly on close/hide
             } catch (e: Exception) {
                 // 4v: Preserve prompt + images so user can tap bubble to retry when back online!
+                pillGlowFrame?.setGlowActive(false)
                 lastFailedPrompt = cleanedUserText
                 lastFailedImages = bitmapsToSend
                 bubbleIsRetryAction = true
-                faceView?.updateState(newMood = "error")
+                faceView?.updateState(newMood = "error", newRingMode = AssistantDotFaceView.RingMode.RETRYING_RED)
+                minimizedFaceView?.updateState(newMood = "error", newRingMode = AssistantDotFaceView.RingMode.RETRYING_RED)
                 showBubble("Offline/Error: ${e.localizedMessage?.take(90) ?: "Request failed"}\nTap here to Retry")
             }
         }

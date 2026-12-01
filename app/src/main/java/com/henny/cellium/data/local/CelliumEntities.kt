@@ -20,6 +20,8 @@ data class ProviderProfileEntity(
     val requiresKey: Boolean = true,
     val isCustom: Boolean = false,
     val usageCount: Int = 0,
+    val supportedThinkingLevels: String = "",
+    val selectedThinkingLevel: String = "",
     val updatedAtMs: Long = System.currentTimeMillis(),
 )
 
@@ -40,6 +42,7 @@ data class SessionEntity(
     val arenaProviderB: String = "preset_pollinations_free",
     val arenaModelB: String = "openai-fast",
     val arenaPersonaB: String = "celysia",
+    val arenaParticipantsJson: String = "",
     val activeLeafId: String = "",
     val messageCount: Int = 0,
     val tokenCount: Long = 0L,
@@ -63,6 +66,8 @@ data class MessageEntity(
     val speakerLabel: String = "",
     val content: String,
     val thought: String = "",
+    val preToolContent: String = "",
+    val toolPillsJson: String = "[]",
     val toolCommand: String = "",
     val toolOutput: String = "",
     val toolStatus: String = "", // "", "pending", "approved", "denied", "blocked"

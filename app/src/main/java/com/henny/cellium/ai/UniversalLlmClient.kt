@@ -145,26 +145,27 @@ class UniversalLlmClient {
         }
 
         if (agentModeEnabled && contextConfig.includeAgentInstructions) {
-            append("\n\n[Cel.Cellium Android Agent Mode & Multi-Image File Vision]\n")
+            append("\n\n[Cel.Cellium Autonomous Agent Mode — OpenCode Read-Reason-Act Execution]\n")
             append("Project Workspace Directory: $agentWorkspacePath\n")
             append(
                 if (shizukuConnected) {
-                    "Shizuku privileged shell IS CONNECTED (full ADB/system access + workspace files). When the user asks to inspect the device, run diagnostics, manage files in the workspace, check storage/RAM/battery, or execute shell commands:\n" +
-                        "1. Output ONLY a single raw tool block and NOTHING ELSE (no intro sentence, no markdown ``` fences, no comments):\n" +
+                    "Shizuku privileged shell IS CONNECTED (full ADB/system access + workspace files). Operate like an elite autonomous coding & system engineer:\n" +
+                        "1. READ-REASON-ACT: Inspect files/state before modifying, chain commands step-by-step until the goal is verified complete, and never guess file contents.\n" +
+                        "2. Emit a single raw tool block (no markdown ``` fences) whenever you need to run a shell command:\n" +
                         "[SHIZUKU_RUN]\n<single shell command>\n[/SHIZUKU_RUN]\n" +
-                        "2. Cellium executes it immediately and sends stdout back to you so you can then give the final answer.\n" +
-                        "3. For project files, work inside $agentWorkspacePath. Never emit destructive commands.\n"
+                        "3. Cellium executes it immediately and returns stdout/stderr so you can continue autonomously or report your concise verified summary.\n" +
+                        "4. Keep project files inside $agentWorkspacePath. Never emit destructive commands like rm -rf /.\n"
                 } else {
-                    "Local Android Shell IS ACTIVE (Shizuku is NOT connected, so privileged ADB commands like pm/am/dumpsys/settings are unavailable, but normal shell commands like ls, cat, pwd, mkdir, cp, mv, find, grep, wc, sed, head, tail, df, uname, date, sh scripts, and inspecting files inside the workspace work right away!).\n" +
-                        "1. To run a normal shell command, output ONLY a single raw tool block and NOTHING ELSE (no markdown ``` fences):\n" +
+                    "Local Android Shell IS ACTIVE (standard shell tools ls, cat, pwd, mkdir, cp, mv, find, grep, wc, sed, head, tail, df, uname, date, sh scripts work immediately inside $agentWorkspacePath; privileged ADB pm/am/dumpsys require Shizuku).\n" +
+                        "1. READ-REASON-ACT: Emit a single raw tool block (no markdown ``` fences) to inspect or execute:\n" +
                         "[SHIZUKU_RUN]\n<single shell command>\n[/SHIZUKU_RUN]\n" +
-                        "2. If the user specifically needs privileged Android system commands (pm, am, dumpsys, settings), tell them in 1 sentence to authorize Shizuku in Settings -> Agent & Shizuku.\n"
+                        "2. Chain steps cleanly until verified, then give a concise summary. If privileged Android commands (pm/am/dumpsys) are needed, tell the user in 1 sentence to authorize Shizuku in Settings -> Agent & Shizuku.\n"
                 }
             )
             append(
-                "4. DIRECT MULTI-IMAGE INSPECTION (OpenCode / Antigravity style): Whenever the user wants you to literally view, look at, inspect, or compare one or multiple image files on device storage (e.g. .png, .jpg, .jpeg, .webp paths you found via ls/find or provided by the user), NEVER hesitate or say you can only read filenames! Immediately output ONLY:\n" +
-                    "[VIEW_IMAGE]\n/full/path/to/image1.png\n/full/path/to/image2.jpg\n[/VIEW_IMAGE]\n" +
-                    "Cellium loads up to 5 images at once (via normal storage or Shizuku) and sends the real pixels directly to your vision so you can examine them thoroughly!"
+                "5. DIRECT MULTI-IMAGE INSPECTION: Whenever the user wants you to view, inspect, or compare image files on device storage (.png/.jpg/.webp), immediately output:\n" +
+                    "[VIEW_IMAGE]\n/full/path/to/image1.png\n[/VIEW_IMAGE]\n" +
+                    "Cellium loads up to 5 images at once directly into your vision."
             )
         }
 
@@ -627,6 +628,7 @@ class UniversalLlmClient {
             }
         }
 
+        val thinkingLvl = provider.selectedThinkingLevel.trim().lowercase()
         val payload = buildJsonObject {
             put("model", provider.selectedModel.trim())
             put("messages", messagesJson)
@@ -634,6 +636,28 @@ class UniversalLlmClient {
             put("temperature", provider.temperature.toDouble())
             put("top_p", provider.topP.toDouble())
             put("max_tokens", provider.maxTokens.coerceIn(128, 16384))
+            if (thinkingLvl.isNotBlank() && thinkingLvl != "auto" && thinkingLvl != "default") {
+                val isGoogleCompat = cleanBase.contains("generativelanguage.googleapis.com", ignoreCase = true)
+                val isOpenRouter = cleanBase.contains("openrouter.ai", ignoreCase = true)
+                val mappedEffort = when (thinkingLvl) {
+                    "off", "none" -> "none"
+                    "minimal" -> if (isGoogleCompat) "minimal" else "low"
+                    "xhigh" -> if (isGoogleCompat) "high" else "high"
+                    else -> thinkingLvl
+                }
+                if (isOpenRouter) {
+                    put("reasoning", buildJsonObject {
+                        if (mappedEffort == "none") {
+                            put("exclude", true)
+                            put("effort", "none")
+                        } else {
+                            put("effort", mappedEffort)
+                        }
+                    })
+                } else {
+                    put("reasoning_effort", mappedEffort)
+                }
+            }
         }.toString()
 
         val endpoint = if (cleanBase.endsWith("/chat/completions")) cleanBase else "$cleanBase/chat/completions"
@@ -762,11 +786,26 @@ class UniversalLlmClient {
             }
         }
 
+        val thinkingLvl = provider.selectedThinkingLevel.trim().lowercase()
+        val anthropicBudget = when (thinkingLvl) {
+            "minimal", "low" -> 1024
+            "medium" -> 4096
+            "high" -> 10000
+            "xhigh" -> 16000
+            else -> 0
+        }
         val payload = buildJsonObject {
             put("model", provider.selectedModel.trim())
-            put("max_tokens", provider.maxTokens.coerceIn(128, 8192))
-            put("temperature", provider.temperature.toDouble())
+            val maxTok = if (anthropicBudget > 0) maxOf(provider.maxTokens.coerceIn(128, 16384), anthropicBudget + 1024) else provider.maxTokens.coerceIn(128, 8192)
+            put("max_tokens", maxTok)
+            put("temperature", if (anthropicBudget > 0) 1.0 else provider.temperature.toDouble())
             put("stream", true)
+            if (anthropicBudget > 0) {
+                put("thinking", buildJsonObject {
+                    put("type", "enabled")
+                    put("budget_tokens", anthropicBudget)
+                })
+            }
             if (systemPrompt.isNotBlank()) put("system", systemPrompt)
             put("messages", messagesJson)
         }.toString()
@@ -1113,6 +1152,41 @@ class UniversalLlmClient {
                 msg.contains("timed out") ||
                 msg.contains("connection reset") ||
                 msg.contains("unable to resolve host")
+        }
+
+        /**
+         * Discovers supported thinking / reasoning effort levels for a given provider + model.
+         * Returns an empty list if the selected model does not expose configurable reasoning levels.
+         */
+        fun discoverThinkingLevels(protocol: String, baseUrl: String, modelName: String): List<String> {
+            val proto = protocol.lowercase()
+            val url = baseUrl.lowercase()
+            val m = modelName.lowercase().removePrefix("models/")
+            if (m.isBlank() || proto == "on_device") return emptyList()
+
+            // Google Gemini 2.5 / 3.x thinking models (native or via OpenRouter/Vertex)
+            if (m.contains("gemini-2.5") || m.contains("gemini-3") || m.contains("gemini-thinking") || m.contains("thinking-exp")) {
+                return listOf("auto", "minimal", "low", "medium", "high", "xhigh")
+            }
+
+            // Anthropic Claude 3.7 / Claude 4 / Sonnet 4 / Opus 4 extended thinking
+            if (proto == "anthropic" || m.contains("claude-3-7") || m.contains("claude-3.7") ||
+                m.contains("claude-4") || m.contains("claude-sonnet-4") || m.contains("claude-opus-4") ||
+                m.contains("claude-haiku-4")
+            ) {
+                return listOf("auto", "off", "low", "medium", "high")
+            }
+
+            // OpenAI o1/o3/o4/gpt-5 or OpenRouter/DeepSeek/Qwen/Grok reasoning models
+            val isReasoningOpenAi = m.startsWith("o1") || m.startsWith("o3") || m.startsWith("o4") ||
+                m.contains("/o1") || m.contains("/o3") || m.contains("/o4") ||
+                m.contains("gpt-5") || m.contains("deepseek-r1") || m.contains("deepseek-reasoner") ||
+                m.contains("qwq") || m.contains("qwen3") || m.contains("grok-3") || m.contains("grok-4") ||
+                m.contains("reasoning") || m.contains("think")
+            if (isReasoningOpenAi || url.contains("openai.com") && (m.contains("o1") || m.contains("o3") || m.contains("o4") || m.contains("gpt-5"))) {
+                return listOf("auto", "none", "low", "medium", "high")
+            }
+            return emptyList()
         }
     }
 }

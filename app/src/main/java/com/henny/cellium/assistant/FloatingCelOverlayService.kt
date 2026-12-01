@@ -1,5 +1,7 @@
 package com.henny.cellium.assistant
 
+import android.Manifest
+import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.Notification
 import android.app.NotificationChannel
@@ -8,17 +10,29 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.ColorFilter
+import android.graphics.ImageFormat
 import android.graphics.LinearGradient
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.PixelFormat
 import android.graphics.RadialGradient
+import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.Typeface
+import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
+import android.hardware.camera2.CameraCaptureSession
+import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CameraDevice
+import android.hardware.camera2.CameraManager
+import android.hardware.camera2.CaptureRequest
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
 import android.media.ImageReader
@@ -27,6 +41,7 @@ import android.media.projection.MediaProjectionManager
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
+import android.os.HandlerThread
 import android.os.IBinder
 import android.os.Looper
 import android.os.SystemClock
@@ -37,6 +52,8 @@ import android.provider.Settings
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
+import android.text.InputType
+import android.text.TextUtils
 import android.util.DisplayMetrics
 import android.util.TypedValue
 import android.view.Gravity
@@ -50,21 +67,19 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
 import com.henny.cellium.MainActivity
 import com.henny.cellium.R
 import com.henny.cellium.ai.ProviderPresets
 import com.henny.cellium.ai.UniversalLlmClient
 import com.henny.cellium.ai.WebToolsClient
 import com.henny.cellium.avatar.AvatarStudioLiveBus
-import com.henny.cellium.avatar.AvatarStudioLiveEvent
 import com.henny.cellium.avatar.ExpressionDirector
-import com.henny.cellium.avatar.FLOATING_IDLE_LINES
-import com.henny.cellium.avatar.FLOATING_WAKE_UP_LINES
-import com.henny.cellium.avatar.HELL_PIT_PANIC_LINES
 import com.henny.cellium.avatar.HELL_PIT_RELIEVED_EXPRESSIONS
-import com.henny.cellium.avatar.HELL_PIT_RELIEVED_LINES
 import com.henny.cellium.avatar.HELL_PIT_SCARED_EXPRESSIONS
 import com.henny.cellium.avatar.MoodDetector
+import com.henny.cellium.avatar.VoiceLineBank
+import com.henny.cellium.avatar.VoiceLineCategory
 import com.henny.cellium.core.CelliumSoundEngine
 import com.henny.cellium.core.CelliumSttEngine
 import com.henny.cellium.core.CelliumTtsEngine
@@ -76,6 +91,7 @@ import com.henny.cellium.data.CustomPersona
 import com.henny.cellium.data.local.CelliumDatabase
 import com.henny.cellium.data.local.MessageEntity
 import com.henny.cellium.data.local.SessionEntity
+import com.henny.cellium.shizuku.ShizukuBridge
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -88,18 +104,18 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import java.io.FileOutputStream
+import java.security.MessageDigest
 import java.util.UUID
+import kotlin.coroutines.resume
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.min
 import kotlin.math.sin
-
-import android.Manifest
-import android.content.pm.PackageManager
-import androidx.core.content.ContextCompat
 
 private const val LEGACY_OVERLAY_CHANNEL_ID = "cellium_floating_cel"
 private const val OVERLAY_CHANNEL_ID = "cellium_floating_cel_silent_v2"
@@ -240,20 +256,115 @@ private class HellAbyssDismissView(context: Context) : View(context) {
 }
 
 /**
- * True System-Wide Floating Cel Overlay (v2611.26.1):
- * - 4j: Stage indicators + holds reply reveal until TTS audio starts (or typewriter reveal for Synth!)
- * - 4k: Saves Screen Vision screenshots into MessageEntity.attachmentPath + filters "." STT noise
- * - 4l: Turning Auto Chat OFF cancels listening cleanly without transcribing/sending
- * - 4m: Quiet AndroidDeviceActions agentic loop (time, apps, alarms, timers, flashlight, volume, etc.)
- * - 4o: Random scared/worried expression in Hell Abyss; random relieved expression on drag-out -> idle after 2s
- * - 4p: Bubble anchors snugly beside Cel on BOTH left (Gravity.END) and right (Gravity.START) sides!
- * - 4q: True always-listening Auto Mode loop (never disables itself after silent timeouts!)
- * - 4r: Active persona support
- * - 4s: Quick "Switch Chat" / "+ New Chat" overlay menu without closing Floating Cel
- * - 4t: Separate Live/Floating voice profile (including Synth typing animation!)
- * - 4v: Preserves failed message with tappable Retry bubble on offline/network errors
- * - 4x: Continuously animated pixel face via upgraded AssistantDotFaceView
+ * #13: Crisp vector icon Drawable for Floating Cel side menu & chat picker rows (zero emoji glyphs).
  */
+private class MenuGlyphDrawable(
+    private val kind: String,
+    private val color: Int,
+    private val sizePx: Int,
+) : Drawable() {
+    private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+        this.color = this@MenuGlyphDrawable.color
+    }
+    private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+        this.color = this@MenuGlyphDrawable.color
+    }
+    private val rect = RectF()
+    private val path = Path()
+
+    override fun getIntrinsicWidth(): Int = sizePx
+    override fun getIntrinsicHeight(): Int = sizePx
+
+    override fun draw(canvas: Canvas) {
+        val b = bounds
+        val w = b.width().toFloat().coerceAtLeast(1f)
+        val h = b.height().toFloat().coerceAtLeast(1f)
+        val cx = b.left + w * 0.5f
+        val cy = b.top + h * 0.5f
+        val u = min(w, h)
+        stroke.strokeWidth = (u * 0.11f).coerceIn(2f, 4.2f)
+
+        when (kind) {
+            "auto" -> {
+                rect.set(cx - u * 0.34f, cy - u * 0.28f, cx + u * 0.34f, cy + u * 0.28f)
+                canvas.drawArc(rect, 200f, 145f, false, stroke)
+                canvas.drawArc(rect, 20f, 145f, false, stroke)
+                canvas.drawCircle(cx + u * 0.28f, cy - u * 0.12f, u * 0.08f, fill)
+                canvas.drawCircle(cx - u * 0.28f, cy + u * 0.12f, u * 0.08f, fill)
+            }
+            "mic" -> {
+                rect.set(cx - u * 0.15f, cy - u * 0.36f, cx + u * 0.15f, cy + u * 0.08f)
+                canvas.drawRoundRect(rect, u * 0.15f, u * 0.15f, stroke)
+                rect.set(cx - u * 0.28f, cy - u * 0.12f, cx + u * 0.28f, cy + u * 0.22f)
+                canvas.drawArc(rect, 0f, 180f, false, stroke)
+                canvas.drawLine(cx, cy + u * 0.22f, cx, cy + u * 0.38f, stroke)
+                canvas.drawLine(cx - u * 0.16f, cy + u * 0.38f, cx + u * 0.16f, cy + u * 0.38f, stroke)
+            }
+            "keyboard" -> {
+                rect.set(cx - u * 0.38f, cy - u * 0.24f, cx + u * 0.38f, cy + u * 0.24f)
+                canvas.drawRoundRect(rect, u * 0.08f, u * 0.08f, stroke)
+                canvas.drawLine(cx - u * 0.22f, cy - u * 0.07f, cx + u * 0.22f, cy - u * 0.07f, stroke)
+                canvas.drawLine(cx - u * 0.16f, cy + u * 0.10f, cx + u * 0.16f, cy + u * 0.10f, stroke)
+            }
+            "chat" -> {
+                rect.set(cx - u * 0.34f, cy - u * 0.28f, cx + u * 0.34f, cy + u * 0.18f)
+                canvas.drawRoundRect(rect, u * 0.14f, u * 0.14f, stroke)
+                path.reset()
+                path.moveTo(cx - u * 0.16f, cy + u * 0.18f)
+                path.lineTo(cx - u * 0.28f, cy + u * 0.35f)
+                path.lineTo(cx + u * 0.02f, cy + u * 0.18f)
+                canvas.drawPath(path, stroke)
+            }
+            "eye" -> {
+                path.reset()
+                path.moveTo(cx - u * 0.38f, cy)
+                path.quadTo(cx, cy - u * 0.36f, cx + u * 0.38f, cy)
+                path.quadTo(cx, cy + u * 0.36f, cx - u * 0.38f, cy)
+                canvas.drawPath(path, stroke)
+                canvas.drawCircle(cx, cy, u * 0.12f, fill)
+            }
+            "camera" -> {
+                rect.set(cx - u * 0.36f, cy - u * 0.20f, cx + u * 0.36f, cy + u * 0.28f)
+                canvas.drawRoundRect(rect, u * 0.10f, u * 0.10f, stroke)
+                canvas.drawLine(cx - u * 0.14f, cy - u * 0.20f, cx - u * 0.08f, cy - u * 0.32f, stroke)
+                canvas.drawLine(cx - u * 0.08f, cy - u * 0.32f, cx + u * 0.08f, cy - u * 0.32f, stroke)
+                canvas.drawLine(cx + u * 0.08f, cy - u * 0.32f, cx + u * 0.14f, cy - u * 0.20f, stroke)
+                canvas.drawCircle(cx, cy + u * 0.04f, u * 0.13f, stroke)
+            }
+            "open" -> {
+                rect.set(cx - u * 0.32f, cy - u * 0.18f, cx + u * 0.18f, cy + u * 0.32f)
+                canvas.drawRoundRect(rect, u * 0.08f, u * 0.08f, stroke)
+                canvas.drawLine(cx - u * 0.04f, cy + u * 0.04f, cx + u * 0.34f, cy - u * 0.34f, stroke)
+                canvas.drawLine(cx + u * 0.10f, cy - u * 0.34f, cx + u * 0.34f, cy - u * 0.34f, stroke)
+                canvas.drawLine(cx + u * 0.34f, cy - u * 0.34f, cx + u * 0.34f, cy - u * 0.10f, stroke)
+            }
+            "lock" -> {
+                rect.set(cx - u * 0.26f, cy - u * 0.04f, cx + u * 0.26f, cy + u * 0.34f)
+                canvas.drawRoundRect(rect, u * 0.08f, u * 0.08f, stroke)
+                rect.set(cx - u * 0.16f, cy - u * 0.32f, cx + u * 0.16f, cy + u * 0.04f)
+                canvas.drawArc(rect, 180f, 180f, false, stroke)
+            }
+        }
+    }
+
+    override fun setAlpha(alpha: Int) {
+        stroke.alpha = alpha
+        fill.alpha = alpha
+    }
+
+    override fun setColorFilter(colorFilter: ColorFilter?) {
+        stroke.colorFilter = colorFilter
+        fill.colorFilter = colorFilter
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
+}
+
 class FloatingCelOverlayService : Service() {
 
     private lateinit var wm: WindowManager
@@ -275,9 +386,11 @@ class FloatingCelOverlayService : Service() {
     private var sideMenuContainer: LinearLayout? = null
     private var sideMenuParams: WindowManager.LayoutParams? = null
     private var sideMenuVisible = false
+    private var sideMenuClosedAtMs = 0L
 
     private var chatPickerContainer: LinearLayout? = null
     private var chatPickerVisible = false
+    private var pinPromptContainer: LinearLayout? = null
 
     private var abyssView: HellAbyssDismissView? = null
     private var abyssParams: WindowManager.LayoutParams? = null
@@ -302,6 +415,7 @@ class FloatingCelOverlayService : Service() {
     private lateinit var soundEngine: CelliumSoundEngine
     private lateinit var celliumTts: CelliumTtsEngine
     private lateinit var celliumStt: CelliumSttEngine
+    private var shizukuBridge: ShizukuBridge? = null
 
     private var isListening = false
     private var isTalking = false
@@ -309,15 +423,15 @@ class FloatingCelOverlayService : Service() {
     private var isDragging = false
     private var handsFreeEnabled = false
 
-    // Living idle lifecycle + angry wake-up / Hell Abyss relieved hold guards + #2g idle screen-peek
+    // Living idle lifecycle + realistic sleep/wake (#7) + Hell Abyss guards (#6)
     private var lastInteractionMs = SystemClock.uptimeMillis()
     private var lastScreenPeekMs = 0L
     private var lastHellPitLineMs = 0L
     private var lastStudioTeaseMs = 0L
-    private var lastIdleLine: String? = null
-    private var lastWakeLine: String? = null
-    private var lastPanicLine: String? = null
-    private var lastRelievedLine: String? = null
+    private var dragStartMs = 0L
+    private var sleepDragWokeUp = false
+    private var lastTiredDragLineMs = 0L
+    private val sleepTapTimestamps = ArrayDeque<Long>()
     private var angryHoldUntilMs = 0L
     private var relievedHoldUntilMs = 0L
     private var replyMoodHoldUntilMs = 0L
@@ -331,7 +445,7 @@ class FloatingCelOverlayService : Service() {
     private var studioObserverJob: Job? = null
     private var screenPeekJob: Job? = null
 
-    // Persistent conversation memory + quick chat switcher (#4s)
+    // Persistent conversation memory + quick chat switcher (#4s & #29)
     private var floatingSessionId: String? = null
     private var floatingSessionTitle: String = "New Chat"
     private var lastFloatingMsgId: String? = null
@@ -342,15 +456,11 @@ class FloatingCelOverlayService : Service() {
     private var lastFailedScreenBmp: Bitmap? = null
     private var bubbleIsRetryAction = false
 
-    // MediaProjection for Live Screen Vision
+    // MediaProjection + Shizuku Screen Vision + Camera2 single-shot sharing (#15 & #30)
     private var mediaProjection: MediaProjection? = null
     private var screenVisionEnabled = false
+    private var cameraVisionEnabled = false
     private var pendingScreenQuestion: String? = null
-
-    private fun pickNonRepeating(pool: List<String>, last: String?): String {
-        val candidates = pool.filter { it != last }
-        return (if (candidates.isNotEmpty()) candidates else pool).random()
-    }
 
     private val idleTickerRunnable = object : Runnable {
         override fun run() {
@@ -358,9 +468,8 @@ class FloatingCelOverlayService : Service() {
             if (!busy && faceContainer != null && !isAngryHeld() && !isRelievedHeld() && !isReplyMoodHeld()) {
                 val now = SystemClock.uptimeMillis()
                 val idleSec = (now - lastInteractionMs) / 1000L
-                // #2f: Strictly wait >= 60s of genuine idle before showing ANY idle message (never right after answering!)
-                if (idleSec >= 300L && isAsleep && (now - lastScreenPeekMs) >= 300_000L) {
-                    // #2g: After 5+ min genuine idle, optionally peek at screen & tease if enabled + vision ready
+                // #2f & #8: Strictly wait >= 60s of genuine idle, and ONLY peek when screenVisionEnabled == true!
+                if (idleSec >= 300L && isAsleep && screenVisionEnabled && (now - lastScreenPeekMs) >= 300_000L) {
                     maybeTriggerIdleScreenPeek(reason = "woke_from_long_idle")
                 } else if (idleSec >= 120L && !isAsleep) {
                     isAsleep = true
@@ -369,9 +478,10 @@ class FloatingCelOverlayService : Service() {
                     hideSpeechBubble()
                 } else if (idleSec >= 60L && !isBored && !isAsleep) {
                     isBored = true
-                    val line = pickNonRepeating(FLOATING_IDLE_LINES, lastIdleLine).also { lastIdleLine = it }
+                    val line = VoiceLineBank.next(VoiceLineCategory.FLOATING_IDLE)
                     faceView?.updateState(newMood = "bored", expressionOverride = null)
                     showSpeechBubble(line, autoHideMs = 4500L)
+                    persistAmbientOverlayLine(line, "bored")
                 }
             }
             mainHandler.postDelayed(this, 1000L)
@@ -384,6 +494,7 @@ class FloatingCelOverlayService : Service() {
         super.onCreate()
         wm = getSystemService(WindowManager::class.java)
         initAudio()
+        shizukuBridge = ShizukuBridge(applicationContext).also { it.registerListeners() }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -452,7 +563,8 @@ class FloatingCelOverlayService : Service() {
                 faceView?.updateState(isHandsFree = true)
             }
             if (requestScreenVision && !screenVisionEnabled) {
-                if (mediaProjection != null) {
+                // #15: Prefer zero-prompt Shizuku screen capture before falling back to MediaProjection!
+                if (shizukuBridge?.isConnected() == true || mediaProjection != null) {
                     screenVisionEnabled = true
                     updateScreenVisionChip()
                 } else {
@@ -485,25 +597,89 @@ class FloatingCelOverlayService : Service() {
         }
     }
 
-    // #2h: Varied wake-up lines + natural persistent grumpy/angry expression EVEN AFTER text fades!
+    /** #11: Persists Floating Cel's ambient spoken lines (wake-up, bored, Hell-Pit panic/save) to Room chat history! */
+    private fun persistAmbientOverlayLine(line: String, mood: String) {
+        val clean = line.trim()
+        if (clean.isEmpty()) return
+        scope.launch(Dispatchers.IO) {
+            runCatching {
+                val dao = CelliumDatabase.getInstance(applicationContext).dao()
+                val prefs = PreferencesStore(applicationContext).preferencesFlow.first()
+                val personas = dao.getAllPersonasOnce().map {
+                    CustomPersona(it.id, it.name, it.iconKey, it.tagline, it.systemPrompt, it.accentHex)
+                }
+                val activeSess = floatingSessionId?.let { dao.getSession(it) }
+                val personaId = activeSess?.personaId?.ifBlank { prefs.defaultPersonaId } ?: prefs.defaultPersonaId
+                val persona = BuiltInPersonas.resolve(personaId, personas)
+                val prov = dao.getProvider(prefs.activeProviderId)
+                    ?: dao.getAllProviders().firstOrNull { it.protocol != "on_device" }
+                    ?: ProviderPresets.defaultProfiles().first()
+
+                val sid = floatingSessionId ?: UUID.randomUUID().toString().also { newSid ->
+                    floatingSessionId = newSid
+                    floatingSessionTitle = "Floating · ${persona.name}"
+                    dao.upsertSession(
+                        SessionEntity(
+                            id = newSid,
+                            title = floatingSessionTitle,
+                            personaId = persona.id,
+                            providerId = prov.id,
+                            modelName = prov.selectedModel,
+                        )
+                    )
+                }
+                val prior = dao.getMessagesForSessionOnce(sid)
+                val msgId = UUID.randomUUID().toString()
+                lastFloatingMsgId = msgId
+                dao.upsertMessage(
+                    MessageEntity(
+                        id = msgId,
+                        sessionId = sid,
+                        parentId = prior.lastOrNull()?.id,
+                        role = "assistant",
+                        speakerLabel = persona.name,
+                        content = clean,
+                        mood = mood,
+                        providerName = prov.name,
+                        modelName = prov.selectedModel,
+                        tokenEstimate = ProviderPresets.estimateTokens(clean),
+                    )
+                )
+                dao.getSession(sid)?.let { s ->
+                    dao.upsertSession(
+                        s.copy(
+                            activeLeafId = msgId,
+                            messageCount = prior.size + 1,
+                            lastMessagePreview = clean.take(140),
+                            updatedAtMs = System.currentTimeMillis(),
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    // #2h + #5 + #11: Varied 999+ wake-up lines + natural persistent grumpy/angry expression + saved to chat history
     private fun wakeUpAngry(andDrag: Boolean = false) {
         isAsleep = false
         isBored = false
+        sleepTapTimestamps.clear()
         val now = SystemClock.uptimeMillis()
         lastInteractionMs = now
         angryHoldUntilMs = now + 18_000L
         hapticFeedback(VibrationEffect.EFFECT_HEAVY_CLICK, 45L)
-        val line = pickNonRepeating(FLOATING_WAKE_UP_LINES, lastWakeLine).also { lastWakeLine = it }
+        val line = VoiceLineBank.next(VoiceLineCategory.FLOATING_WAKE_UP)
         val wakeMood = listOf("angry", "annoyed", "grumpy", "sulk", "pout").random()
         faceView?.updateState(newMood = wakeMood, expressionOverride = null)
         showSpeechBubble(line, autoHideMs = 4600L)
+        persistAmbientOverlayLine(line, wakeMood)
         if (!andDrag) {
             scope.launch {
                 val prefs = PreferencesStore(applicationContext).preferencesFlow.first()
                 speakOut(line, prefs.liveTtsEngine, prefs.liveTtsVoiceName, prefs.liveTtsPitch, prefs.liveTtsSpeechRate, revealOnStart = false)
             }
-            // #2g: Optionally peek at screen after waking from nap if screen vision is active
-            if (mediaProjection != null && (now - lastScreenPeekMs) >= 180_000L) {
+            // #8: Strictly ONLY peek at screen when screenVisionEnabled == true!
+            if (screenVisionEnabled && (shizukuBridge?.isConnected() == true || mediaProjection != null) && (now - lastScreenPeekMs) >= 180_000L) {
                 mainHandler.postDelayed({ maybeTriggerIdleScreenPeek(reason = "poked_awake") }, 4800L)
             }
         }
@@ -518,15 +694,16 @@ class FloatingCelOverlayService : Service() {
         mainHandler.postDelayed(r, 18_200L)
     }
 
-    // #2g: Optional Idle Screen-Peek Teasing (only when enabled in Settings & MediaProjection is already granted)
+    // #2g + #8: Optional Idle Screen-Peek Teasing — STRICTLY gated on screenVisionEnabled == true!
     private fun maybeTriggerIdleScreenPeek(reason: String) {
+        if (!screenVisionEnabled) return
         if (isListening || isThinking || isTalking || isDragging || isDisintegrating) return
-        if (mediaProjection == null) return
+        if (shizukuBridge?.isConnected() != true && mediaProjection == null) return
         lastScreenPeekMs = SystemClock.uptimeMillis()
         screenPeekJob?.cancel()
         screenPeekJob = scope.launch {
             val prefs = PreferencesStore(applicationContext).preferencesFlow.first()
-            if (!prefs.floatingIdlePeekEnabled) return@launch
+            if (!prefs.floatingIdlePeekEnabled || !screenVisionEnabled) return@launch
             val frame = withContext(Dispatchers.IO) { captureScreenFrameDirect() } ?: return@launch
             try {
                 val dao = CelliumDatabase.getInstance(applicationContext).dao()
@@ -570,8 +747,10 @@ class FloatingCelOverlayService : Service() {
                     isAsleep = false
                     isBored = false
                     lastInteractionMs = SystemClock.uptimeMillis()
-                    faceView?.updateState(newMood = tagMood ?: "teasing", newGender = prefs.avatarGender, expressionOverride = null)
+                    val m = tagMood ?: "teasing"
+                    faceView?.updateState(newMood = m, newGender = prefs.avatarGender, expressionOverride = null)
                     showSpeechBubble(tease, autoHideMs = 6000L)
+                    persistAmbientOverlayLine(tease, m)
                     speakOut(tease, prefs.liveTtsEngine, prefs.liveTtsVoiceName, prefs.liveTtsPitch, prefs.liveTtsSpeechRate, revealOnStart = false)
                 }
             } catch (_: Exception) {
@@ -584,12 +763,13 @@ class FloatingCelOverlayService : Service() {
 
     private fun triggerRelievedAfterHellPit() {
         val relievedExpr = HELL_PIT_RELIEVED_EXPRESSIONS.random()
-        relievedHoldUntilMs = SystemClock.uptimeMillis() + 3_200L
+        relievedHoldUntilMs = SystemClock.uptimeMillis() + 3_400L
         faceView?.updateState(newMood = "relieved", expressionOverride = relievedExpr)
-        // #8: Varied relieved line when pulled back out of Hell Pit!
-        val line = pickNonRepeating(HELL_PIT_RELIEVED_LINES, lastRelievedLine).also { lastRelievedLine = it }
-        showSpeechBubble(line, autoHideMs = 3400L)
-        speakQuickOverlayLine(line)
+        // #5, #6, #11: Always speak relieved save reaction immediately (never throttled!) & save to chat history
+        val line = VoiceLineBank.next(VoiceLineCategory.HELL_PIT_RELIEVED)
+        showSpeechBubble(line, autoHideMs = 3600L)
+        persistAmbientOverlayLine(line, "relieved")
+        speakQuickOverlayLine(line, forceSpeak = true)
         relievedResetRunnable?.let { mainHandler.removeCallbacks(it) }
         val r = Runnable {
             relievedHoldUntilMs = 0L
@@ -598,16 +778,17 @@ class FloatingCelOverlayService : Service() {
             }
         }
         relievedResetRunnable = r
-        mainHandler.postDelayed(r, 3_400L)
+        mainHandler.postDelayed(r, 3_600L)
     }
 
-    private fun speakQuickOverlayLine(line: String) {
+    private fun speakQuickOverlayLine(line: String, forceSpeak: Boolean = false) {
         val now = SystemClock.uptimeMillis()
-        if (now - lastHellPitLineMs < 1_800L) return
+        if (!forceSpeak && now - lastHellPitLineMs < 1_400L) return
         lastHellPitLineMs = now
         scope.launch {
             val prefs = PreferencesStore(applicationContext).preferencesFlow.first()
-            if (::celliumTts.isInitialized && !isTalking) {
+            if (::celliumTts.isInitialized && (forceSpeak || !isTalking)) {
+                if (forceSpeak) celliumTts.stop()
                 celliumTts.speak(
                     rawText = line,
                     engine = prefs.liveTtsEngine,
@@ -800,6 +981,8 @@ class FloatingCelOverlayService : Service() {
                     downRawY = event.rawY
                     moved = false
                     wasInDismissZoneThisDrag = false
+                    dragStartMs = SystemClock.uptimeMillis()
+                    sleepDragWokeUp = false
                     true
                 }
                 MotionEvent.ACTION_MOVE -> {
@@ -808,17 +991,30 @@ class FloatingCelOverlayService : Service() {
                     if (!moved && (abs(dx) > dp(7f) || abs(dy) > dp(7f))) {
                         moved = true
                         isDragging = true
+                        dragStartMs = SystemClock.uptimeMillis()
                         hideSideMenu()
                         hideChatPicker()
                         hapticFeedback(VibrationEffect.EFFECT_TICK, 14L)
                         if (isAsleep) {
-                            wakeUpAngry(andDrag = true)
+                            // #7: Short gentle drag (<2s) keeps Cel groggy/sleepy without waking her up!
+                            val now = SystemClock.uptimeMillis()
+                            if (now - lastTiredDragLineMs >= 2_600L) {
+                                lastTiredDragLineMs = now
+                                val tiredLine = VoiceLineBank.next(VoiceLineCategory.FLOATING_TIRED_DRAG)
+                                faceView?.updateState(newMood = "sleepy", expressionOverride = "Tired")
+                                showSpeechBubble(tiredLine, autoHideMs = 2600L)
+                            }
                         } else {
                             markUserInteraction()
                         }
                         showAbyssDismissZone()
                     }
                     if (moved) {
+                        // #7: Sustained drag >= 2000ms while asleep finally wakes her up grumpy!
+                        if (isAsleep && !sleepDragWokeUp && (SystemClock.uptimeMillis() - dragStartMs) >= 2_000L) {
+                            sleepDragWokeUp = true
+                            wakeUpAngry(andDrag = true)
+                        }
                         val screenW = resources.displayMetrics.widthPixels
                         val screenH = resources.displayMetrics.heightPixels
                         params.x = (initX + dx).coerceIn(0, screenW - sizePx)
@@ -832,24 +1028,22 @@ class FloatingCelOverlayService : Service() {
                             inDismissZone = nowInZone
                             abyssView?.setHovering(nowInZone)
                             if (nowInZone) {
-                                // 4o + #8: Random scared expression + varied panicked voice line!
+                                // 4o + #5 + #6 + #11: Random scared expression + 999+ panic line + saved to chat!
                                 wasInDismissZoneThisDrag = true
+                                isAsleep = false
                                 relievedResetRunnable?.let { mainHandler.removeCallbacks(it) }
                                 relievedHoldUntilMs = 0L
                                 hapticFeedback(VibrationEffect.EFFECT_CLICK, 24L)
                                 val scaredExpr = HELL_PIT_SCARED_EXPRESSIONS.random()
                                 faceView?.updateState(newMood = "scared", expressionOverride = scaredExpr)
-                                val panicLine = pickNonRepeating(HELL_PIT_PANIC_LINES, lastPanicLine).also { lastPanicLine = it }
+                                val panicLine = VoiceLineBank.next(VoiceLineCategory.HELL_PIT_PANIC)
                                 showSpeechBubble(panicLine, autoHideMs = 3200L)
-                                speakQuickOverlayLine(panicLine)
+                                persistAmbientOverlayLine(panicLine, "scared")
+                                speakQuickOverlayLine(panicLine, forceSpeak = false)
                             } else {
-                                // 4o + #8: Dragged OUT of Hell Abyss -> random relieved expression + relieved voice line!
+                                // #6: Dragging OUT of Hell Abyss ALWAYS plays relieved save reaction immediately!
                                 hapticFeedback(VibrationEffect.EFFECT_TICK, 12L)
-                                if (isAngryHeld()) {
-                                    faceView?.updateState(newMood = "angry", expressionOverride = null)
-                                } else {
-                                    triggerRelievedAfterHellPit()
-                                }
+                                triggerRelievedAfterHellPit()
                             }
                         }
                     }
@@ -879,6 +1073,9 @@ class FloatingCelOverlayService : Service() {
                             } else {
                                 dismissFloatingCel(updatePreference = true)
                             }
+                        } else if (isAsleep && !sleepDragWokeUp) {
+                            // #7: Short drag < 2s finished -> Cel stays asleep peacefully!
+                            faceView?.updateState(newMood = "sleepy", expressionOverride = null)
                         } else if (!wasInDismissZoneThisDrag) {
                             markUserInteraction(resetMoodToIdle = true)
                         } else {
@@ -886,8 +1083,23 @@ class FloatingCelOverlayService : Service() {
                             markUserInteraction(resetMoodToIdle = false)
                         }
                     } else if (event.actionMasked == MotionEvent.ACTION_UP) {
+                        val now = SystemClock.uptimeMillis()
                         if (isAsleep) {
-                            wakeUpAngry(andDrag = false)
+                            // #7: Single tap does NOT wake sleeping Cel — requires 3+ taps within 2.5s!
+                            sleepTapTimestamps.addLast(now)
+                            while (sleepTapTimestamps.isNotEmpty() && now - sleepTapTimestamps.first() > 2_500L) {
+                                sleepTapTimestamps.removeFirst()
+                            }
+                            if (sleepTapTimestamps.size >= 3) {
+                                wakeUpAngry(andDrag = false)
+                            } else {
+                                hapticFeedback(VibrationEffect.EFFECT_TICK, 10L)
+                                faceView?.updateState(newMood = "sleepy", expressionOverride = "Tired")
+                                showSpeechBubble("Zzz... (${3 - sleepTapTimestamps.size} more taps to wake)", autoHideMs = 1500L)
+                            }
+                        } else if (now - sideMenuClosedAtMs < 240L) {
+                            // #13: Tapping Cel's face while side menu was open just closed it cleanly via ACTION_OUTSIDE
+                            hapticFeedback(VibrationEffect.EFFECT_TICK, 10L)
                         } else {
                             hapticFeedback(VibrationEffect.EFFECT_CLICK, 18L)
                             markUserInteraction()
@@ -1051,7 +1263,7 @@ class FloatingCelOverlayService : Service() {
         hideSideMenu()
         hideSpeechBubble()
         val fParams = faceParams ?: return
-        val menuW = dp(178f)
+        val menuW = dp(188f)
 
         val col = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -1063,17 +1275,31 @@ class FloatingCelOverlayService : Service() {
             }
         }
 
+        // #13: Vector icon + Android-4 marquee horizontal scrolling label on every button!
         fun makeMenuBtn(
+            iconKind: String,
             label: String,
             accentHex: String = "#F5F0FF",
             bgColor: Int = Color.argb(110, 40, 28, 72),
+            isLast: Boolean = false,
             onTap: () -> Unit,
         ): TextView = TextView(this).apply {
+            val fg = Color.parseColor(accentHex)
             text = label
-            setTextColor(Color.parseColor(accentHex))
+            setTextColor(fg)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
             typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
-            setPadding(dp(12f), dp(9f), dp(12f), dp(9f))
+            gravity = Gravity.CENTER_VERTICAL
+            isSingleLine = true
+            ellipsize = TextUtils.TruncateAt.MARQUEE
+            marqueeRepeatLimit = -1
+            isSelected = true
+            isHorizontalFadingEdgeEnabled = true
+            val icon = MenuGlyphDrawable(iconKind, fg, dp(16f))
+            icon.setBounds(0, 0, dp(16f), dp(16f))
+            setCompoundDrawables(icon, null, null, null)
+            compoundDrawablePadding = dp(8f)
+            setPadding(dp(11f), dp(9f), dp(11f), dp(9f))
             background = GradientDrawable().apply {
                 setColor(bgColor)
                 cornerRadius = dp(13f).toFloat()
@@ -1081,7 +1307,7 @@ class FloatingCelOverlayService : Service() {
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT,
-            ).apply { bottomMargin = dp(5f) }
+            ).apply { bottomMargin = if (isLast) 0 else dp(5f) }
             setOnClickListener {
                 hapticFeedback(VibrationEffect.EFFECT_CLICK, 18L)
                 onTap()
@@ -1091,7 +1317,8 @@ class FloatingCelOverlayService : Service() {
         // 1. Auto continuous conversation toggle (#4l & #4q)
         col.addView(
             makeMenuBtn(
-                label = if (handsFreeEnabled) "Auto Chat: ON" else "Auto Chat: OFF",
+                iconKind = "auto",
+                label = if (handsFreeEnabled) "Auto Chat: ON · Always Listening" else "Auto Chat: OFF",
                 accentHex = if (handsFreeEnabled) "#38BDF8" else "#E2DCFA",
                 bgColor = if (handsFreeEnabled) Color.argb(140, 14, 58, 92) else Color.argb(100, 36, 26, 62),
             ) {
@@ -1103,6 +1330,7 @@ class FloatingCelOverlayService : Service() {
         // 2. Say Something / Cancel Listening
         col.addView(
             makeMenuBtn(
+                iconKind = "mic",
                 label = if (isListening) "Stop Listening" else "Say Something",
                 accentHex = if (isListening) "#FCA5A5" else "#C084FC",
                 bgColor = if (isListening) Color.argb(145, 96, 20, 34) else Color.argb(125, 68, 30, 118),
@@ -1115,6 +1343,7 @@ class FloatingCelOverlayService : Service() {
         // 3. Type message
         col.addView(
             makeMenuBtn(
+                iconKind = "keyboard",
                 label = if (barVisible) "Hide Keyboard Bar" else "Type a Message",
                 accentHex = "#F5F0FF",
             ) {
@@ -1123,10 +1352,11 @@ class FloatingCelOverlayService : Service() {
             }
         )
 
-        // 4. Switch Chat / New Chat (#4s)
+        // 4. Switch Chat / New Chat (#4s & #29)
         col.addView(
             makeMenuBtn(
-                label = "Chat: ${floatingSessionTitle.take(12)}",
+                iconKind = "chat",
+                label = "Chat: $floatingSessionTitle",
                 accentHex = "#93C5FD",
                 bgColor = Color.argb(120, 20, 42, 78),
             ) {
@@ -1135,10 +1365,12 @@ class FloatingCelOverlayService : Service() {
             }
         )
 
-        // 5. Screen Vision toggle
+        // 5. Screen Vision toggle (#15: Shizuku-first zero-prompt!)
+        val shizukuTag = if (shizukuBridge?.isConnected() == true) " (Shizuku)" else ""
         col.addView(
             makeMenuBtn(
-                label = if (screenVisionEnabled) "Screen Eye: ON" else "Screen Eye: OFF",
+                iconKind = "eye",
+                label = if (screenVisionEnabled) "Screen Eye: ON$shizukuTag" else "Screen Eye: OFF$shizukuTag",
                 accentHex = if (screenVisionEnabled) "#34D399" else "#C4B5FD",
                 bgColor = if (screenVisionEnabled) Color.argb(135, 16, 78, 58) else Color.argb(100, 36, 26, 62),
             ) {
@@ -1147,39 +1379,51 @@ class FloatingCelOverlayService : Service() {
                     screenVisionEnabled = false
                     updateScreenVisionChip()
                     showSpeechBubble("Screen Vision OFF", autoHideMs = 2600L)
-                } else if (mediaProjection != null) {
+                } else if (shizukuBridge?.isConnected() == true || mediaProjection != null) {
                     screenVisionEnabled = true
                     updateScreenVisionChip()
-                    showSpeechBubble("Screen Vision ON", autoHideMs = 2600L)
+                    showSpeechBubble(
+                        if (shizukuBridge?.isConnected() == true) "Screen Vision ON via Shizuku (Zero Prompt)!" else "Screen Vision ON",
+                        autoHideMs = 2800L,
+                    )
                 } else {
                     AssistantConsentActivity.launchScreenVisionConsent(this@FloatingCelOverlayService)
                 }
             }
         )
 
-        // 6. Open in Main Chat App (#6)
+        // 6. Share Camera toggle (#30: On-demand lightweight Camera2 still capture!)
         col.addView(
             makeMenuBtn(
-                label = "Open in Chat",
-                accentHex = "#E9D5FF",
-                bgColor = Color.argb(135, 58, 28, 102),
+                iconKind = "camera",
+                label = if (cameraVisionEnabled) "Share Camera: ON" else "Share Camera: OFF",
+                accentHex = if (cameraVisionEnabled) "#F59E0B" else "#D8B4FE",
+                bgColor = if (cameraVisionEnabled) Color.argb(135, 92, 52, 12) else Color.argb(100, 36, 26, 62),
             ) {
                 hideSideMenu()
-                openActiveSessionInMainChat()
+                if (cameraVisionEnabled) {
+                    cameraVisionEnabled = false
+                    showSpeechBubble("Camera Sharing OFF", autoHideMs = 2400L)
+                } else if (ContextCompat.checkSelfPermission(this@FloatingCelOverlayService, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+                    cameraVisionEnabled = true
+                    showSpeechBubble("Camera Sharing ON — I'll snap a photo when you ask!", autoHideMs = 3200L)
+                } else {
+                    showSpeechBubble("Grant Camera permission in Cel settings first!", autoHideMs = 3600L)
+                }
             }
         )
 
-        // 7. Dismiss Floating Cel
+        // 7. Open in Main Chat App (#6) — Dismiss button removed per #13 (drag to Hell Abyss instead!)
         col.addView(
             makeMenuBtn(
-                label = "Dismiss Cel",
-                accentHex = "#FCA5A5",
-                bgColor = Color.argb(120, 82, 18, 28),
+                iconKind = "open",
+                label = "Open in Main Chat",
+                accentHex = "#E9D5FF",
+                bgColor = Color.argb(135, 58, 28, 102),
+                isLast = true,
             ) {
-                hapticFeedback(VibrationEffect.EFFECT_HEAVY_CLICK, 40L)
-                dismissFloatingCel(updatePreference = true)
-            }.apply {
-                (layoutParams as LinearLayout.LayoutParams).bottomMargin = 0
+                hideSideMenu()
+                openActiveSessionInMainChat()
             }
         )
 
@@ -1192,7 +1436,7 @@ class FloatingCelOverlayService : Service() {
         } else {
             (fParams.x + fParams.width + dp(8f)).coerceAtMost(screenW - menuW - dp(8f))
         }
-        val menuY = (fParams.y - dp(24f)).coerceIn(dp(28f), screenH - dp(290f))
+        val menuY = (fParams.y - dp(24f)).coerceIn(dp(28f), screenH - dp(310f))
 
         val mParams = WindowManager.LayoutParams(
             menuW,
@@ -1208,6 +1452,7 @@ class FloatingCelOverlayService : Service() {
 
         col.setOnTouchListener { _, ev ->
             if (ev.action == MotionEvent.ACTION_OUTSIDE) {
+                sideMenuClosedAtMs = SystemClock.uptimeMillis()
                 hideSideMenu()
                 true
             } else false
@@ -1234,15 +1479,119 @@ class FloatingCelOverlayService : Service() {
         }
     }
 
-    /** 4s: Overlay Chat Switcher right over any app without closing Floating Cel! */
+    private fun hashVaultPinLocal(digits: String): String {
+        val salted = "cel_cellium_vault_pin_v1:$digits"
+        val digest = MessageDigest.getInstance("SHA-256").digest(salted.toByteArray(Charsets.UTF_8))
+        return digest.joinToString("") { "%02x".format(it) }
+    }
+
+    private fun hidePinPromptOverlay() {
+        val view = pinPromptContainer
+        pinPromptContainer = null
+        if (view != null) {
+            runCatching { wm.removeViewImmediate(view) }
+                .onFailure { runCatching { wm.removeView(view) } }
+        }
+    }
+
+    /** #29: Overlay Vault PIN prompt before opening a locked chat in Floating Cel. */
+    private fun showVaultPinOverlay(target: SessionEntity, storedHash: String) {
+        hidePinPromptOverlay()
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16f), dp(14f), dp(16f), dp(14f))
+            background = GradientDrawable().apply {
+                setColor(Color.argb(250, 16, 12, 30))
+                cornerRadius = dp(20f).toFloat()
+                setStroke(dp(1.3f), Color.parseColor("#F59E0B"))
+            }
+        }
+        card.addView(TextView(this).apply {
+            text = "Unlock: ${target.title.take(20)}"
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+        })
+        val errLabel = TextView(this).apply {
+            text = "Enter Vault PIN to switch to this locked chat."
+            setTextColor(Color.parseColor("#B5AACD"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+            setPadding(0, dp(4f), 0, dp(8f))
+        }
+        card.addView(errLabel)
+        val pinInput = EditText(this).apply {
+            hint = "Vault PIN"
+            setHintTextColor(Color.parseColor("#7D7396"))
+            setTextColor(Color.WHITE)
+            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD
+            setPadding(dp(10f), dp(8f), dp(10f), dp(8f))
+            background = GradientDrawable().apply {
+                setColor(Color.argb(140, 34, 24, 58))
+                cornerRadius = dp(12f).toFloat()
+            }
+        }
+        card.addView(pinInput)
+        val btnRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.END
+            setPadding(0, dp(10f), 0, 0)
+        }
+        btnRow.addView(TextView(this).apply {
+            text = "Cancel"
+            setTextColor(Color.parseColor("#B5AACD"))
+            setPadding(dp(12f), dp(7f), dp(12f), dp(7f))
+            setOnClickListener { hidePinPromptOverlay() }
+        })
+        btnRow.addView(TextView(this).apply {
+            text = "Unlock"
+            setTextColor(Color.WHITE)
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+            setPadding(dp(14f), dp(7f), dp(14f), dp(7f))
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#A855F7"))
+                cornerRadius = dp(12f).toFloat()
+            }
+            setOnClickListener {
+                val digits = pinInput.text.toString().filter { it.isDigit() }
+                if (storedHash.isBlank() || hashVaultPinLocal(digits) == storedHash) {
+                    floatingSessionId = target.id
+                    floatingSessionTitle = target.title.ifBlank { "Chat" }
+                    lastFloatingMsgId = target.activeLeafId
+                    hidePinPromptOverlay()
+                    showSpeechBubble("Unlocked chat: ${target.title.take(24)}", autoHideMs = 2800L)
+                } else {
+                    errLabel.text = "Incorrect Vault PIN."
+                    errLabel.setTextColor(Color.parseColor("#F87171"))
+                }
+            }
+        })
+        card.addView(btnRow)
+
+        val p = WindowManager.LayoutParams(
+            dp(260f),
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+            PixelFormat.TRANSLUCENT,
+        ).apply {
+            gravity = Gravity.CENTER
+            softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
+        }
+        pinPromptContainer = card
+        runCatching { wm.addView(card, p) }
+        pinInput.requestFocus()
+    }
+
+    /** 4s + #29: Overlay Chat Switcher right over any app (including locked chats behind Vault PIN)! */
     private fun showChatPickerOverlay() {
         hideChatPicker()
         scope.launch {
             val dao = CelliumDatabase.getInstance(applicationContext).dao()
+            val prefs = PreferencesStore(applicationContext).preferencesFlow.first()
             val sessions = withContext(Dispatchers.IO) {
-                dao.getAllSessionsOnce().filter { !it.isArena && !it.isLocked }.take(12)
+                dao.getAllSessionsOnce().filter { !it.isArena }.take(14)
             }
-            val pickerW = dp(248f)
+            val pickerW = dp(256f)
             val rootCol = LinearLayout(this@FloatingCelOverlayService).apply {
                 orientation = LinearLayout.VERTICAL
                 setPadding(dp(12f), dp(12f), dp(12f), dp(12f))
@@ -1264,7 +1613,7 @@ class FloatingCelOverlayService : Service() {
                 orientation = LinearLayout.VERTICAL
             }
 
-            fun addRow(title: String, sub: String, selected: Boolean, onTap: () -> Unit) {
+            fun addRow(title: String, sub: String, selected: Boolean, locked: Boolean = false, onTap: () -> Unit) {
                 listCol.addView(LinearLayout(this@FloatingCelOverlayService).apply {
                     orientation = LinearLayout.VERTICAL
                     setPadding(dp(10f), dp(8f), dp(10f), dp(8f))
@@ -1282,19 +1631,25 @@ class FloatingCelOverlayService : Service() {
                         setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
                         typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
                         maxLines = 1
+                        if (locked) {
+                            val lockIcon = MenuGlyphDrawable("lock", Color.parseColor("#F59E0B"), dp(13f))
+                            lockIcon.setBounds(0, 0, dp(13f), dp(13f))
+                            setCompoundDrawables(lockIcon, null, null, null)
+                            compoundDrawablePadding = dp(6f)
+                        }
                     })
                     if (sub.isNotBlank()) {
                         addView(TextView(this@FloatingCelOverlayService).apply {
                             text = sub
-                            setTextColor(Color.parseColor("#B5AACD"))
+                            setTextColor(if (locked) Color.parseColor("#FBBF24") else Color.parseColor("#B5AACD"))
                             setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
                             maxLines = 1
                         })
                     }
                     setOnClickListener {
                         hapticFeedback(VibrationEffect.EFFECT_CLICK, 16L)
-                        onTap()
                         hideChatPicker()
+                        onTap()
                     }
                 })
             }
@@ -1308,13 +1663,18 @@ class FloatingCelOverlayService : Service() {
             sessions.forEach { s ->
                 addRow(
                     title = s.title.ifBlank { "Untitled Chat" },
-                    sub = s.lastMessagePreview.take(44).ifBlank { "${s.messageCount} msgs" },
+                    sub = if (s.isLocked) "Locked · PIN required" else s.lastMessagePreview.take(44).ifBlank { "${s.messageCount} msgs" },
                     selected = floatingSessionId == s.id,
+                    locked = s.isLocked,
                 ) {
-                    floatingSessionId = s.id
-                    floatingSessionTitle = s.title.ifBlank { "Chat" }
-                    lastFloatingMsgId = s.activeLeafId
-                    showSpeechBubble("Reading chat: ${s.title.take(26)}", autoHideMs = 2800L)
+                    if (s.isLocked) {
+                        showVaultPinOverlay(s, prefs.vaultPinHash)
+                    } else {
+                        floatingSessionId = s.id
+                        floatingSessionTitle = s.title.ifBlank { "Chat" }
+                        lastFloatingMsgId = s.activeLeafId
+                        showSpeechBubble("Reading chat: ${s.title.take(26)}", autoHideMs = 2800L)
+                    }
                 }
             }
 
@@ -1501,10 +1861,13 @@ class FloatingCelOverlayService : Service() {
                     screenVisionEnabled = false
                     updateScreenVisionChip()
                     showSpeechBubble("Screen Vision OFF", autoHideMs = 2600L)
-                } else if (mediaProjection != null) {
+                } else if (shizukuBridge?.isConnected() == true || mediaProjection != null) {
                     screenVisionEnabled = true
                     updateScreenVisionChip()
-                    showSpeechBubble("Screen Vision ON", autoHideMs = 2600L)
+                    showSpeechBubble(
+                        if (shizukuBridge?.isConnected() == true) "Screen Vision ON (Shizuku)" else "Screen Vision ON",
+                        autoHideMs = 2600L,
+                    )
                 } else {
                     AssistantConsentActivity.launchScreenVisionConsent(this@FloatingCelOverlayService)
                 }
@@ -1621,10 +1984,18 @@ class FloatingCelOverlayService : Service() {
         rearmAutoListenRunnable?.let { mainHandler.removeCallbacks(it) }
         sttLaunchJob?.cancel()
         cloudSttJob?.cancel()
+        WakeWordService.markMicHolderActive(true)
         WakeWordService.setPaused(this, true)
         isListening = true
         bubbleIsRetryAction = false
-        faceView?.updateState(newMood = "listening", isListening = true, isMicReady = false, isTalking = false, expressionOverride = null)
+        faceView?.updateState(
+            newMood = "listening",
+            isListening = true,
+            isMicReady = false,
+            isTalking = false,
+            expressionOverride = null,
+            newRingMode = AssistantDotFaceView.RingMode.LISTENING_GREEN,
+        )
         // #2e: Show stacked Listening pill without erasing Cel's reply bubble!
         showListeningPill("Starting mic...")
 
@@ -1655,10 +2026,16 @@ class FloatingCelOverlayService : Service() {
                         modelOverride = prefs.sttModel,
                         preSpeechTimeoutMs = 45_000L,
                         silenceAutoStopMs = 2_800L,
+                        keepListeningOnBlank = true,
                         onReadyForSpeech = {
                             mainHandler.post {
                                 if (isListening) {
-                                    faceView?.updateState(newMood = "listening", isListening = true, isMicReady = true)
+                                    faceView?.updateState(
+                                        newMood = "listening",
+                                        isListening = true,
+                                        isMicReady = true,
+                                        newRingMode = AssistantDotFaceView.RingMode.LISTENING_GREEN,
+                                    )
                                     showListeningPill("Listening...")
                                 }
                             }
@@ -1666,12 +2043,18 @@ class FloatingCelOverlayService : Service() {
                         onTranscribing = {
                             mainHandler.post {
                                 isListening = false
-                                faceView?.updateState(newMood = "thinking", isListening = false, isMicReady = false)
+                                faceView?.updateState(
+                                    newMood = "thinking",
+                                    isListening = false,
+                                    isMicReady = false,
+                                    newRingMode = AssistantDotFaceView.RingMode.THINKING_PURPLE,
+                                )
                                 showListeningPill("Transcribing...")
                             }
                         },
                     )
                     isListening = false
+                    WakeWordService.markMicHolderActive(false)
                     WakeWordService.setPaused(this@FloatingCelOverlayService, false)
                     res.onSuccess { rawTxt ->
                         val cleaned = CelliumSttEngine.sanitizeTranscript(rawTxt)
@@ -1867,11 +2250,17 @@ class FloatingCelOverlayService : Service() {
         cloudSttJob?.cancel()
         cloudSttJob = null
         if (::celliumStt.isInitialized) celliumStt.cancelRecording()
+        WakeWordService.markMicHolderActive(false)
         mainHandler.post {
             runCatching { speechRecognizer?.cancel() }
             WakeWordService.setPaused(this, false)
             hideListeningPill()
-            faceView?.updateState(newMood = "idle", isListening = false, isMicReady = false)
+            faceView?.updateState(
+                newMood = "idle",
+                isListening = false,
+                isMicReady = false,
+                newRingMode = AssistantDotFaceView.RingMode.IDLE,
+            )
         }
     }
 
@@ -1883,6 +2272,7 @@ class FloatingCelOverlayService : Service() {
         }
         isListening = false
         if (::celliumStt.isInitialized) celliumStt.requestStopRecording()
+        WakeWordService.markMicHolderActive(false)
         mainHandler.post {
             runCatching { speechRecognizer?.stopListening() }
             WakeWordService.setPaused(this, false)
@@ -1896,12 +2286,18 @@ class FloatingCelOverlayService : Service() {
         return regex.containsMatchIn(lower)
     }
 
-    private fun captureScreenFrameIfEnabled(): Bitmap? {
+    private suspend fun captureScreenFrameIfEnabled(): Bitmap? {
         if (!screenVisionEnabled) return null
         return captureScreenFrameDirect()
     }
 
-    private fun captureScreenFrameDirect(): Bitmap? {
+    /** #15: Shizuku-first zero-prompt screen capture (`screencap -p`), falling back to MediaProjection! */
+    private suspend fun captureScreenFrameDirect(): Bitmap? {
+        val bridge = shizukuBridge
+        if (bridge != null && bridge.isConnected()) {
+            val shizukuShot = runCatching { bridge.captureScreenBitmap(maxDim = 1080) }.getOrNull()
+            if (shizukuShot != null) return shizukuShot
+        }
         val mp = mediaProjection ?: return null
         return runCatching {
             val dm: DisplayMetrics = resources.displayMetrics
@@ -1947,6 +2343,107 @@ class FloatingCelOverlayService : Service() {
         }.getOrNull()
     }
 
+    /** #30: On-demand lightweight Camera2 single JPEG still snapshot (zero background battery drain). */
+    @SuppressLint("MissingPermission")
+    private suspend fun captureSingleCameraFrame(): Bitmap? {
+        if (!cameraVisionEnabled) return null
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+            return null
+        }
+        val mgr = getSystemService(Context.CAMERA_SERVICE) as? CameraManager ?: return null
+        val ids = runCatching { mgr.cameraIdList }.getOrDefault(emptyArray())
+        val camId = ids.firstOrNull { id ->
+            runCatching { mgr.getCameraCharacteristics(id).get(CameraCharacteristics.LENS_FACING) == CameraCharacteristics.LENS_FACING_BACK }.getOrDefault(false)
+        } ?: ids.firstOrNull() ?: return null
+
+        return withTimeoutOrNull(3_200L) {
+            suspendCancellableCoroutine { cont ->
+                val thread = HandlerThread("cel-float-cam").apply { start() }
+                val handler = Handler(thread.looper)
+                val reader = ImageReader.newInstance(640, 480, ImageFormat.JPEG, 2)
+                var openedCamera: CameraDevice? = null
+                var captureSession: CameraCaptureSession? = null
+
+                fun cleanup() {
+                    runCatching { captureSession?.close() }
+                    runCatching { openedCamera?.close() }
+                    runCatching { reader.close() }
+                    runCatching { thread.quitSafely() }
+                }
+
+                cont.invokeOnCancellation { cleanup() }
+
+                reader.setOnImageAvailableListener({ r ->
+                    val img = runCatching { r.acquireLatestImage() }.getOrNull() ?: return@setOnImageAvailableListener
+                    val bmp = try {
+                        val buf = img.planes[0].buffer
+                        val bytes = ByteArray(buf.remaining())
+                        buf.get(bytes)
+                        BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                    } catch (_: Exception) {
+                        null
+                    } finally {
+                        img.close()
+                    }
+                    cleanup()
+                    if (cont.isActive) cont.resume(bmp)
+                }, handler)
+
+                runCatching {
+                    mgr.openCamera(
+                        camId,
+                        object : CameraDevice.StateCallback() {
+                            @Suppress("DEPRECATION")
+                            override fun onOpened(camera: CameraDevice) {
+                                openedCamera = camera
+                                runCatching {
+                                    camera.createCaptureSession(
+                                        listOf(reader.surface),
+                                        object : CameraCaptureSession.StateCallback() {
+                                            override fun onConfigured(session: CameraCaptureSession) {
+                                                captureSession = session
+                                                runCatching {
+                                                    val req = camera.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE).apply {
+                                                        addTarget(reader.surface)
+                                                        set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE)
+                                                    }
+                                                    session.capture(req.build(), null, handler)
+                                                }.onFailure {
+                                                    cleanup()
+                                                    if (cont.isActive) cont.resume(null)
+                                                }
+                                            }
+                                            override fun onConfigureFailed(session: CameraCaptureSession) {
+                                                cleanup()
+                                                if (cont.isActive) cont.resume(null)
+                                            }
+                                        },
+                                        handler,
+                                    )
+                                }.onFailure {
+                                    cleanup()
+                                    if (cont.isActive) cont.resume(null)
+                                }
+                            }
+                            override fun onDisconnected(camera: CameraDevice) {
+                                cleanup()
+                                if (cont.isActive) cont.resume(null)
+                            }
+                            override fun onError(camera: CameraDevice, error: Int) {
+                                cleanup()
+                                if (cont.isActive) cont.resume(null)
+                            }
+                        },
+                        handler,
+                    )
+                }.onFailure {
+                    cleanup()
+                    if (cont.isActive) cont.resume(null)
+                }
+            }
+        }
+    }
+
     private fun saveScreenshotToAttachment(bmp: Bitmap?): String {
         if (bmp == null || bmp.isRecycled) return ""
         val dir = File(applicationContext.filesDir, "attachments").apply { mkdirs() }
@@ -1964,7 +2461,8 @@ class FloatingCelOverlayService : Service() {
         bubbleIsRetryAction = false
 
         if (!screenVisionEnabled && retryBitmapOverride == null && asksAboutScreen(cleanedText)) {
-            if (mediaProjection != null) {
+            // #15: Shizuku zero-prompt enable!
+            if (shizukuBridge?.isConnected() == true || mediaProjection != null) {
                 screenVisionEnabled = true
                 updateScreenVisionChip()
             } else {
@@ -1976,7 +2474,13 @@ class FloatingCelOverlayService : Service() {
         }
 
         isThinking = true
-        faceView?.updateState(newMood = "thinking", isListening = false, isMicReady = false, expressionOverride = null)
+        faceView?.updateState(
+            newMood = "thinking",
+            isListening = false,
+            isMicReady = false,
+            expressionOverride = null,
+            newRingMode = AssistantDotFaceView.RingMode.THINKING_PURPLE,
+        )
         showSpeechBubble("Thinking...")
 
         activeAskJob?.cancel()
@@ -1996,7 +2500,9 @@ class FloatingCelOverlayService : Service() {
                 val personaId = chosenSession?.personaId?.ifBlank { prefs.defaultPersonaId } ?: prefs.defaultPersonaId
                 val persona = BuiltInPersonas.resolve(personaId, personas)
                 val memories = dao.getAllMemoriesOnce()
-                screenBmp = retryBitmapOverride ?: withContext(Dispatchers.IO) { captureScreenFrameIfEnabled() }
+                screenBmp = retryBitmapOverride ?: withContext(Dispatchers.IO) {
+                    captureScreenFrameIfEnabled() ?: captureSingleCameraFrame()
+                }
 
                 val sid = floatingSessionId ?: UUID.randomUUID().toString().also { newSid ->
                     floatingSessionId = newSid
@@ -2026,11 +2532,12 @@ class FloatingCelOverlayService : Service() {
                     )
                 )
 
+                val shizukuReady = shizukuBridge?.isConnected() == true
                 val sysPrompt = llmClient.buildSystemPrompt(
                     persona = persona,
                     memories = memories,
                     agentModeEnabled = false,
-                    shizukuConnected = false,
+                    shizukuConnected = shizukuReady,
                     moodMethod = prefs.moodMethod,
                     contextConfig = ContextModifyConfig(
                         includePersona = true,
@@ -2040,10 +2547,11 @@ class FloatingCelOverlayService : Service() {
                         includeMoodInstructions = prefs.moodMethod == "inline_tag",
                     ),
                     includeDeviceActions = true,
-                    extraInstruction = "[Floating Assistant] Reply naturally in 1 to 3 short spoken sentences with no markdown formatting. Remember earlier turns in this floating conversation.",
+                    extraInstruction = "[Floating Assistant] Reply naturally in 1 to 3 short spoken sentences with no markdown formatting. Remember earlier turns in this floating conversation." +
+                        if (shizukuReady) " You also have Shizuku tap_screen/swipe_screen and app launch capabilities via [DEVICE_ACTION] when asked to operate apps on screen." else "",
                 )
 
-                // 4m: Quiet agentic execution loop before speaking final reply!
+                // 4m + #12 + #12b: Quiet agentic execution loop with RingMode + progressive retry expressions!
                 val workingHistory = priorHistory.takeLast(14).toMutableList()
                 var currentPrompt = cleanedText
                 var currentBmp = screenBmp
@@ -2051,11 +2559,12 @@ class FloatingCelOverlayService : Service() {
 
                 for (step in 0..2) {
                     val sb = StringBuilder()
-                    val maxRetries = prefs.maxAutoRetries.coerceIn(0, 3)
+                    val maxRetries = prefs.maxAutoRetries.coerceIn(0, 4)
                     var attempt = 0
                     while (true) {
                         sb.clear()
                         try {
+                            faceView?.setRingMode(AssistantDotFaceView.RingMode.THINKING_PURPLE)
                             llmClient.streamChat(
                                 provider = prov,
                                 systemPrompt = sysPrompt,
@@ -2078,6 +2587,19 @@ class FloatingCelOverlayService : Service() {
                         } catch (e: Exception) {
                             if (!UniversalLlmClient.isRetryableError(e) || attempt >= maxRetries) throw e
                             attempt++
+                            // #12b: Progressive emotional escalation during retries (Red velocity ring!)
+                            val retryExpr = when (attempt) {
+                                1 -> "Nervous"
+                                2 -> "Sad"
+                                3 -> "Crying"
+                                else -> "Heavy Sobbing"
+                            }
+                            faceView?.updateState(
+                                newMood = "worried",
+                                newGender = prefs.avatarGender,
+                                expressionOverride = retryExpr,
+                                newRingMode = AssistantDotFaceView.RingMode.RETRYING_RED,
+                            )
                             showSpeechBubble("Busy — retrying ($attempt/$maxRetries)...")
                             delay(1200L * attempt)
                         }
@@ -2090,15 +2612,30 @@ class FloatingCelOverlayService : Service() {
                         val resultBlock = buildString {
                             if (actions.isNotEmpty()) {
                                 showSpeechBubble("Running action...")
-                                faceView?.updateState(newMood = "working", newGender = prefs.avatarGender)
+                                faceView?.updateState(
+                                    newMood = "working",
+                                    newGender = prefs.avatarGender,
+                                    expressionOverride = null,
+                                    newRingMode = AssistantDotFaceView.RingMode.BUSY_ORANGE,
+                                )
                                 for (payload in actions.take(3)) {
-                                    val res = AndroidDeviceActions.executePayload(applicationContext, payload, webTools)
+                                    val res = AndroidDeviceActions.executePayload(
+                                        context = applicationContext,
+                                        rawPayload = payload,
+                                        webTools = webTools,
+                                        shizukuBridge = shizukuBridge,
+                                    )
                                     appendLine("[DEVICE_ACTION_RESULT (${res.action}, success=${res.success})]: ${res.output}")
                                 }
                             }
                             if (!webQuery.isNullOrBlank()) {
                                 showSpeechBubble("Searching web...")
-                                faceView?.updateState(newMood = "curious", newGender = prefs.avatarGender)
+                                faceView?.updateState(
+                                    newMood = "curious",
+                                    newGender = prefs.avatarGender,
+                                    expressionOverride = null,
+                                    newRingMode = AssistantDotFaceView.RingMode.BUSY_ORANGE,
+                                )
                                 val searchRes = webTools.searchWeb(webQuery, maxResults = 4)
                                 val block = searchRes.fold(
                                     onSuccess = { items ->
@@ -2128,6 +2665,7 @@ class FloatingCelOverlayService : Service() {
                         )
                         currentPrompt = "$resultBlock\nNow give your concise natural spoken answer. Do NOT emit another [DEVICE_ACTION] or [WEB_SEARCH] tag."
                         currentBmp = null
+                        faceView?.setRingMode(AssistantDotFaceView.RingMode.THINKING_PURPLE)
                         showSpeechBubble("Thinking...")
                     } else {
                         finalRaw = UniversalLlmClient.sanitizeVisibleReply(cleanStep)
@@ -2175,7 +2713,12 @@ class FloatingCelOverlayService : Service() {
 
                 val holdMs = ExpressionDirector.holdDurationMsForMood(mood)
                 replyMoodHoldUntilMs = SystemClock.uptimeMillis() + holdMs
-                faceView?.updateState(newMood = mood, newGender = prefs.avatarGender, expressionOverride = null)
+                faceView?.updateState(
+                    newMood = mood,
+                    newGender = prefs.avatarGender,
+                    expressionOverride = null,
+                    newRingMode = AssistantDotFaceView.RingMode.IDLE,
+                )
                 moodRelaxRunnable?.let { mainHandler.removeCallbacks(it) }
                 val relax = Runnable {
                     replyMoodHoldUntilMs = 0L
@@ -2196,13 +2739,17 @@ class FloatingCelOverlayService : Service() {
                     revealOnStart = true,
                 )
             } catch (ce: CancellationException) {
-                // Cancelled cleanly
+                faceView?.setRingMode(AssistantDotFaceView.RingMode.IDLE)
             } catch (e: Exception) {
                 // 4v: Preserve prompt & screenshot with tappable Retry bubble so message is never lost!
                 lastFailedPrompt = cleanedText
                 lastFailedScreenBmp = screenBmp
                 bubbleIsRetryAction = true
-                faceView?.updateState(newMood = "error", expressionOverride = null)
+                faceView?.updateState(
+                    newMood = "error",
+                    expressionOverride = null,
+                    newRingMode = AssistantDotFaceView.RingMode.RETRYING_RED,
+                )
                 showSpeechBubble("Offline/Error: ${e.localizedMessage?.take(80) ?: "Couldn't reach AI"}\nTap to Retry")
             } finally {
                 isThinking = false
@@ -2281,14 +2828,18 @@ class FloatingCelOverlayService : Service() {
         llmClient.cancelActiveRequests()
         hideSideMenu()
         hideChatPicker()
+        hidePinPromptOverlay()
         hideAbyssDismissZone()
         removeBottomChatBar()
         faceContainer?.let { runCatching { wm.removeViewImmediate(it) }.onFailure { _ -> runCatching { wm.removeView(it) } } }
         bubbleStackContainer?.let { runCatching { wm.removeViewImmediate(it) }.onFailure { _ -> runCatching { wm.removeView(it) } } }
         runCatching { speechRecognizer?.destroy() }
+        runCatching { shizukuBridge?.unregisterListeners() }
+        shizukuBridge = null
         if (::celliumTts.isInitialized) runCatching { celliumTts.release() }
         if (::soundEngine.isInitialized) runCatching { soundEngine.release() }
         runCatching { mediaProjection?.stop() }
+        WakeWordService.markMicHolderActive(false)
         WakeWordService.setPaused(this, false)
         scope.cancel()
         super.onDestroy()

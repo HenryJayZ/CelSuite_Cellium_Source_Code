@@ -1,0 +1,126 @@
+0. Solve all these in any order you want or feels best, just remember you have full unlimited access to the web and unlimited time to think okay? 🫂 (and make sure every number is done, keep track)
+
+1. Omg I just realized how easy it is to fill up the storage, Lets improve the engine of sync, Let sync zip all chats to an extremely compressed archive first, Then upload it (unless the size is too big and the user would be prompted to delete individual chat or pick which chat shouldn't sync at all), Then the same way if downloading, it knows how to unzip and put everything where they are perfectly, But making sure that the archives are deleted to save storage 
+
+2. wait, I'm clicking the "open default assistant settings" and it's no longer working 🤯😰😨
+
+3. Alright it's time to declutter individual settings bubble ...
+So my friends said instead of Floating bubbles, Let it be a side bar and you can see the icons only unless you click the lines hamburger icon at the top to show the names of the icons (overlay, to keep the behind settings in one spot), so it would look like a normal phone settings with the panel on the left to change the category, and the contents at the right, So no more bubbles, Just text flat on the screen with wordwrap... 
+Also seperate Voice & assistant to seperate settings 
+
+4. So in the System settings, when I clicked the battery optimization exem popup, And I clicked allow, The app doesn't change to "granted" or something, it stays as orange making me feel it didn't work, and when I click on it again, nothing happens 
+
+
+5. I got bored of all the voice lines in the app, e.g dragged/saved into/from hell , Bored/idle.... So add 999+ more "unique" and anti repetitive voice lines each 🥱 
+
+6. When I drag her into the hell and remove her instantly, she doesn't say her "saved" voice line, I have to hold her in the hell for 2 seconds and save her before she says her "thank you for not removing me", but she wont say it if I drag and save in 500 millisecond or so 👀 
+
+7. Make it so that tapping her doesn't immediately wake her up, When I drag her she should just show a tired face, unless I keep dragging for more than 2 seconds or keep tapping her face 😈 
+
+8. When she is idle and screen share is still on, she will instead comment on the user's screen 👀... (this doesn't change the fact if screen share is off she should be quiet and not take screenshots)
+
+9. is it possible for you to render each face animation for yourself and see which animations the pixels are off?, cuz I noticed (especially with chibi) that the pixels are off on a lot of faces, like not arranged well, mostly her eye lash or the blush, I mean you have good eyes right 👀
+
+10. I picked "Chibi" on the setup screen and I noticed I can't change the face, I go to Avatar studio but picked the normal female face but the face changes back to chibi after a while 🤔, what's the issue?
+
+11. you know all those wake text or hell void text?, Yeah I want them to still appear in chat so she knows how many times I tried to remove her but her begging saved her 😹🤭, or other voice lines like waking her up 
+
+12. I feel that "thinking" bubble on the floating face needs an animation, cuz it's so pale, Maybe the purple ring around it that goes around according to velocity and weird maths... and add glow... and that green ring around her, make it orange when she is busy (maybe searching the web or Agently looking for the app I told her to open, btw make sure float window is overpowered so they can still run commands, and also let it in the background each week [changeable in settings] to scan all user's apps so they can immediately launch the app I want if I say an app that is not commonly known)... And those orange and green rings (red if connection error and it's retrying with an angry face, well the face would get sadder and sadder the more it retries)
+12b. Those rings should be animated and glow and shi, so it feels as premium as the original Google Gemini 👀 
+
+13. The popup menu for cel, remove the button "Dismiss Cel", and give every other button it's own .svg icon... also text that are too long do that stuff old android 4 phones do, when the text would gradually be walking left to show more until it reaches the end and then goes back.. on repeat... also make it so clicking Cel's face when the context menu is open will close the context menu instead of opening it again instantly (like a toggle)
+
+14. Add two MAIN themes, "Cellium" and "Normal", Make normal theme look exactly how the Gemini/Claude app looks like, just normal with normal stuff, This may take you a long time to perfect so take your time
+
+15. Make the share screen use Shizuku instead if available so it wouldn't take me to the app when I'm using float, then fallback to Normal Android API if Shizuku didn't work/respond
+
+16. When I open the assistant with home button blah blah, So when it said listening and I started typing, it still said "listening" even tho mic was off (also animate that bubble and add a glowing purple outline velocity ring to the chat bubble at the bottom too {on repeat}, I just want it everywhere)
+
+17. Hmm, Is it possible for the microphone to wait for loudness first?, Cuz I can open live mode and after 2 seconds, it is already transcribing 😹 😹 😹 😹 😹, like omg wait for me to talk (as it is transcribing, let it still be recording the background incase the transcribed is empty or just a "." so nothing the user sais is lost and it smoothly transitions to still listening)
+
+18. I just realized I can't minimize code cel codes, add a nice looking svg "v" and "^" button to minimize code to just 5 lines showing, and yes you can still scroll the inside while minimized 🤭 
+
+19. I was watching people use my app, and this happened, So they typed "Heyy" normally into the normal chat, then they clicked microphone, but after they said something, instead of them to click the stop button, they clicked send for the normal "heyy" chat 😳, so the microphone was still recording but the chat has sent, So fix this by making the send button stop the microphone and "append" the message to where the cursor was last and then send immediately (also same thing with the stop button, it would append the message where the cursor is, but not send yet)
+
+20. The API Crash face, It's supposed to be 
+
+21. I noticed when the assistant pops up and didn't hear me (obviously cuz it was only recording for 2 seconds and didn't wait for loudness and then 2 seconds of silence), it said "Didn't catch that, press mic", Like Omg what if I'm hands free?, it should just keep listening till it hears something comprehensible 
+
+22. Okay so when Cel is typing, The chat doesn't automatically scroll down, I want it to stop automatically scrolling down if the user scrolls up, but if the user scrolls back to the bottom, it continues to automatically scroll down for them...
+also if they scroll up, add a middle cool purple glow .svg floating button that when clicked, scrolls to the bottom at velocity speed, so it builds up
+
+23. so in the assistant pop-up, When I remove the screenshot, her face doesn't go down to the empty ity speed, so it builds up
+
+23. so in the assistant pop-up, When I remove the screenshot, her face doesn't go down to the empty space between the chat box and her face, it makes it feel there is no dynamic realizing, And same thing vice versa, when they add a screenshot or anything, her face goes back up....
+
+24. In the assistant popup, let it be I can click the image itself uploaded (e.g screenshot) to quickly preview how it looks, AND draw on it (can pick pen color) so the assistant knows where I want them to look 
+
+25. Animations with "both" closed eyes e.g Happy (I think), Shouldn't be able to blink, cuz it's weird seeing closed eyes blink, only exception is animations with one eye opened can still blink only if the second closed eye stays normal
+
+26. OMG I WANTED TO SAY THIS, Lets say e.g Cel says
+"""
+[Web Search] A Car [/Web Search] alright henry I'm searching a car for you 🤭 
+"""
+... Instead of The Cel app to turn the bubble to this pill as replacement 👇 
+"""
+( Searching the web for {Item})
+""", it just deletes it 😭... Same with every tool in the app, "EVERY", Even image genn!!!!!!
+
+26b. And also when it's done, instead of the Cellium app to seperate the bubble so what she said isn't lost e.g 👇 
+"""
+Alright I'm searching a car 🤭 
+"""
+Cuz the Cellium app would DELETE it and put the final message e.g
+"""
+Found it!, A car is-
+"""
+Which is annoying , I never want anything my AI generated to be lost 🥺, Cuz now I won't be able to tease her about it or all that, so maybe the bubble would be split into two sections, or maybe a dropdown called "Pre-think" so it can be hidden 🤔...
+
+
+27. Search the web how to ping a model to show also the available variant thinkings... e.g "none | max" for some models, or very popular, "minimal, low, medium, high, max" with Gemini, Like isn't there a way to allow the ping model button to also ping the thinking levels with it so I can see a button to change thinking level up there (Behind the Agent toggle button)
+
+28. if it's the first time the user is enabling Agent mode, let it have a popup saying what it does and what they could need to do... so new users wouldn't be confused and realize it runs commands for a long time until the model decides not to run another command (Also check if it's possible for the model to work for a long time, similar to how OpenCode can ping your model so it is agent mode making it reply very short or only think until it decides it's time to report findings)
+
+29. Beside the Agent toggle button at the end, add the padlock button to quickly lock/unlock the chat... also if a locked chat is being selected in the live)
+
+30. Add the "share camera" toggle to the float window context menu 🥺 so she immediately can see what I'm looking at in real life (back camera)
+
+31. In Arena
+31a. Let there be an Add Ai to the chat button so we can have 3 or more AI's fighting 😹, but add a context hamburger at the top and put new chat button and add ai there... remember .svg
+
+
+31b. Also add in the context menu to export chat to .json or seperately to .md
+
+31c. Allow us to holdd a bubble in arena to select and copy text like in normal chat.. also to edit a bubble so it would look like they said it (also edit to send)
+
+32. Make it so that in the pop-up assistant, there is a floating "><" rotated .svg minimize button to minimize Cel into a temporary floating face (cuz I want to be doing other things as it's thinking) so when you tap on it, it expands back to the assistant popup like nothing happened...
+
+33. Make sure Bigger screens and tablets are fully supported for a better experience
+
+34. Add satisfying sounds everywhere 😭... Navigation and buttons, make sure the sounds are perfect... like not annoying when played on repeat, infact heavenly!...
+
+35. After I said "Okay Cel", It worked, but the second time, it never worked Again
+
+36. When I hold my Earpiece to bring up Cel, It takes me to the app and opens the assistant pop-up at the same time, I only want the assistant pop-up to show only 
+
+37. Add a setting to disable the automatic attachment of screenshot for popup assistant 
+
+38. For the floating window, Allow Cel to be able to decide whether to switch to Floating mode from live mode so that it can tap things on my screen for me 😳🤯🤯🤯... It would be the ultimate assistant 🤯... Like she can even play games with me this way (cuz I can imagine us playing tic tac toe in handsfree 🤭)
+
+39. The pixels in floating mode should be jiggling by like 1% pressure so it feels like she isn't static image
+
+40. Cellium+ would include more storage btw, just a heads up.... and also let it be that if the email is my email (hnryjyz@gmail.com), I can enable a "No Limit" toggle to have unlimited storage 💅.. (hidden from guest or wrong emails)
+
+
+
+
+
+
+
+
+
+
+
+
+
+

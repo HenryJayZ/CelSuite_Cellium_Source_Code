@@ -28,12 +28,14 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Check
@@ -133,6 +135,13 @@ fun CelliumBackground(
     content: @Composable () -> Unit,
 ) {
     val visuals = LocalCelliumVisuals.current
+    if (visuals.isNormalTheme) {
+        // Flat, modern Gemini/Claude surface with zero particles or wallpaper overhead (battery optimal!)
+        Box(modifier = modifier.fillMaxSize().background(visuals.voidBg)) {
+            content()
+        }
+        return
+    }
     val effectiveDim = dimAlpha ?: visuals.wallpaperDim
     val effectiveParticles = particlesEnabled ?: visuals.particlesEnabled
     val densityCount = visuals.particleDensity.coerceIn(0, 60)
@@ -268,6 +277,21 @@ fun GlassCard(
 ) {
     val visuals = LocalCelliumVisuals.current
     val bg = backgroundColor ?: visuals.glassSurface
+    if (visuals.isNormalTheme) {
+        Column(
+            modifier = modifier
+                .clip(shape)
+                .background(bg)
+                .border(
+                    width = 1.dp,
+                    color = if (highlighted) visuals.primary.copy(alpha = 0.55f) else visuals.dividerColor,
+                    shape = shape,
+                )
+                .padding(contentPadding),
+            content = content,
+        )
+        return
+    }
     val borderBrush = remember(highlighted, visuals.activeBorder, visuals.secondary, visuals.subtleBorder) {
         if (highlighted) {
             Brush.linearGradient(listOf(visuals.activeBorder, visuals.secondary.copy(alpha = 0.75f)))
@@ -285,6 +309,74 @@ fun GlassCard(
     )
 }
 
+/**
+ * Velocity-modulated rotating glowing border for thinking pills, active status chips, and
+ * jump-to-bottom buttons (#12, #16, #22). Automatically pauses when lifecycle pauses.
+ */
+@Composable
+fun VelocityGlowBox(
+    active: Boolean,
+    modifier: Modifier = Modifier,
+    shape: Shape = RoundedCornerShape(999.dp),
+    glowColor: Color = Color(0xFFA855F7),
+    highlightColor: Color = Color(0xFFE9D5FF),
+    backgroundColor: Color = Color(0xE0140E26),
+    borderWidth: Dp = 1.6.dp,
+    content: @Composable () -> Unit,
+) {
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    var isResumed by remember { mutableStateOf(true) }
+    androidx.compose.runtime.DisposableEffect(lifecycleOwner) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            when (event) {
+                androidx.lifecycle.Lifecycle.Event.ON_RESUME -> isResumed = true
+                androidx.lifecycle.Lifecycle.Event.ON_PAUSE -> isResumed = false
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+    val phaseState = remember { mutableLongStateOf(0L) }
+    LaunchedEffect(active, isResumed) {
+        if (!active || !isResumed) return@LaunchedEffect
+        while (true) {
+            delay(28L)
+            withFrameMillis { now -> phaseState.longValue = now }
+        }
+    }
+
+    val tSec = phaseState.longValue * 0.001f
+    val velocitySweep = if (active) {
+        // Velocity-accelerated orbital gradient sweep
+        val angle = (tSec * 2.8f + sin(tSec * 2.4f) * 0.65f)
+        val cx = 0.5f + 0.5f * kotlin.math.cos(angle)
+        val cy = 0.5f + 0.5f * sin(angle)
+        Brush.linearGradient(
+            colors = listOf(
+                glowColor.copy(alpha = 0.22f),
+                glowColor.copy(alpha = 0.85f),
+                highlightColor,
+                glowColor.copy(alpha = 0.40f),
+            ),
+            start = Offset(cx * 320f, cy * 120f),
+            end = Offset((1f - cx) * 320f, (1f - cy) * 120f),
+        )
+    } else {
+        Brush.linearGradient(listOf(glowColor.copy(alpha = 0.35f), glowColor.copy(alpha = 0.20f)))
+    }
+
+    Box(
+        modifier = modifier
+            .clip(shape)
+            .background(backgroundColor)
+            .border(width = borderWidth, brush = velocitySweep, shape = shape),
+        contentAlignment = Alignment.Center,
+    ) {
+        content()
+    }
+}
+
 @Composable
 fun GlassPill(
     onClick: () -> Unit,
@@ -294,11 +386,16 @@ fun GlassPill(
 ) {
     val visuals = LocalCelliumVisuals.current
     val shape = RoundedCornerShape(999.dp)
+    val bgColor = when {
+        selected -> visuals.primary.copy(alpha = if (visuals.isLightTheme) 0.16f else 0.28f)
+        visuals.isNormalTheme -> visuals.cardBg
+        else -> CelPanelGlass
+    }
     Surface(
         onClick = onClick,
         modifier = modifier,
         shape = shape,
-        color = if (selected) visuals.primary.copy(alpha = 0.28f) else CelPanelGlass,
+        color = bgColor,
         border = BorderStroke(
             width = 1.dp,
             color = if (selected) visuals.activeBorder else visuals.subtleBorder,
@@ -601,6 +698,10 @@ private fun formatInlineMarkdown(text: String): AnnotatedString = buildAnnotated
                 withStyle(SpanStyle(fontStyle = FontStyle.Italic, color = CelTextSecondary)) {
                     append(text.substring(i + 1, end))
                 }
+                // Prevent italic right-slant overhang from visually colliding with the following word ("thenyour" -> "then your")
+                if (end + 1 < n && text[end + 1] == ' ') {
+                    append("\u2009")
+                }
                 i = end + 1
                 continue
             }
@@ -712,39 +813,78 @@ fun CodeCard(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val visuals = LocalCelliumVisuals.current
     var copied by remember { mutableStateOf(false) }
     var wrapEnabled by remember(defaultWordWrap) { mutableStateOf(defaultWordWrap) }
+    val lineCount = remember(code) { code.count { it == '\n' } + 1 }
+    val isCollapsible = lineCount > 5
+    var collapsed by remember(code) { mutableStateOf(false) }
+
+    val cardBg = if (visuals.isLightTheme) Color(0xFFF3F4F6) else CelTerminalBg
+    val headerBg = if (visuals.isLightTheme) Color(0xFFE5E7EB) else Color(0xFF161029)
+    val codeTextColor = if (visuals.isLightTheme) Color(0xFF111827) else CelTextPrimary
 
     Column(
         modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(14.dp))
-            .background(CelTerminalBg)
-            .border(1.dp, CelBorderSubtle, RoundedCornerShape(14.dp)),
+            .background(cardBg)
+            .border(1.dp, visuals.subtleBorder, RoundedCornerShape(14.dp)),
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(Color(0xFF161029))
+                .background(headerBg)
                 .padding(horizontal = 12.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            Text(
-                text = language.uppercase(),
-                style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMono),
-                color = CelLavender,
-                maxLines = 1,
-                softWrap = false,
-            )
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
+                Text(
+                    text = language.uppercase(),
+                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMono),
+                    color = visuals.primary,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+                if (isCollapsible) {
+                    Text(
+                        text = "$lineCount lines",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = visuals.textMuted,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                }
+            }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                if (isCollapsible) {
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable { collapsed = !collapsed }
+                            .padding(horizontal = 6.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Icon(
+                            imageVector = if (collapsed) Icons.Rounded.ExpandMore else Icons.Rounded.ExpandLess,
+                            contentDescription = if (collapsed) "Expand code block" else "Collapse code block",
+                            tint = visuals.primary,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
+                }
                 Text(
                     text = if (wrapEnabled) "Wrap" else "Scroll",
                     style = MaterialTheme.typography.labelSmall,
-                    color = if (wrapEnabled) CelLavender else CelTextSecondary,
+                    color = if (wrapEnabled) visuals.primary else visuals.textSecondary,
                     maxLines = 1,
                     softWrap = false,
                     modifier = Modifier
@@ -770,33 +910,43 @@ fun CodeCard(
                     Icon(
                         imageVector = if (copied) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
                         contentDescription = "Copy code",
-                        tint = if (copied) CelEmeraldThought else CelTextSecondary,
+                        tint = if (copied) CelEmeraldThought else visuals.textSecondary,
                         modifier = Modifier.size(14.dp),
                     )
                     Text(
                         text = if (copied) "Copied" else "Copy",
                         style = MaterialTheme.typography.labelSmall,
-                        color = if (copied) CelEmeraldThought else CelTextSecondary,
+                        color = if (copied) CelEmeraldThought else visuals.textSecondary,
                         maxLines = 1,
                         softWrap = false,
                     )
                 }
             }
         }
-        Text(
-            text = code,
-            style = MaterialTheme.typography.bodySmall.copy(
-                fontFamily = JetBrainsMono,
-                lineHeight = 18.sp,
-            ),
-            color = CelTextPrimary,
-            softWrap = wrapEnabled,
-            modifier = if (wrapEnabled) {
-                Modifier.fillMaxWidth().padding(12.dp)
-            } else {
-                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(12.dp)
-            },
-        )
+        val codeBoxModifier = if (collapsed) {
+            Modifier
+                .fillMaxWidth()
+                .heightIn(max = 116.dp) // ~5 visible lines while remaining scrollable!
+                .verticalScroll(rememberScrollState())
+        } else {
+            Modifier.fillMaxWidth()
+        }
+        Box(modifier = codeBoxModifier) {
+            Text(
+                text = code,
+                style = MaterialTheme.typography.bodySmall.copy(
+                    fontFamily = JetBrainsMono,
+                    lineHeight = 18.sp,
+                ),
+                color = codeTextColor,
+                softWrap = wrapEnabled,
+                modifier = if (wrapEnabled) {
+                    Modifier.fillMaxWidth().padding(12.dp)
+                } else {
+                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(12.dp)
+                },
+            )
+        }
     }
 }
 

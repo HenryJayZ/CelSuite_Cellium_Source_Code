@@ -85,6 +85,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -133,6 +134,9 @@ fun ChatComposerBar(
     onStartVoiceInput: () -> Unit,
     onCancelVoiceInput: () -> Unit = {},
     onStopVoiceInput: () -> Unit = {},
+    onStopVoiceAndSend: () -> Unit = {},
+    autoSendAfterInject: Boolean = false,
+    onConsumedAutoSend: () -> Unit = {},
     isRecordingVoice: Boolean = false,
     isTranscribingVoice: Boolean = false,
     recordingSeconds: Int = 0,
@@ -149,13 +153,31 @@ fun ChatComposerBar(
     val textState = rememberTextFieldState(initialText = initialDraft)
     var showAttachSheet by remember { mutableStateOf(false) }
 
-    LaunchedEffect(injectedText) {
+    LaunchedEffect(injectedText, autoSendAfterInject) {
         if (!injectedText.isNullOrBlank()) {
-            val existing = textState.text.toString()
-            val next = if (existing.isBlank()) injectedText else "$existing $injectedText"
-            textState.setTextAndPlaceCursorAtEnd(next)
-            onDraftChanged(next)
+            val rawExisting = textState.text.toString()
+            val selStart = textState.selection.min.coerceIn(0, rawExisting.length)
+            val selEnd = textState.selection.max.coerceIn(selStart, rawExisting.length)
+            val needLeadingSpace = selStart > 0 && !rawExisting[selStart - 1].isWhitespace()
+            val needTrailingSpace = selEnd < rawExisting.length && !rawExisting[selEnd].isWhitespace()
+            val insertChunk = buildString {
+                if (needLeadingSpace) append(' ')
+                append(injectedText.trim())
+                if (needTrailingSpace) append(' ')
+            }
+            textState.edit {
+                replace(selStart, selEnd, insertChunk)
+                selection = TextRange((selStart + insertChunk.length).coerceAtMost(length))
+            }
+            val updated = textState.text.toString()
+            onDraftChanged(updated)
             onClearInjectedText()
+            if (autoSendAfterInject) {
+                onConsumedAutoSend()
+                textState.clearText()
+                onDraftChanged("")
+                onSend(updated)
+            }
         }
     }
 
@@ -532,19 +554,23 @@ fun ChatComposerBar(
                     Icon(Icons.Rounded.Stop, contentDescription = "Stop generating", tint = Color.White)
                 }
             } else {
-                val canSend = currentText.isNotBlank() || pendingImages.isNotEmpty() || pendingFile != null
+                val canSend = currentText.isNotBlank() || pendingImages.isNotEmpty() || pendingFile != null || isRecordingVoice
                 IconButton(
                     onClick = {
-                        val toSend = textState.text.toString()
-                        textState.clearText()
-                        onDraftChanged("")
-                        onSend(toSend)
+                        if (isRecordingVoice) {
+                            onStopVoiceAndSend()
+                        } else {
+                            val toSend = textState.text.toString()
+                            textState.clearText()
+                            onDraftChanged("")
+                            onSend(toSend)
+                        }
                     },
-                    enabled = canSend,
+                    enabled = canSend && !isTranscribingVoice,
                     modifier = Modifier
                         .size(44.dp)
                         .clip(CircleShape)
-                        .background(if (canSend) visuals.primary else CelBorderSubtle)
+                        .background(if (canSend && !isTranscribingVoice) visuals.primary else CelBorderSubtle)
                         .testTag("send_message_button"),
                 ) {
                     Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = "Send", tint = Color.White, modifier = Modifier.size(20.dp))

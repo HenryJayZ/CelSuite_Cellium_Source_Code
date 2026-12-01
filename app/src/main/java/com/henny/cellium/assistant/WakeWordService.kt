@@ -191,6 +191,11 @@ internal class WakeWordLoopController(
             try {
                 DevLogBuffer.add("INFO", "WakeWord", "Listening for 'Okay Cel' (threshold=${"%.2f".format(sensitivityThreshold)})")
                 while (isActive) {
+                    // Self-healing watchdog: if externally paused without an active mic holder for > 4s, auto-resume!
+                    if (WakeWordService.isExternallyPaused && WakeWordService.shouldAutoRecoverPause()) {
+                        DevLogBuffer.add("INFO", "WakeWord", "Auto-recovered stale wake-word pause state.")
+                        WakeWordService.setPaused(appContext, false)
+                    }
                     val shouldHoldMic = !WakeWordService.isExternallyPaused && (!screenOnOnly || isScreenOn)
                     if (!shouldHoldMic) {
                         if (recorder != null) {
@@ -378,6 +383,33 @@ class WakeWordService : Service() {
         internal var isExternallyPaused: Boolean = false
             private set
 
+        @Volatile
+        private var pausedAtMs: Long = 0L
+
+        @Volatile
+        private var activeMicHolders: Int = 0
+
+        fun markMicHolderActive(active: Boolean) {
+            if (active) {
+                activeMicHolders = (activeMicHolders + 1).coerceAtMost(8)
+                isExternallyPaused = true
+                pausedAtMs = System.currentTimeMillis()
+            } else {
+                activeMicHolders = (activeMicHolders - 1).coerceAtLeast(0)
+                if (activeMicHolders == 0) {
+                    isExternallyPaused = false
+                    pausedAtMs = 0L
+                }
+            }
+        }
+
+        internal fun shouldAutoRecoverPause(): Boolean {
+            if (!isExternallyPaused) return false
+            if (activeMicHolders > 0) return false
+            val elapsed = System.currentTimeMillis() - pausedAtMs
+            return pausedAtMs > 0L && elapsed > 4_000L
+        }
+
         private val _liveScore = MutableStateFlow(0f)
         val liveScore: StateFlow<Float> = _liveScore.asStateFlow()
 
@@ -399,6 +431,8 @@ class WakeWordService : Service() {
 
         fun start(context: Context) {
             isExternallyPaused = false
+            pausedAtMs = 0L
+            activeMicHolders = 0
             // Zero-notification native mode when Cellium is active as Default Digital Assistant!
             if (CelliumVoiceInteractionService.isBoundAsDefaultAssistant()) {
                 runCatching { context.stopService(Intent(context, WakeWordService::class.java)) }
@@ -422,6 +456,8 @@ class WakeWordService : Service() {
 
         fun stop(context: Context) {
             isExternallyPaused = false
+            pausedAtMs = 0L
+            activeMicHolders = 0
             CelliumVoiceInteractionService.stopNativeWakeWord()
             runCatching { context.stopService(Intent(context, WakeWordService::class.java)) }
         }
@@ -432,6 +468,12 @@ class WakeWordService : Service() {
          */
         fun setPaused(@Suppress("UNUSED_PARAMETER") context: Context, paused: Boolean) {
             isExternallyPaused = paused
+            if (paused) {
+                pausedAtMs = System.currentTimeMillis()
+            } else {
+                pausedAtMs = 0L
+                activeMicHolders = 0
+            }
         }
     }
 }

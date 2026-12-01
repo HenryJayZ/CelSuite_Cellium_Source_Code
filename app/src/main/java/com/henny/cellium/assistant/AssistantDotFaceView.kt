@@ -3,8 +3,10 @@ package com.henny.cellium.assistant
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.RectF
+import android.graphics.SweepGradient
 import android.graphics.Typeface
 import android.os.Handler
 import android.os.Looper
@@ -34,6 +36,14 @@ class AssistantDotFaceView(
     private var accentColor: Int = Color.parseColor("#C084FC"),
 ) : View(context) {
 
+    enum class RingMode {
+        IDLE,
+        LISTENING_GREEN,
+        BUSY_ORANGE,
+        RETRYING_RED,
+        THINKING_PURPLE,
+    }
+
     private val library: AvatarLibrary = AvatarLibrary.load(context)
     private var gender: String = "Chibi"
     private var mood: String = "idle"
@@ -43,6 +53,30 @@ class AssistantDotFaceView(
     private var listening: Boolean = false
     private var micReady: Boolean = false
     private var handsFree: Boolean = false
+    private var ringMode: RingMode = RingMode.IDLE
+    private var livingPixelJiggleEnabled: Boolean = true
+    private var sweepMatrix = Matrix()
+    private var cachedSweepKey: Long = -1L
+    private var cachedSweepShader: SweepGradient? = null
+    private val velocityRingPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 5.4f
+        strokeCap = Paint.Cap.ROUND
+    }
+    private val velocityGlowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 11.5f
+        strokeCap = Paint.Cap.ROUND
+    }
+    private val noBlinkNames = setOf(
+        "sleepy", "sleepy (local)", "dead", "dizzy", "flustered", "blank",
+        "disgusted", "feeling cool", "derp", "in love", "love and hearts",
+        "happy", "annoyed", "uwu", "chibi joy", "pepelaugh", "starstruck",
+        "excited", "blushing", "smitten", "error 404", "api crash", "net crash",
+        "buffering", "hypnotized", "deadpan", "sarcastic", "laughing",
+        "heart eyes", "heavy sobbing", "mischievous", "nervous", "nervous smile",
+        "awkward",
+    )
 
     // Disintegration animation state (Hell Pit drop)
     private var disintegrating: Boolean = false
@@ -85,12 +119,30 @@ class AssistantDotFaceView(
         override fun run() {
             if (!animRunning) return
             invalidate()
-            tickerHandler.postDelayed(this, if (disintegrating) 16L else 33L)
+            val frameDelayMs = when {
+                disintegrating -> 16L
+                ringMode != RingMode.IDLE || talking || listening -> 24L
+                mood == "sleepy" -> 70L
+                else -> 36L
+            }
+            tickerHandler.postDelayed(this, frameDelayMs)
         }
     }
 
     init {
         setWillNotDraw(false)
+    }
+
+    fun setRingMode(mode: RingMode) {
+        if (ringMode != mode) {
+            ringMode = mode
+            cachedSweepKey = -1L
+            invalidate()
+        }
+    }
+
+    fun setLivingPixelJiggle(enabled: Boolean) {
+        livingPixelJiggleEnabled = enabled
     }
 
     fun updateState(
@@ -102,6 +154,7 @@ class AssistantDotFaceView(
         isHandsFree: Boolean = handsFree,
         primaryColor: Int = accentColor,
         expressionOverride: String? = explicitExpressionName,
+        newRingMode: RingMode? = null,
     ) {
         val moodChanged = newMood != mood
         mood = newMood
@@ -111,6 +164,10 @@ class AssistantDotFaceView(
         micReady = isMicReady
         handsFree = isHandsFree
         accentColor = primaryColor
+        if (newRingMode != null) {
+            if (ringMode != newRingMode) cachedSweepKey = -1L
+            ringMode = newRingMode
+        }
         if (moodChanged && expressionOverride == explicitExpressionName) {
             explicitExpressionName = null
             resolvedMoodExpressionName = ExpressionDirector.pickExpressionForMood(newMood, resolvedMoodExpressionName)
@@ -271,32 +328,85 @@ class AssistantDotFaceView(
             canvas.drawCircle(cx, cy, radius + 3.5f, outerHaloPaint)
         }
 
-        val ringColor = when {
-            mood == "angry" || mood == "scared" -> {
-                val a = (175 + 70 * sin(elapsedSec * 12f)).toInt().coerceIn(100, 250)
+        val effectiveRingMode = when {
+            ringMode != RingMode.IDLE -> ringMode
+            mood == "angry" || mood == "scared" || mood == "error" -> RingMode.RETRYING_RED
+            listening && micReady -> RingMode.LISTENING_GREEN
+            listening && !micReady -> RingMode.BUSY_ORANGE
+            mood == "thinking" || mood == "working" -> RingMode.THINKING_PURPLE
+            else -> RingMode.IDLE
+        }
+
+        val ringColor = when (effectiveRingMode) {
+            RingMode.RETRYING_RED -> {
+                val a = (180 + 70 * sin(elapsedSec * 12f)).toInt().coerceIn(110, 255)
                 Color.argb(a, 239, 68, 68)
             }
-            mood == "relieved" -> {
-                val a = (165 + 65 * sin(elapsedSec * 7f)).toInt().coerceIn(95, 240)
-                Color.argb(a, 52, 211, 153)
+            RingMode.LISTENING_GREEN -> {
+                val a = (180 + 70 * sin(elapsedSec * 8f)).toInt().coerceIn(110, 255)
+                Color.argb(a, 34, 197, 94)
             }
-            listening && micReady -> {
-                val a = (175 + 75 * sin(elapsedSec * 8f)).toInt().coerceIn(100, 250)
-                Color.argb(a, 52, 211, 153)
+            RingMode.BUSY_ORANGE -> {
+                val a = (180 + 70 * sin(elapsedSec * 9.5f)).toInt().coerceIn(110, 255)
+                Color.argb(a, 249, 115, 22)
             }
-            listening && !micReady -> {
-                val a = (155 + 70 * sin(elapsedSec * 6f)).toInt().coerceIn(90, 235)
-                Color.argb(a, 251, 191, 36)
+            RingMode.THINKING_PURPLE -> {
+                val a = (180 + 70 * sin(elapsedSec * 8.5f)).toInt().coerceIn(110, 255)
+                Color.argb(a, 168, 85, 247)
             }
-            talking -> {
-                val a = (150 + 65 * sin(elapsedSec * 11f)).toInt().coerceIn(85, 235)
-                Color.argb(a, Color.red(accentColor), Color.green(accentColor), Color.blue(accentColor))
+            RingMode.IDLE -> when {
+                mood == "relieved" -> {
+                    val a = (165 + 65 * sin(elapsedSec * 7f)).toInt().coerceIn(95, 240)
+                    Color.argb(a, 52, 211, 153)
+                }
+                talking -> {
+                    val a = (150 + 65 * sin(elapsedSec * 11f)).toInt().coerceIn(85, 235)
+                    Color.argb(a, Color.red(accentColor), Color.green(accentColor), Color.blue(accentColor))
+                }
+                mood == "sleepy" -> Color.argb(95, 167, 139, 250)
+                else -> Color.argb(145, Color.red(accentColor), Color.green(accentColor), Color.blue(accentColor))
             }
-            mood == "sleepy" -> Color.argb(95, 167, 139, 250)
-            else -> Color.argb(145, Color.red(accentColor), Color.green(accentColor), Color.blue(accentColor))
         }
         ringPaint.color = ringColor
         canvas.drawCircle(cx, cy, radius - 2f, ringPaint)
+
+        // Animated velocity-modulated glowing sweep ring for Listening (Green), Busy (Orange), Error (Red), Thinking (Purple)
+        if (effectiveRingMode != RingMode.IDLE) {
+            val (cCore, cBright, speedDegPerSec) = when (effectiveRingMode) {
+                RingMode.LISTENING_GREEN -> Triple(Color.parseColor("#22C55E"), Color.parseColor("#86EFAC"), 175f)
+                RingMode.BUSY_ORANGE -> Triple(Color.parseColor("#F97316"), Color.parseColor("#FDE047"), 230f)
+                RingMode.RETRYING_RED -> Triple(Color.parseColor("#EF4444"), Color.parseColor("#FCA5A5"), 270f)
+                RingMode.THINKING_PURPLE -> Triple(Color.parseColor("#A855F7"), Color.parseColor("#E9D5FF"), 210f)
+                RingMode.IDLE -> Triple(accentColor, Color.WHITE, 140f)
+            }
+            val sweepKey = (effectiveRingMode.ordinal.toLong() shl 32) xor (cx.toInt().toLong() shl 16) xor cy.toInt().toLong()
+            if (cachedSweepKey != sweepKey || cachedSweepShader == null) {
+                cachedSweepKey = sweepKey
+                cachedSweepShader = SweepGradient(
+                    cx,
+                    cy,
+                    intArrayOf(
+                        Color.TRANSPARENT,
+                        Color.argb(90, Color.red(cCore), Color.green(cCore), Color.blue(cCore)),
+                        cCore,
+                        cBright,
+                        Color.TRANSPARENT,
+                    ),
+                    floatArrayOf(0f, 0.42f, 0.72f, 0.90f, 1f),
+                )
+            }
+            // Velocity-modulated angle (smooth ease-in-out speed surge every revolution)
+            val velocityAngle = (elapsedSec * speedDegPerSec + sin(elapsedSec * 3.2f) * 38f) % 360f
+            sweepMatrix.reset()
+            sweepMatrix.setRotate(velocityAngle, cx, cy)
+            cachedSweepShader?.setLocalMatrix(sweepMatrix)
+            velocityGlowPaint.shader = cachedSweepShader
+            velocityGlowPaint.alpha = 105
+            canvas.drawCircle(cx, cy, radius - 1.5f, velocityGlowPaint)
+            velocityRingPaint.shader = cachedSweepShader
+            velocityRingPaint.alpha = 250
+            canvas.drawCircle(cx, cy, radius - 1.8f, velocityRingPaint)
+        }
 
         val baseExpr: AvatarExpression = explicitExpressionName?.let { raw ->
             val modIdx = raw.indexOf(" - ")
@@ -334,13 +444,14 @@ class AssistantDotFaceView(
         val morphAlpha = (1f - (1f - 0.22f).pow(dtMs / 16.67f)).coerceIn(0.08f, 0.36f)
         val maxStep = 22f * (dtMs / 16.67f)
 
-        // Lively blink cycle every 3.5s (disabled when asleep) + manual studio blink
+        // Smart Blink Hygiene (#25): expressions with both eyes closed NEVER blink (even on tap!)
+        val canBlinkExpr = mood != "sleepy" && expr.blinkEnabled && bl !in noBlinkNames && (expr.blinkLeft || expr.blinkRight)
         val cyclePos = elapsedSec % 3.5f
-        val manualBlinkT = if (nowMs < manualBlinkUntilMs) {
+        val manualBlinkT = if (canBlinkExpr && nowMs < manualBlinkUntilMs) {
             val rem = (manualBlinkUntilMs - nowMs).toFloat() / 210f
             sin((1f - rem).coerceIn(0f, 1f) * PI).toFloat().coerceIn(0f, 1f)
         } else 0f
-        val autoBlinkT = if (mood != "sleepy" && expr.blinkEnabled && cyclePos < 0.22f) {
+        val autoBlinkT = if (canBlinkExpr && cyclePos < 0.22f) {
             sin((cyclePos / 0.22f) * PI).toFloat().coerceIn(0f, 1f)
         } else 0f
         val blinkT = maxOf(autoBlinkT, manualBlinkT)
@@ -363,6 +474,9 @@ class AssistantDotFaceView(
         val gAccent = if (mood == "angry" || mood == "scared") 113 else Color.green(accentColor)
         val bAccent = if (mood == "angry" || mood == "scared") 113 else Color.blue(accentColor)
 
+        // 1% organic living pixel micro-jiggle (#39) so Cel's dots feel subtly alive in Floating Mode
+        val jiggleAmp = if (livingPixelJiggleEnabled && mood != "sleepy") 2.1f else 0.55f
+
         for (i in 0 until targetCount) {
             val pt = expr.points[i]
             val pos = currentPositions[i]
@@ -376,6 +490,10 @@ class AssistantDotFaceView(
             var alpha = 255
 
             val seed = i * 0.41f
+            if (livingPixelJiggleEnabled) {
+                px += sin(elapsedSec * 4.7f + seed * 2.13f) * jiggleAmp
+                py += cos(elapsedSec * 4.1f + seed * 1.79f) * jiggleAmp
+            }
             if (isIntense) {
                 // Bounded non-cumulative fear/anger shiver (zero spiraling!)
                 px += sin(elapsedSec * 28f + seed) * 2.2f

@@ -14,6 +14,7 @@ import android.os.BatteryManager
 import android.os.Build
 import android.provider.AlarmClock
 import com.henny.cellium.ai.WebToolsClient
+import com.henny.cellium.shizuku.ShizukuBridge
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -142,6 +143,7 @@ object AndroidDeviceActions {
         context: Context,
         rawPayload: String,
         webTools: WebToolsClient? = null,
+        shizukuBridge: ShizukuBridge? = null,
     ): ActionResult = withContext(Dispatchers.IO) {
         val obj: JsonObject = runCatching {
             json.parseToJsonElement(rawPayload).jsonObject
@@ -232,10 +234,37 @@ object AndroidDeviceActions {
                     )
                 }
             }
+            "tap_screen", "tap" -> {
+                val x = obj["x"]?.jsonPrimitive?.intOrNull
+                val y = obj["y"]?.jsonPrimitive?.intOrNull
+                if (x == null || y == null) {
+                    ActionResult("tap_screen", false, "Missing x or y coordinates for tap_screen.")
+                } else if (shizukuBridge == null || !shizukuBridge.isConnected()) {
+                    ActionResult("tap_screen", false, "Shizuku is not connected for tap_screen($x, $y).")
+                } else {
+                    val res = shizukuBridge.tapScreen(x, y)
+                    ActionResult("tap_screen", res.isSuccess, res.fold(onSuccess = { "Tapped ($x, $y)." }, onFailure = { it.localizedMessage ?: "Tap failed" }))
+                }
+            }
+            "swipe_screen", "swipe" -> {
+                val x1 = obj["x1"]?.jsonPrimitive?.intOrNull
+                val y1 = obj["y1"]?.jsonPrimitive?.intOrNull
+                val x2 = obj["x2"]?.jsonPrimitive?.intOrNull
+                val y2 = obj["y2"]?.jsonPrimitive?.intOrNull
+                val dur = obj["duration_ms"]?.jsonPrimitive?.intOrNull ?: 260
+                if (x1 == null || y1 == null || x2 == null || y2 == null) {
+                    ActionResult("swipe_screen", false, "Missing x1,y1,x2,y2 coordinates for swipe_screen.")
+                } else if (shizukuBridge == null || !shizukuBridge.isConnected()) {
+                    ActionResult("swipe_screen", false, "Shizuku is not connected for swipe_screen.")
+                } else {
+                    val res = shizukuBridge.swipeScreen(x1, y1, x2, y2, dur)
+                    ActionResult("swipe_screen", res.isSuccess, res.fold(onSuccess = { "Swiped ($x1,$y1)->($x2,$y2)." }, onFailure = { it.localizedMessage ?: "Swipe failed" }))
+                }
+            }
             else -> ActionResult(
                 action = action.ifBlank { "unknown" },
                 success = false,
-                output = "Unsupported action '$action'. Supported: get_time, get_device_status, open_app, list_apps, set_alarm, set_timer, flashlight, set_volume, open_url, dial, web_search.",
+                output = "Unsupported action '$action'. Supported: get_time, get_device_status, open_app, list_apps, set_alarm, set_timer, flashlight, set_volume, open_url, dial, web_search, tap_screen, swipe_screen.",
             )
         }
     }
@@ -312,8 +341,13 @@ object AndroidDeviceActions {
         }.distinctBy { it.second }.sortedBy { it.first.lowercase() }
     }
 
-    private fun listAppsAction(context: Context, query: String): ActionResult {
-        val all = queryLauncherApps(context)
+    private suspend fun listAppsAction(context: Context, query: String): ActionResult {
+        val indexed = runCatching { InstalledAppIndexer.getCachedApps() }.getOrDefault(emptyList())
+        val all = if (indexed.isNotEmpty()) {
+            indexed.map { it.label to it.packageName }
+        } else {
+            queryLauncherApps(context)
+        }
         val q = query.trim().lowercase()
         val filtered = if (q.isBlank()) all else all.filter {
             it.first.lowercase().contains(q) || it.second.lowercase().contains(q)
@@ -336,6 +370,15 @@ object AndroidDeviceActions {
         val directIntent = pm.getLaunchIntentForPackage(query)
         if (directIntent != null) {
             return launchActivityIntent(context, directIntent, "open_app", "Opened $query.")
+        }
+
+        // Fast indexed fuzzy lookup first (from InstalledAppIndexer)
+        val indexedHit = runCatching { InstalledAppIndexer.resolveApp(context, query) }.getOrNull()
+        if (indexedHit != null) {
+            val intent = pm.getLaunchIntentForPackage(indexedHit.packageName)
+            if (intent != null) {
+                return launchActivityIntent(context, intent, "open_app", "Opened ${indexedHit.label}.")
+            }
         }
 
         val apps = queryLauncherApps(context)

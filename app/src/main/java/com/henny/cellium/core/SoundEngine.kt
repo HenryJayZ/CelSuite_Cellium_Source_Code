@@ -59,6 +59,11 @@ class CelliumSoundEngine(context: Context) {
     @Volatile private var recvId: Int = 0
     @Volatile private var clickId: Int = 0
     @Volatile private var openId: Int = 0
+    @Volatile private var heavenlyClickId: Int = 0
+    @Volatile private var heavenlyTabId: Int = 0
+    @Volatile private var heavenlyToggleOnId: Int = 0
+    @Volatile private var heavenlyToggleOffId: Int = 0
+    @Volatile private var heavenlyDrawerId: Int = 0
     @Volatile private var startupMediaPlayer: MediaPlayer? = null
 
     // Dual-octave banks for true 0.25x..2.50x pitch range without SoundPool clamping!
@@ -216,8 +221,61 @@ class CelliumSoundEngine(context: Context) {
             lofiBank[i] = runCatching { soundPool.load(wavFile.absolutePath, 1) }.getOrDefault(0)
         }
 
+        // 6. Heavenly micro-interaction UI soundscape (#34) — silky warm celesta/droplet harmonics
+        val uiDir = File(appCtx.cacheDir, "cel_ui_heavenly_v1").apply { mkdirs() }
+        val clickFile = File(uiDir, "ui_click.wav")
+        if (!clickFile.exists()) writeWav(clickFile, synthesizeHeavenlyTone(floatArrayOf(880f, 1318.5f), 0.008f, 38f, 36, 0.34))
+        heavenlyClickId = runCatching { soundPool.load(clickFile.absolutePath, 1) }.getOrDefault(0)
+
+        val tabFile = File(uiDir, "ui_tab.wav")
+        if (!tabFile.exists()) writeWav(tabFile, synthesizeHeavenlyTone(floatArrayOf(587.33f, 880.0f), 0.018f, 22f, 68, 0.36))
+        heavenlyTabId = runCatching { soundPool.load(tabFile.absolutePath, 1) }.getOrDefault(0)
+
+        val togOnFile = File(uiDir, "ui_toggle_on.wav")
+        if (!togOnFile.exists()) writeWav(togOnFile, synthesizeHeavenlyTone(floatArrayOf(659.25f, 987.77f), 0.022f, 20f, 84, 0.38))
+        heavenlyToggleOnId = runCatching { soundPool.load(togOnFile.absolutePath, 1) }.getOrDefault(0)
+
+        val togOffFile = File(uiDir, "ui_toggle_off.wav")
+        if (!togOffFile.exists()) writeWav(togOffFile, synthesizeHeavenlyTone(floatArrayOf(783.99f, 523.25f), 0.022f, 22f, 78, 0.34))
+        heavenlyToggleOffId = runCatching { soundPool.load(togOffFile.absolutePath, 1) }.getOrDefault(0)
+
+        val drawerFile = File(uiDir, "ui_drawer.wav")
+        if (!drawerFile.exists()) writeWav(drawerFile, synthesizeHeavenlyTone(floatArrayOf(440f, 659.25f, 880f), 0.024f, 14f, 115, 0.34))
+        heavenlyDrawerId = runCatching { soundPool.load(drawerFile.absolutePath, 1) }.getOrDefault(0)
+
         // Pre-warm the default active start-up preset
         ensureStartupPresetLoaded(startupSoundId)
+    }
+
+    private fun synthesizeHeavenlyTone(
+        notesHz: FloatArray,
+        spacingSec: Float,
+        decayRate: Float,
+        durationMs: Int,
+        peakGain: Double,
+    ): ShortArray {
+        val sr = 22050
+        val n = (sr * durationMs) / 1000
+        val out = ShortArray(n)
+        for (i in 0 until n) {
+            val tSec = i.toFloat() / sr.toFloat()
+            var mix = 0.0
+            for (k in notesHz.indices) {
+                val dt = tSec - k * spacingSec
+                if (dt >= 0f) {
+                    val f = notesHz[k].toDouble()
+                    val atk = (dt / 0.005f).coerceIn(0f, 1f).toDouble()
+                    val dec = exp((-decayRate * dt).toDouble())
+                    // Silky sine + soft airy 2nd harmonic
+                    val wave = sin(2.0 * PI * f * dt) * 0.80 + sin(2.0 * PI * f * 2.0 * dt) * 0.16 * exp((-decayRate * 1.4 * dt).toDouble())
+                    mix += wave * atk * dec / notesHz.size
+                }
+            }
+            val tailFade = ((n - 1 - i).toFloat() / (sr * 0.006f)).coerceIn(0f, 1f).toDouble()
+            val sample = ((mix * peakGain * tailFade).coerceIn(-0.75, 0.75) * Short.MAX_VALUE).toInt()
+            out[i] = sample.toShort()
+        }
+        return out
     }
 
     private fun ensureStartupPresetLoaded(presetId: String): Int {
@@ -410,29 +468,48 @@ class CelliumSoundEngine(context: Context) {
         }
     }
 
+    private fun microPitch(center: Float = 1.0f): Float =
+        (center + (Random.nextFloat() - 0.5f) * 0.055f).coerceIn(0.85f, 1.25f)
+
     fun playPop() {
         hapticTick()
-        play(popId, 0.78f, 1.0f, ToneGenerator.TONE_PROP_BEEP)
+        val id = if (loadedIds[heavenlyTabId] == true) heavenlyTabId else popId
+        play(id, 0.62f, microPitch(1.04f), ToneGenerator.TONE_PROP_BEEP)
     }
 
     fun playSend() {
         hapticClick()
-        play(sendId, 0.78f, 1.04f, ToneGenerator.TONE_PROP_ACK)
+        play(sendId, 0.72f, microPitch(1.04f), ToneGenerator.TONE_PROP_ACK)
     }
 
     fun playRecv() {
         hapticDoubleClick()
-        play(recvId, 0.78f, 1.0f, ToneGenerator.TONE_PROP_BEEP2)
+        play(recvId, 0.70f, microPitch(1.0f), ToneGenerator.TONE_PROP_BEEP2)
     }
 
     fun playClick() {
         hapticTick()
-        play(clickId, 0.60f, 1.0f, null)
+        val id = if (loadedIds[heavenlyClickId] == true) heavenlyClickId else clickId
+        play(id, 0.55f, microPitch(1.0f), null)
+    }
+
+    fun playTabSwitch() {
+        hapticTick()
+        val id = if (loadedIds[heavenlyTabId] == true) heavenlyTabId else clickId
+        play(id, 0.58f, microPitch(1.0f), null)
+    }
+
+    fun playToggle(on: Boolean) {
+        hapticTick()
+        val target = if (on) heavenlyToggleOnId else heavenlyToggleOffId
+        val id = if (loadedIds[target] == true) target else clickId
+        play(id, 0.58f, microPitch(1.0f), null)
     }
 
     fun playOpen() {
         hapticClick()
-        play(openId, 0.72f, 1.0f, ToneGenerator.TONE_PROP_PROMPT)
+        val id = if (loadedIds[heavenlyDrawerId] == true) heavenlyDrawerId else openId
+        play(id, 0.62f, microPitch(1.0f), ToneGenerator.TONE_PROP_PROMPT)
     }
 
     /**

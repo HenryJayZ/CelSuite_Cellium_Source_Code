@@ -104,6 +104,20 @@ service cloud.firestore {
                                  request.resource.data.content.size() <= 8000;
         allow delete: if isOwner(userId) && isValidId(memoryId);
       }
+
+      // Owner-only Compressed ZIP Chat Archives (Deflate-9 chunks)
+      match /archives/{archiveId} {
+        allow get, list: if isOwner(userId);
+        allow create, update: if isOwner(userId) &&
+                                 isValidId(archiveId) &&
+                                 request.resource.data.userId == userId &&
+                                 request.resource.data.format is string &&
+                                 request.resource.data.format.size() >= 1 &&
+                                 request.resource.data.format.size() <= 40 &&
+                                 request.resource.data.payload is string &&
+                                 request.resource.data.payload.size() <= 750000;
+        allow delete: if isOwner(userId) && isValidId(archiveId);
+      }
     }
   }
 }

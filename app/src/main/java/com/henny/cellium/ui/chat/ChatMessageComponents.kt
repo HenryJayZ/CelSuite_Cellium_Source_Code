@@ -25,8 +25,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AccountTree
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.ChevronLeft
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
@@ -37,7 +39,12 @@ import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.ImageSearch
+import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.SaveAs
 import androidx.compose.material.icons.rounded.Security
@@ -85,6 +92,7 @@ import com.henny.cellium.data.local.MessageEntity
 import com.henny.cellium.shizuku.CommandSafetyTier
 import com.henny.cellium.ui.components.MarkdownMessageContent
 import com.henny.cellium.ui.components.ThoughtAccordion
+import com.henny.cellium.ui.components.VelocityGlowBox
 import com.henny.cellium.ui.components.copyTextToClipboard
 import com.henny.cellium.ui.theme.CelAmberWarn
 import com.henny.cellium.ui.theme.CelEmeraldThought
@@ -347,8 +355,28 @@ fun ChatMessageBubble(
                 }
             }
 
+            if (!isUser && message.toolPillsJson.isNotBlank()) {
+                val parsedPills = remember(message.toolPillsJson) {
+                    runCatching {
+                        val arr = org.json.JSONArray(message.toolPillsJson)
+                        List(arr.length()) { i -> arr.optString(i) }.filter { it.isNotBlank() }
+                    }.getOrDefault(emptyList())
+                }
+                if (parsedPills.isNotEmpty()) {
+                    ToolPillsStrip(pills = parsedPills, active = false)
+                }
+            }
+
             if (message.thought.isNotBlank()) {
                 ThoughtAccordion(thought = message.thought)
+            }
+
+            if (!isUser && message.preToolContent.isNotBlank()) {
+                PreToolAccordion(
+                    content = message.preToolContent,
+                    codeWordWrap = codeWordWrap,
+                    onImageClick = onImageClick,
+                )
             }
 
             if (isUser) {
@@ -470,6 +498,144 @@ fun ChatMessageBubble(
                         Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete", tint = CelTextMuted, modifier = Modifier.size(15.dp))
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+fun ToolPillsStrip(
+    pills: List<String>,
+    active: Boolean,
+) {
+    val visuals = LocalCelliumVisuals.current
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
+        pills.forEachIndexed { idx, label ->
+            val icon = when {
+                label.contains("web", ignoreCase = true) || label.contains("search", ignoreCase = true) -> Icons.Rounded.Language
+                label.contains("image", ignoreCase = true) || label.contains("inspect", ignoreCase = true) -> Icons.Rounded.ImageSearch
+                label.contains("shell", ignoreCase = true) || label.contains("shizuku", ignoreCase = true) -> Icons.Rounded.Terminal
+                label.contains("action", ignoreCase = true) || label.contains("android", ignoreCase = true) -> Icons.Rounded.PhoneAndroid
+                else -> Icons.Rounded.AutoAwesome
+            }
+            val isLatestActive = active && idx == pills.lastIndex
+            if (isLatestActive) {
+                VelocityGlowBox(
+                    active = true,
+                    shape = RoundedCornerShape(99.dp),
+                    glowColor = visuals.primary,
+                    backgroundColor = visuals.primary.copy(alpha = 0.14f),
+                    borderWidth = 1.6.dp,
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Icon(icon, contentDescription = null, tint = visuals.primary, modifier = Modifier.size(13.dp))
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontFamily = JetBrainsMono,
+                                fontWeight = FontWeight.Medium,
+                            ),
+                            color = visuals.textPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            } else {
+                Surface(
+                    shape = RoundedCornerShape(99.dp),
+                    color = visuals.primary.copy(alpha = 0.12f),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, visuals.primary.copy(alpha = 0.35f)),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Icon(icon, contentDescription = null, tint = visuals.primary, modifier = Modifier.size(13.dp))
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMono),
+                            color = visuals.textSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun PreToolAccordion(
+    content: String,
+    codeWordWrap: Boolean = true,
+    onImageClick: (String) -> Unit = {},
+) {
+    val visuals = LocalCelliumVisuals.current
+    var expanded by remember(content) { mutableStateOf(false) }
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(visuals.primary.copy(alpha = 0.08f))
+            .border(1.dp, visuals.primary.copy(alpha = 0.28f), RoundedCornerShape(12.dp)),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable { expanded = !expanded }
+                .padding(horizontal = 10.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.AutoAwesome,
+                    contentDescription = null,
+                    tint = visuals.primary,
+                    modifier = Modifier.size(14.dp),
+                )
+                Text(
+                    text = "Pre-think",
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontFamily = JetBrainsMono,
+                        fontWeight = FontWeight.SemiBold,
+                    ),
+                    color = visuals.primary,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            }
+            Icon(
+                imageVector = if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                contentDescription = if (expanded) "Collapse Pre-think" else "Expand Pre-think",
+                tint = visuals.textMuted,
+                modifier = Modifier.size(16.dp),
+            )
+        }
+        AnimatedVisibility(visible = expanded) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 10.dp, end = 10.dp, bottom = 10.dp),
+            ) {
+                InlineRichMessageContent(
+                    text = content,
+                    codeWordWrap = codeWordWrap,
+                    onImageClick = onImageClick,
+                )
             }
         }
     }

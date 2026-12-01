@@ -11,6 +11,11 @@ import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -22,27 +27,36 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Assistant
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Backup
 import androidx.compose.material.icons.rounded.BarChart
 import androidx.compose.material.icons.rounded.BatteryChargingFull
+import androidx.compose.material.icons.rounded.Brush
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.CloudSync
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Face
 import androidx.compose.material.icons.rounded.FileDownload
 import androidx.compose.material.icons.rounded.FileUpload
@@ -50,6 +64,7 @@ import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Memory
+import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Palette
@@ -69,6 +84,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -82,6 +98,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -96,18 +113,17 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.compose.material.icons.rounded.Brush
-import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.ErrorOutline
-import androidx.compose.material3.FilterChip
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import com.henny.cellium.ai.KaggleImageEngine
 import com.henny.cellium.BuildConfig
+import com.henny.cellium.ai.KaggleImageEngine
 import com.henny.cellium.core.CelliumTtsEngine
 import com.henny.cellium.core.ContextModifyConfig
 import com.henny.cellium.core.UserProfile
@@ -138,18 +154,18 @@ private enum class SettingsCategory(
     val keywords: String,
     val icon: ImageVector,
     val accentHex: Long,
-    val isAdvanced: Boolean = false,
 ) {
     PROVIDERS("AI Providers & Keys", "providers keys models openrouter gemini pollinations starred hidden retry", Icons.Rounded.Key, 0xFFA855F7),
+    APPEARANCE("Appearance & Floating Cel", "theme normal cellium wallpaper glass opacity glow particles fps word wrap floating cel idle peek", Icons.Rounded.Palette, 0xFFF472B6),
+    VOICE("Voice & Audio", "voice tts pitch rate mood engine animalese typing sound stt whisper", Icons.Rounded.RecordVoiceOver, 0xFF34D399),
+    ASSISTANT("Assistant & Wake Word", "assistant default wake word okay cel startup sound shuffle screenshot app scanner", Icons.Rounded.Assistant, 0xFF22D3EE),
     PERSONAS("Personas & Memories", "persona edit delete restore memories prompt", Icons.Rounded.Psychology, 0xFFC084FC),
     IMAGINE_GPU("Image Gen & Kaggle GPU", "kaggle image gen sdxl gpu cache checkpoint preset lora civitai huggingface illume", Icons.Rounded.Brush, 0xFFF59E0B),
-    VOICE("Voice, Live & Assistant", "voice tts pitch rate mood engine animalese typing sound wake word okay cel assistant shuffle", Icons.Rounded.RecordVoiceOver, 0xFF34D399),
-    APPEARANCE("Appearance & Floating Cel", "theme wallpaper glass opacity glow particles fps word wrap floating cel idle peek", Icons.Rounded.Palette, 0xFFF472B6),
-    CLOUD("Cloud Sync & Storage", "cloud sync google firestore quota storage delete backup account", Icons.Rounded.CloudSync, 0xFF60A5FA),
-    OFFLINE("Offline AI & RAM", "offline local gguf task mediapipe llama ram memory free mount", Icons.Rounded.Memory, 0xFF38BDF8, isAdvanced = true),
-    CONTEXT("Context & Engine Modify", "context modify system prompt history gguf temperature top-p mmap flash attention", Icons.Rounded.Tune, 0xFFFBBF24, isAdvanced = true),
-    AGENT("Agent & Shizuku", "agent shizuku shell workspace folder directory anti-kill ram guard", Icons.Rounded.Shield, 0xFF10B981, isAdvanced = true),
-    SYSTEM("System, Commands & Backup", "battery optimization permissions notifications slash compact template json export import", Icons.Rounded.SettingsApplications, 0xFFFB7185, isAdvanced = true),
+    CLOUD("Cloud Sync & Storage", "cloud sync google firestore quota zip storage delete backup account no limit", Icons.Rounded.CloudSync, 0xFF60A5FA),
+    OFFLINE("Offline AI & RAM", "offline local gguf task mediapipe llama ram memory free mount", Icons.Rounded.Memory, 0xFF38BDF8),
+    CONTEXT("Context & Engine Modify", "context modify system prompt history gguf temperature top-p mmap flash attention", Icons.Rounded.Tune, 0xFFFBBF24),
+    AGENT("Agent & Shizuku", "agent shizuku shell workspace folder directory anti-kill ram guard", Icons.Rounded.Shield, 0xFF10B981),
+    SYSTEM("System, Commands & Backup", "battery optimization permissions notifications slash compact template json export import", Icons.Rounded.SettingsApplications, 0xFFFB7185),
 }
 
 @SuppressLint("BatteryLife")
@@ -168,19 +184,28 @@ fun SettingsScreen(
     onJumpToChat: () -> Unit = {},
 ) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val visuals = LocalCelliumVisuals.current
     val scope = rememberCoroutineScope()
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val prefs by viewModel.preferences.collectAsStateWithLifecycle()
     val processRamMb by viewModel.processRamMb.collectAsStateWithLifecycle()
 
-    var activeCategory by remember { mutableStateOf<SettingsCategory?>(null) }
-    var hubSearch by remember { mutableStateOf("") }
+    // Instant phone-settings layout: persistent slim left icon rail + overlay drawer (#3)
+    var activeCategory by remember {
+        mutableStateOf(
+            initialCategoryKey?.let { key ->
+                SettingsCategory.entries.firstOrNull { it.name.equals(key, ignoreCase = true) }
+            } ?: SettingsCategory.PROVIDERS
+        )
+    }
+    var drawerExpanded by remember { mutableStateOf(false) }
+    var drawerSearch by remember { mutableStateOf("") }
 
-    fun openCategory(cat: SettingsCategory) {
-        viewModel.soundEngine.playClick()
+    fun selectCategory(cat: SettingsCategory) {
+        viewModel.soundEngine.playTabSwitch()
         activeCategory = cat
-        scope.launch { viewModel.prefsStore.recordSettingsCategoryVisit(cat.name) }
+        drawerExpanded = false
     }
 
     LaunchedEffect(initialCategoryKey, initialCategoryNonce) {
@@ -188,7 +213,7 @@ fun SettingsScreen(
             val match = SettingsCategory.entries.firstOrNull { it.name.equals(initialCategoryKey, ignoreCase = true) }
             if (match != null) {
                 activeCategory = match
-                viewModel.prefsStore.recordSettingsCategoryVisit(match.name)
+                drawerExpanded = false
             }
         }
     }
@@ -201,8 +226,8 @@ fun SettingsScreen(
     var showTemplateDialog by remember { mutableStateOf(false) }
     var backupIncludeKeys by remember { mutableStateOf(false) }
 
-    BackHandler(enabled = activeCategory != null) {
-        activeCategory = null
+    BackHandler(enabled = drawerExpanded) {
+        drawerExpanded = false
     }
 
     LaunchedEffect(activeCategory, user) {
@@ -228,13 +253,30 @@ fun SettingsScreen(
         if (uri != null) viewModel.importFullBackupFromUri(uri)
     }
 
-    val notifGranted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+    fun checkNotifGranted(): Boolean = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
         ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
     } else true
-    val micGranted = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
-    val batteryUnrestricted = remember(context, activeCategory) {
+    fun checkMicGranted(): Boolean = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+    fun checkBatteryUnrestricted(): Boolean {
         val pm = context.getSystemService(PowerManager::class.java)
-        pm?.isIgnoringBatteryOptimizations(context.packageName) == true
+        return pm?.isIgnoringBatteryOptimizations(context.packageName) == true
+    }
+
+    var notifGranted by remember { mutableStateOf(checkNotifGranted()) }
+    var micGranted by remember { mutableStateOf(checkMicGranted()) }
+    var batteryUnrestricted by remember { mutableStateOf(checkBatteryUnrestricted()) }
+
+    // Fix #4: Re-check battery optimization & runtime permissions immediately on ON_RESUME
+    DisposableEffect(lifecycleOwner, context) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                notifGranted = checkNotifGranted()
+                micGranted = checkMicGranted()
+                batteryUnrestricted = checkBatteryUnrestricted()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     val kaggleJsonImportLauncher = rememberLauncherForActivityResult(
@@ -267,363 +309,191 @@ fun SettingsScreen(
         }
     }
 
-    fun subtitleForCategory(cat: SettingsCategory): String = when (cat) {
-        SettingsCategory.PROVIDERS -> "${uiState.activeProvider?.name ?: "None"} · Retry ${prefs.maxAutoRetries}x"
-        SettingsCategory.OFFLINE -> "${uiState.registeredLocalModels.size} models · Live RAM $processRamMb MB"
-        SettingsCategory.APPEARANCE -> "Theme: ${prefs.themePresetId} · Floating ${if (prefs.floatingMiniCel) "ON" else "OFF"}"
-        SettingsCategory.VOICE -> "Chat: ${CelliumTtsEngine.resolveVoiceLabel(prefs.ttsEngine, prefs.ttsVoiceName)} · Wake ${if (prefs.wakeWordEnabled) "ON" else "OFF"}"
-        SettingsCategory.PERSONAS -> "${uiState.customPersonas.size} personas · ${uiState.memories.size} memories"
-        SettingsCategory.IMAGINE_GPU -> {
-            val (u, k) = viewModel.kaggleEngine.getCredentials(prefs)
-            val credTag = if (u.isNotBlank() && k.isNotBlank()) "Kaggle: $u" else "No Kaggle key yet"
-            "$credTag · Chat tool ${if (prefs.imageGenEnabled) "ON" else "OFF"}"
+    val filteredDrawerCategories = remember(drawerSearch) {
+        val q = drawerSearch.trim().lowercase()
+        if (q.isEmpty()) SettingsCategory.entries
+        else SettingsCategory.entries.filter {
+            it.title.lowercase().contains(q) || it.keywords.contains(q)
         }
-        SettingsCategory.CONTEXT -> "History ${prefs.contextModify.historyLimit} turns · n_ctx ${prefs.contextModify.ggufContextLength}"
-        SettingsCategory.AGENT -> "Shizuku: ${uiState.shizukuStatus.name} · Agent ${if (prefs.agentModeEnabled) "ON" else "OFF"}"
-        SettingsCategory.CLOUD -> if (user != null) "Signed in: ${user.email ?: user.displayName}" else "Guest Mode · Optional Google Sync"
-        SettingsCategory.SYSTEM -> "Battery ${if (batteryUnrestricted) "Unrestricted" else "Standard"} · ${uiState.promptTemplates.size} slash cmds"
     }
 
-    if (activeCategory == null) {
-        // ── MINIMAL ZERO-CLUTTER SETTINGS HUB: "Simple" (Most Visited) vs "All" (2-Column Grid) ──
-        val searchQuery = hubSearch.trim().lowercase()
-        val searchMatches = remember(searchQuery) {
-            if (searchQuery.isEmpty()) emptyList()
-            else SettingsCategory.entries.filter {
-                it.title.lowercase().contains(searchQuery) || it.keywords.contains(searchQuery)
-            }
-        }
-        val visitCounts = remember(prefs.settingsVisitCountsJson) {
-            viewModel.prefsStore.decodeSettingsVisitCounts(prefs.settingsVisitCountsJson)
-        }
-        val mostVisitedTop4 = remember(visitCounts) {
-            val defaultPriority = mapOf(
-                SettingsCategory.PROVIDERS to 4,
-                SettingsCategory.VOICE to 3,
-                SettingsCategory.APPEARANCE to 2,
-                SettingsCategory.PERSONAS to 1,
-            )
-            SettingsCategory.entries
-                .sortedWith(
-                    compareByDescending<SettingsCategory> { visitCounts[it.name] ?: 0 }
-                        .thenByDescending { defaultPriority[it] ?: 0 }
-                )
-                .take(4)
-        }
-
-        Column(modifier = Modifier.fillMaxSize()) {
-            uiState.settingsFeedbackMessage?.let { msg ->
-                SettingsFeedbackBanner(
-                    message = msg,
-                    isError = uiState.settingsFeedbackIsError,
-                    onDismiss = { viewModel.clearSettingsFeedback() },
-                )
-            }
-            LazyColumn(
-                modifier = Modifier.weight(1f).fillMaxWidth(),
-                contentPadding = PaddingValues(16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+    // ── PERSISTENT SLIM ICON RAIL + FLOATING OVERLAY DRAWER + FLAT RIGHT CONTENT PANE (#3) ──
+    Box(modifier = Modifier.fillMaxSize()) {
+        Row(modifier = Modifier.fillMaxSize()) {
+            // Left slim icon-only sidebar rail (54dp) — never reflows the right-hand settings pane!
+            Column(
+                modifier = Modifier
+                    .width(54.dp)
+                    .fillMaxHeight()
+                    .background(visuals.surfaceBg.copy(alpha = if (visuals.isNormalTheme) 1f else 0.88f))
+                    .padding(vertical = 8.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                item {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text("Settings", style = MaterialTheme.typography.headlineSmall, color = CelTextPrimary, fontWeight = FontWeight.SemiBold)
-                            Text(
-                                "${BuildConfig.VERSION_NAME} · Cel.Cellium",
-                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMono),
-                                color = CelTextSecondary,
-                            )
-                        }
-                        // Simple / All Compact Segmented Switcher
-                        Row(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(CelTerminalBg.copy(alpha = 0.85f))
-                                .border(1.dp, visuals.subtleBorder, RoundedCornerShape(14.dp))
-                                .padding(3.dp),
-                            horizontalArrangement = Arrangement.spacedBy(3.dp),
-                        ) {
-                            val simpleSelected = !prefs.settingsAdvancedMode
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(if (simpleSelected) visuals.primary else Color.Transparent)
-                                    .clickable {
-                                        viewModel.soundEngine.playClick()
-                                        scope.launch { viewModel.prefsStore.updateSettingsAdvancedMode(false) }
-                                    }
-                                    .padding(horizontal = 14.dp, vertical = 7.dp)
-                                    .testTag("settings_mode_simple"),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Text(
-                                    text = "Simple",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = if (simpleSelected) Color.White else CelTextSecondary,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                )
-                            }
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(if (!simpleSelected) visuals.primary else Color.Transparent)
-                                    .clickable {
-                                        viewModel.soundEngine.playClick()
-                                        scope.launch { viewModel.prefsStore.updateSettingsAdvancedMode(true) }
-                                    }
-                                    .padding(horizontal = 16.dp, vertical = 7.dp)
-                                    .testTag("settings_mode_advanced"),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Text(
-                                    text = "All",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = if (!simpleSelected) Color.White else CelTextSecondary,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                )
-                            }
-                        }
-                    }
-                }
-
-                item {
-                    OutlinedTextField(
-                        value = hubSearch,
-                        onValueChange = { hubSearch = it },
-                        placeholder = { Text("Search settings (voice, keys, kaggle, theme, logs...)") },
-                        leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, tint = CelLavender) },
-                        trailingIcon = if (hubSearch.isNotBlank()) {
-                            {
-                                IconButton(onClick = { hubSearch = "" }) {
-                                    Icon(Icons.Rounded.Close, contentDescription = "Clear search", tint = CelTextMuted, modifier = Modifier.size(18.dp))
-                                }
-                            }
-                        } else null,
-                        singleLine = true,
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.fillMaxWidth().testTag("settings_hub_search"),
+                IconButton(
+                    onClick = {
+                        viewModel.soundEngine.playOpen()
+                        drawerExpanded = !drawerExpanded
+                    },
+                    modifier = Modifier.size(40.dp).testTag("settings_drawer_toggle"),
+                ) {
+                    Icon(
+                        imageVector = if (drawerExpanded) Icons.Rounded.Close else Icons.Rounded.Menu,
+                        contentDescription = "Toggle Settings Menu",
+                        tint = visuals.textPrimary,
+                        modifier = Modifier.size(22.dp),
                     )
                 }
 
-                if (searchQuery.isNotEmpty()) {
-                    if (searchMatches.isEmpty()) {
-                        item {
-                            Text(
-                                text = "No settings matched \"$hubSearch\".",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = CelTextMuted,
-                                modifier = Modifier.padding(vertical = 8.dp),
-                            )
-                        }
-                    } else {
-                        searchMatches.forEach { cat ->
-                            item(key = "search_${cat.name}") {
-                                SettingsCategoryRow(
-                                    icon = cat.icon,
-                                    title = cat.title,
-                                    subtitle = subtitleForCategory(cat),
-                                    accent = Color(cat.accentHex),
-                                    onClick = { openCategory(cat) },
+                HorizontalDivider(
+                    color = visuals.dividerColor,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 2.dp),
+                )
+
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .verticalScroll(rememberScrollState()),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    SettingsCategory.entries.forEach { cat ->
+                        val selected = activeCategory == cat
+                        val accent = Color(cat.accentHex)
+                        Box(
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(if (selected) accent.copy(alpha = 0.22f) else Color.Transparent)
+                                .border(
+                                    width = if (selected) 1.dp else 0.dp,
+                                    color = if (selected) accent.copy(alpha = 0.65f) else Color.Transparent,
+                                    shape = RoundedCornerShape(12.dp),
                                 )
-                            }
-                        }
-                    }
-                } else {
-                    // Quick Studios Row (always 1-tap reachable: Avatar Studio + Stats & Dev Logs)
-                    item(key = "quick_studios") {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                .clickable { selectCategory(cat) }
+                                .testTag("settings_rail_${cat.name.lowercase()}"),
+                            contentAlignment = Alignment.Center,
                         ) {
-                            StudioQuickTile(
-                                icon = Icons.Rounded.Face,
-                                title = "Avatar Studio",
-                                subtitle = "${prefs.avatarGender} · 3,800+ faces",
-                                accent = visuals.primary,
-                                onClick = {
-                                    viewModel.soundEngine.playPop()
-                                    onOpenAvatarStudio()
-                                },
-                                modifier = Modifier.weight(1f).testTag("settings_open_avatar_studio"),
-                            )
-                            StudioQuickTile(
-                                icon = Icons.Rounded.BarChart,
-                                title = "Stats & Dev Logs",
-                                subtitle = "${uiState.totalMessageCount} msgs · Face HUD",
-                                accent = Color(0xFF38BDF8),
-                                onClick = {
-                                    viewModel.soundEngine.playPop()
-                                    onOpenStats()
-                                },
-                                modifier = Modifier.weight(1f).testTag("settings_open_stats"),
+                            Icon(
+                                imageVector = cat.icon,
+                                contentDescription = cat.title,
+                                tint = if (selected) accent else visuals.textMuted,
+                                modifier = Modifier.size(20.dp),
                             )
                         }
                     }
+                }
 
-                    if (!prefs.settingsAdvancedMode) {
-                        // SIMPLE MODE: Only the Top 4 Most Visited Settings — zero clutter, fits on one screen!
-                        item(key = "simple_most_visited") {
-                            SettingsGroupCard(title = "Most Visited") {
-                                mostVisitedTop4.forEachIndexed { idx, cat ->
-                                    if (idx > 0) {
-                                        HorizontalDivider(color = visuals.subtleBorder.copy(alpha = 0.50f))
-                                    }
-                                    SettingsGroupRow(
-                                        cat = cat,
-                                        subtitle = subtitleForCategory(cat),
-                                        onClick = { openCategory(cat) },
-                                    )
-                                }
-                            }
+                HorizontalDivider(
+                    color = visuals.dividerColor,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 2.dp),
+                )
+
+                // Quick Studios icons (Avatar Studio & Stats/Logs)
+                IconButton(
+                    onClick = {
+                        viewModel.soundEngine.playPop()
+                        onOpenAvatarStudio()
+                    },
+                    modifier = Modifier.size(38.dp).testTag("settings_open_avatar_studio"),
+                ) {
+                    Icon(Icons.Rounded.Face, contentDescription = "Avatar Studio", tint = visuals.primary, modifier = Modifier.size(20.dp))
+                }
+                IconButton(
+                    onClick = {
+                        viewModel.soundEngine.playPop()
+                        onOpenStats()
+                    },
+                    modifier = Modifier.size(38.dp).testTag("settings_open_stats"),
+                ) {
+                    Icon(Icons.Rounded.BarChart, contentDescription = "Stats & Logs", tint = Color(0xFF38BDF8), modifier = Modifier.size(20.dp))
+                }
+            }
+
+            // Subtle vertical hairline divider between rail and content pane
+            Box(
+                modifier = Modifier
+                    .width(1.dp)
+                    .fillMaxHeight()
+                    .background(visuals.dividerColor)
+            )
+
+            // Right-hand active category pane (lazy single-category composition = instant open!)
+            val cat = activeCategory
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight(),
+            ) {
+                // Clean flat phone-settings top header
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Icon(cat.icon, contentDescription = null, tint = Color(cat.accentHex), modifier = Modifier.size(21.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = cat.title,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = visuals.textPrimary,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = "${BuildConfig.VERSION_NAME} · Cel.Cellium",
+                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMono),
+                            color = visuals.textMuted,
+                            maxLines = 1,
+                        )
+                    }
+                }
+                HorizontalDivider(color = visuals.dividerColor)
+
+                uiState.settingsFeedbackMessage?.let { msg ->
+                    SettingsFeedbackBanner(
+                        message = msg,
+                        isError = uiState.settingsFeedbackIsError,
+                        onDismiss = { viewModel.clearSettingsFeedback() },
+                    )
+                }
+
+                LazyColumn(
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    when (cat) {
+                        SettingsCategory.PROVIDERS -> {
+                            item(key = "cat_providers") { ProvidersHubCard(uiState = uiState, prefs = prefs, viewModel = viewModel) }
                         }
 
-                        item(key = "simple_show_all_btn") {
-                            OutlinedButton(
-                                onClick = {
-                                    viewModel.soundEngine.playClick()
-                                    scope.launch { viewModel.prefsStore.updateSettingsAdvancedMode(true) }
-                                },
-                                shape = RoundedCornerShape(14.dp),
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                Text(
-                                    text = "View All ${SettingsCategory.entries.size} Settings Categories",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = CelLavender,
-                                    maxLines = 1,
-                                    softWrap = false,
+                        SettingsCategory.OFFLINE -> {
+                            item(key = "cat_offline") {
+                                OnDeviceModelManagerCard(
+                                    uiState = uiState,
+                                    prefs = prefs,
+                                    processRamMb = processRamMb,
+                                    viewModel = viewModel,
+                                    onJumpToChat = onJumpToChat,
                                 )
                             }
                         }
-                    } else {
-                        // ALL MODE: Compact 2-Column Scannable Grid so every setting is 1 tap away with minimal scrolling!
-                        val rows = SettingsCategory.entries.chunked(2)
-                        rows.forEachIndexed { rowIdx, pair ->
-                            item(key = "all_grid_row_$rowIdx") {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                ) {
-                                    pair.forEach { cat ->
-                                        val accent = Color(cat.accentHex)
-                                        GlassCard(
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .clickable { openCategory(cat) },
-                                            shape = RoundedCornerShape(16.dp),
-                                            contentPadding = 12.dp,
-                                        ) {
-                                            Row(
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                            ) {
-                                                Box(
-                                                    modifier = Modifier
-                                                        .size(30.dp)
-                                                        .clip(RoundedCornerShape(9.dp))
-                                                        .background(accent.copy(alpha = 0.18f))
-                                                        .border(1.dp, accent.copy(alpha = 0.45f), RoundedCornerShape(9.dp)),
-                                                    contentAlignment = Alignment.Center,
-                                                ) {
-                                                    Icon(cat.icon, contentDescription = null, tint = accent, modifier = Modifier.size(16.dp))
-                                                }
-                                                Text(
-                                                    text = cat.title,
-                                                    style = MaterialTheme.typography.labelMedium,
-                                                    color = CelTextPrimary,
-                                                    fontWeight = FontWeight.SemiBold,
-                                                    maxLines = 2,
-                                                    overflow = TextOverflow.Ellipsis,
-                                                )
-                                            }
-                                            Spacer(Modifier.height(6.dp))
-                                            Text(
-                                                text = subtitleForCategory(cat),
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = CelTextSecondary,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                            )
-                                        }
-                                    }
-                                    if (pair.size == 1) {
-                                        Spacer(Modifier.weight(1f))
-                                    }
-                                }
-                            }
+
+                        SettingsCategory.APPEARANCE -> {
+                            item(key = "cat_appearance") { ThemeWallpaperStudioCard(prefs = prefs, viewModel = viewModel) }
                         }
-                    }
-                }
-            }
-        }
-    } else {
-        // ── FOCUSED SUB-SCREEN ──
-        val cat = activeCategory!!
-        Column(modifier = Modifier.fillMaxSize()) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 8.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                IconButton(onClick = { activeCategory = null }) {
-                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back to Settings", tint = CelTextPrimary)
-                }
-                Icon(cat.icon, contentDescription = null, tint = Color(cat.accentHex), modifier = Modifier.size(22.dp))
-                Text(
-                    text = cat.title,
-                    style = MaterialTheme.typography.titleLarge,
-                    color = CelTextPrimary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
-            }
 
-            uiState.settingsFeedbackMessage?.let { msg ->
-                SettingsFeedbackBanner(
-                    message = msg,
-                    isError = uiState.settingsFeedbackIsError,
-                    onDismiss = { viewModel.clearSettingsFeedback() },
-                )
-            }
-
-            LazyColumn(
-                modifier = Modifier.weight(1f).fillMaxWidth(),
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
-            ) {
-                when (cat) {
-                    SettingsCategory.PROVIDERS -> {
-                        item { ProvidersHubCard(uiState = uiState, prefs = prefs, viewModel = viewModel) }
-                    }
-
-                    SettingsCategory.OFFLINE -> {
-                        item {
-                            OnDeviceModelManagerCard(
-                                uiState = uiState,
-                                prefs = prefs,
-                                processRamMb = processRamMb,
-                                viewModel = viewModel,
-                                onJumpToChat = onJumpToChat,
-                            )
+                        SettingsCategory.VOICE -> {
+                            item(key = "cat_voice") { VoiceAndAudioLabCard(prefs = prefs, viewModel = viewModel) }
                         }
-                    }
 
-                    SettingsCategory.APPEARANCE -> {
-                        item { ThemeWallpaperStudioCard(prefs = prefs, viewModel = viewModel) }
-                    }
-
-                    SettingsCategory.VOICE -> {
-                        item { VoiceAndAudioLabCard(prefs = prefs, viewModel = viewModel) }
-                    }
+                        SettingsCategory.ASSISTANT -> {
+                            item(key = "cat_assistant") { AssistantAndWakeWordCard(prefs = prefs, viewModel = viewModel) }
+                        }
 
                     SettingsCategory.IMAGINE_GPU -> {
                         item {
@@ -1306,13 +1176,19 @@ fun SettingsScreen(
                             }
                         }
 
-                        // Cloud Storage Quota & Per-Item Manager (#32)
+                        // Cloud Storage Quota (ZIP Compressed) & Per-Item Manager (#1, #40)
                         if (user != null) {
                             item {
                                 val summary = uiState.cloudStorageSummary
+                                val isOwner = CloudSyncManager.isOwnerAccount(user.email)
+                                val isUnlimited = summary?.isUnlimited == true || (isOwner && prefs.ownerUnlimitedStorage)
                                 val usedBytes = summary?.usedBytes ?: 0L
+                                val rawBytes = summary?.rawBytes ?: usedBytes
                                 val quotaBytes = summary?.quotaBytes ?: CloudSyncManager.USER_QUOTA_BYTES
-                                val pct = (usedBytes.toFloat() / quotaBytes.coerceAtLeast(1L).toFloat()).coerceIn(0f, 1f)
+                                val pct = if (isUnlimited) 0f else (usedBytes.toFloat() / quotaBytes.coerceAtLeast(1L).toFloat()).coerceIn(0f, 1f)
+                                val savedPct = if (rawBytes > usedBytes && rawBytes > 0L) {
+                                    (((rawBytes - usedBytes) * 100L) / rawBytes).toInt()
+                                } else 0
 
                                 GlassCard(shape = RoundedCornerShape(22.dp)) {
                                     Row(
@@ -1320,15 +1196,40 @@ fun SettingsScreen(
                                         horizontalArrangement = Arrangement.SpaceBetween,
                                         verticalAlignment = Alignment.CenterVertically,
                                     ) {
-                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.weight(1f)) {
                                             Icon(Icons.Rounded.Storage, contentDescription = null, tint = Color(0xFF60A5FA))
                                             Column {
-                                                Text("Cloud Storage Manager", style = MaterialTheme.typography.titleMedium, color = CelTextPrimary)
+                                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                    Text("Cloud Storage (ZIP)", style = MaterialTheme.typography.titleMedium, color = visuals.textPrimary)
+                                                    Surface(
+                                                        color = (if (isUnlimited) CelEmeraldThought else visuals.primary).copy(alpha = 0.18f),
+                                                        shape = RoundedCornerShape(6.dp),
+                                                    ) {
+                                                        Text(
+                                                            text = summary?.tierLabel ?: if (isUnlimited) "Owner · No Limit" else "Free",
+                                                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMono),
+                                                            color = if (isUnlimited) CelEmeraldThought else visuals.primary,
+                                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                                        )
+                                                    }
+                                                }
+                                                val usageLine = if (isUnlimited) {
+                                                    "${String.format(Locale.US, "%.1f", usedBytes / 1024.0)} KB ZIP · No Limit"
+                                                } else {
+                                                    "${String.format(Locale.US, "%.1f", usedBytes / 1024.0)} KB / ${String.format(Locale.US, "%.1f", quotaBytes / 1024.0)} KB (${String.format(Locale.US, "%.1f", pct * 100f)}%)"
+                                                }
                                                 Text(
-                                                    text = "${String.format(Locale.US, "%.1f", usedBytes / 1024.0)} KB / ${String.format(Locale.US, "%.1f", quotaBytes / 1024.0)} KB (${String.format(Locale.US, "%.1f", pct * 100f)}% Used)",
+                                                    text = usageLine,
                                                     style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMono),
-                                                    color = if (pct > 0.85f) CelDangerRed else CelEmeraldThought,
+                                                    color = if (!isUnlimited && pct > 0.85f) CelDangerRed else CelEmeraldThought,
                                                 )
+                                                if (savedPct > 0) {
+                                                    Text(
+                                                        text = "Compressed from ${String.format(Locale.US, "%.1f", rawBytes / 1024.0)} KB raw (-$savedPct% smaller)",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = visuals.textSecondary,
+                                                    )
+                                                }
                                             }
                                         }
                                         IconButton(
@@ -1339,11 +1240,26 @@ fun SettingsScreen(
                                             else Icon(Icons.Rounded.Refresh, contentDescription = "Refresh cloud storage", tint = CelLavender)
                                         }
                                     }
+
+                                    // Owner-only No Limit Cloud Storage toggle (#40) — strictly hidden for guests and all other emails!
+                                    if (isOwner) {
+                                        Spacer(Modifier.height(8.dp))
+                                        HorizontalDivider(color = visuals.dividerColor)
+                                        Spacer(Modifier.height(4.dp))
+                                        SettingSwitchRow("No Limit Cloud Storage (Owner)", prefs.ownerUnlimitedStorage) { unlimited ->
+                                            viewModel.soundEngine.playToggle(unlimited)
+                                            scope.launch {
+                                                viewModel.prefsStore.updateOwnerUnlimitedStorage(unlimited)
+                                                viewModel.refreshCloudStorage()
+                                            }
+                                        }
+                                    }
+
                                     Spacer(Modifier.height(8.dp))
                                     LinearProgressIndicator(
-                                        progress = { pct },
-                                        color = if (pct > 0.85f) CelDangerRed else visuals.primary,
-                                        trackColor = CelTerminalBg,
+                                        progress = { if (isUnlimited) 0.08f else pct },
+                                        color = if (!isUnlimited && pct > 0.85f) CelDangerRed else visuals.primary,
+                                        trackColor = visuals.cardBg,
                                         modifier = Modifier.fillMaxWidth().height(7.dp).clip(RoundedCornerShape(99.dp)),
                                     )
                                     Spacer(Modifier.height(8.dp))
@@ -1371,7 +1287,7 @@ fun SettingsScreen(
                                                 Text(
                                                     text = storageErr,
                                                     style = MaterialTheme.typography.bodySmall,
-                                                    color = CelTextPrimary,
+                                                    color = visuals.textPrimary,
                                                 )
                                                 OutlinedButton(
                                                     onClick = { viewModel.refreshCloudStorage() },
@@ -1386,31 +1302,52 @@ fun SettingsScreen(
                                         }
                                     } else if (cloudItems.isEmpty()) {
                                         Text(
-                                            text = if (uiState.cloudStorageLoading) "Inspecting your Firestore documents..." else "No cloud items yet. Tap Sync Now above to back up.",
+                                            text = if (uiState.cloudStorageLoading) "Inspecting your compressed cloud archives..." else "No cloud items yet. Tap Sync Now above to back up.",
                                             style = MaterialTheme.typography.bodySmall,
-                                            color = CelTextSecondary,
+                                            color = visuals.textSecondary,
                                         )
                                     } else {
                                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                             cloudItems.forEach { item ->
+                                                val isChatItem = item.collection == "archive_session" || item.collection == "sessions"
+                                                val isExcluded = item.isExcludedFromSync || item.docId in prefs.excludedSyncSessionIds
                                                 Row(
                                                     modifier = Modifier
                                                         .fillMaxWidth()
                                                         .clip(RoundedCornerShape(12.dp))
-                                                        .background(CelTerminalBg.copy(alpha = 0.72f))
+                                                        .background(visuals.cardBg)
                                                         .padding(horizontal = 10.dp, vertical = 8.dp),
                                                     verticalAlignment = Alignment.CenterVertically,
-                                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                                                 ) {
                                                     Column(modifier = Modifier.weight(1f)) {
-                                                        Text(item.title, style = MaterialTheme.typography.labelMedium, color = CelTextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                                         Text(
-                                                            text = "${item.subtitle} · ${String.format(Locale.US, "%.1f", item.sizeBytes / 1024.0)} KB",
-                                                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMono),
-                                                            color = CelTextMuted,
+                                                            text = item.title,
+                                                            style = MaterialTheme.typography.labelMedium,
+                                                            color = if (isExcluded) visuals.textMuted else visuals.textPrimary,
                                                             maxLines = 1,
                                                             overflow = TextOverflow.Ellipsis,
                                                         )
+                                                        Text(
+                                                            text = "${item.subtitle} · ${String.format(Locale.US, "%.1f", item.sizeBytes / 1024.0)} KB",
+                                                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMono),
+                                                            color = visuals.textMuted,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis,
+                                                        )
+                                                    }
+                                                    if (isChatItem) {
+                                                        IconButton(
+                                                            onClick = { viewModel.toggleExcludeChatFromCloudSync(item.docId) },
+                                                            modifier = Modifier.size(30.dp),
+                                                        ) {
+                                                            Icon(
+                                                                imageVector = if (isExcluded) Icons.Rounded.CloudOff else Icons.Rounded.CloudSync,
+                                                                contentDescription = if (isExcluded) "Re-enable sync" else "Don't Sync",
+                                                                tint = if (isExcluded) CelAmber else CelEmeraldThought,
+                                                                modifier = Modifier.size(16.dp),
+                                                            )
+                                                        }
                                                     }
                                                     if (item.collection != "account") {
                                                         IconButton(
@@ -1495,15 +1432,30 @@ fun SettingsScreen(
                                     PermissionShortcutRow(
                                         icon = Icons.Rounded.BatteryChargingFull,
                                         label = "Battery Optimization Exemption",
-                                        status = if (batteryUnrestricted) "Unrestricted" else "Allow Popup",
+                                        status = if (batteryUnrestricted) "Granted" else "Tap to Grant",
                                         granted = batteryUnrestricted,
                                         onClick = {
-                                            val direct = Intent(
-                                                Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
-                                                Uri.parse("package:${context.packageName}"),
-                                            )
-                                            runCatching { context.startActivity(direct) }.onFailure {
-                                                runCatching { context.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) }
+                                            viewModel.soundEngine.playClick()
+                                            if (batteryUnrestricted) {
+                                                // Already granted: open App Info > Battery cleanly so user can inspect without dead dialog
+                                                val info = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                                                    data = Uri.fromParts("package", context.packageName, null)
+                                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                                }
+                                                runCatching { context.startActivity(info) }
+                                            } else {
+                                                val direct = Intent(
+                                                    Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                                                    Uri.parse("package:${context.packageName}"),
+                                                ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                                runCatching { context.startActivity(direct) }.onFailure {
+                                                    runCatching {
+                                                        context.startActivity(
+                                                            Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+                                                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                                        )
+                                                    }
+                                                }
                                             }
                                         },
                                         testTag = "perm_battery_btn",
@@ -1664,6 +1616,194 @@ fun SettingsScreen(
                 }
             }
         }
+        }
+
+        // Translucent scrim when overlay drawer is expanded (tapping outside closes without moving content)
+        AnimatedVisibility(
+            visible = drawerExpanded,
+            enter = fadeIn(),
+            exit = fadeOut(),
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.45f))
+                    .clickable { drawerExpanded = false },
+            )
+        }
+
+        // Floating Overlay Sidebar Drawer — displays full category names over the left rail without reflowing the page! (#3)
+        AnimatedVisibility(
+            visible = drawerExpanded,
+            enter = slideInHorizontally(initialOffsetX = { -it }) + fadeIn(),
+            exit = slideOutHorizontally(targetOffsetX = { -it }) + fadeOut(),
+        ) {
+            Surface(
+                color = visuals.surfaceBg,
+                tonalElevation = 8.dp,
+                shadowElevation = 14.dp,
+                modifier = Modifier
+                    .width(264.dp)
+                    .fillMaxHeight(),
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 10.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Column {
+                            Text("Settings", style = MaterialTheme.typography.titleMedium, color = visuals.textPrimary, fontWeight = FontWeight.SemiBold)
+                            Text("${BuildConfig.VERSION_NAME} · Cel.Cellium", style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMono), color = visuals.textMuted)
+                        }
+                        IconButton(onClick = { drawerExpanded = false }, modifier = Modifier.size(34.dp)) {
+                            Icon(Icons.Rounded.Close, contentDescription = "Close Menu", tint = visuals.textSecondary)
+                        }
+                    }
+
+                    OutlinedTextField(
+                        value = drawerSearch,
+                        onValueChange = { drawerSearch = it },
+                        placeholder = { Text("Filter settings...", style = MaterialTheme.typography.bodySmall) },
+                        leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, modifier = Modifier.size(16.dp), tint = CelLavender) },
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+
+                    HorizontalDivider(color = visuals.dividerColor)
+
+                    LazyColumn(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        items(filteredDrawerCategories, key = { it.name }) { catItem ->
+                            val selected = activeCategory == catItem
+                            val accent = Color(catItem.accentHex)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(if (selected) accent.copy(alpha = 0.20f) else Color.Transparent)
+                                    .clickable { selectCategory(catItem) }
+                                    .padding(horizontal = 10.dp, vertical = 9.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Icon(catItem.icon, contentDescription = null, tint = if (selected) accent else visuals.textMuted, modifier = Modifier.size(19.dp))
+                                Text(
+                                    text = catItem.title,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (selected) visuals.textPrimary else visuals.textSecondary,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+
+                    HorizontalDivider(color = visuals.dividerColor)
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable {
+                                drawerExpanded = false
+                                viewModel.soundEngine.playPop()
+                                onOpenAvatarStudio()
+                            }
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Icon(Icons.Rounded.Face, contentDescription = null, tint = visuals.primary, modifier = Modifier.size(19.dp))
+                        Text("Avatar Studio", style = MaterialTheme.typography.bodySmall, color = visuals.textPrimary)
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable {
+                                drawerExpanded = false
+                                viewModel.soundEngine.playPop()
+                                onOpenStats()
+                            }
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Icon(Icons.Rounded.BarChart, contentDescription = null, tint = Color(0xFF38BDF8), modifier = Modifier.size(19.dp))
+                        Text("Stats & Dev Logs", style = MaterialTheme.typography.bodySmall, color = visuals.textPrimary)
+                    }
+                }
+            }
+        }
+    }
+
+    // Quota Exceeded Interactive Management Dialog (#1)
+    if (uiState.cloudQuotaExceededChats.isNotEmpty()) {
+        AlertDialog(
+            onDismissRequest = { viewModel.dismissCloudQuotaDialog() },
+            title = { Text("Cloud Storage Full") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Your compressed chat archive exceeded your cloud storage quota. Mark large chats as 'Don't Sync' (keeps them local) or delete them from the cloud:",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = visuals.textSecondary,
+                    )
+                    LazyColumn(
+                        modifier = Modifier.fillMaxWidth().heightIn(max = 260.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        items(uiState.cloudQuotaExceededChats, key = { it.docId }) { chatItem ->
+                            val isExcl = chatItem.docId in prefs.excludedSyncSessionIds
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(visuals.cardBg)
+                                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(chatItem.title, style = MaterialTheme.typography.labelMedium, color = visuals.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(
+                                        text = "${chatItem.subtitle} · ${String.format(Locale.US, "%.1f", chatItem.sizeBytes / 1024.0)} KB",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMono),
+                                        color = visuals.textMuted,
+                                    )
+                                }
+                                TextButton(onClick = { viewModel.toggleExcludeChatFromCloudSync(chatItem.docId) }) {
+                                    Text(if (isExcl) "Sync" else "Don't Sync", maxLines = 1, softWrap = false)
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    viewModel.dismissCloudQuotaDialog()
+                    viewModel.syncWithGoogleCloud()
+                }) {
+                    Text("Retry Sync", maxLines = 1, softWrap = false)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { viewModel.dismissCloudQuotaDialog() }) {
+                    Text("Close", maxLines = 1, softWrap = false)
+                }
+            },
+        )
     }
 
     // Add / Edit Persona Dialog (works for ALL personas including built-ins)

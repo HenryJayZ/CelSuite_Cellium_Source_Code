@@ -27,10 +27,23 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import org.json.JSONArray
+import org.json.JSONObject
 import java.util.UUID
+
+data class ArenaParticipant(
+    val slot: String, // "A", "B", "C", "D"...
+    val providerId: String = ProviderPresets.ID_POLLINATIONS_FREE,
+    val modelName: String = "openai-fast",
+    val personaId: String = "default",
+)
 
 data class ArenaUiState(
     val sessionId: String? = null,
+    val participants: List<ArenaParticipant> = listOf(
+        ArenaParticipant("A", ProviderPresets.ID_POLLINATIONS_FREE, "openai-fast", "default"),
+        ArenaParticipant("B", ProviderPresets.ID_POLLINATIONS_FREE, "openai-fast", "celeste"),
+    ),
     val providerAId: String = ProviderPresets.ID_POLLINATIONS_FREE,
     val modelA: String = "openai-fast",
     val personaAId: String = "default",
@@ -40,19 +53,18 @@ data class ArenaUiState(
     val messages: List<MessageEntity> = emptyList(),
     val isRunning: Boolean = false,
     val isPaused: Boolean = false,
-    val activeSpeaker: String = "", // "A" or "B"
+    val activeSpeaker: String = "", // "A", "B", "C"...
     val streamingContent: String = "",
     val retryStatusText: String = "",
     val nextTurnSlot: String = "A",
-    val maxAutoTurns: Int = 12,
+    val maxAutoTurns: Int = 16,
     val turnsCompleted: Int = 0,
     val errorMessage: String? = null,
 )
 
 /**
- * 2-AI Group Chat (Arena Mode) orchestrator.
- * Two distinct AI slots (any provider, model, and persona) converse turn-by-turn
- * with auto-retry on transient rate limits and zero duplicate bubble flashing.
+ * Multi-AI Group Chat (Arena Mode) orchestrator supporting 2 to 8 competing AIs,
+ * in-place bubble editing, edit-and-resend branching, and .JSON/.MD transcript export.
  */
 class ArenaController(
     private val scope: CoroutineScope,
@@ -90,9 +102,13 @@ class ArenaController(
                 val provB = prefs.arenaProviderB.ifBlank { ProviderPresets.ID_POLLINATIONS_FREE }
                 val modB = normalizePollinationsModel(provB, prefs.arenaModelB)
                 val perB = prefs.arenaPersonaB.ifBlank { "celeste" }
+                val initialList = listOf(
+                    ArenaParticipant("A", provA, modA, perA),
+                    ArenaParticipant("B", provB, modB, perB),
+                )
                 SessionEntity(
                     id = id,
-                    title = "Arena: 2-AI Group Chat",
+                    title = "Arena: Multi-AI Group Chat",
                     personaId = perA,
                     providerId = provA,
                     modelName = modA,
@@ -103,8 +119,10 @@ class ArenaController(
                     arenaProviderB = provB,
                     arenaModelB = modB,
                     arenaPersonaB = perB,
+                    arenaParticipantsJson = encodeParticipants(initialList),
                 ).also { dao.upsertSession(it) }
             }
+
             val resolvedProvA = session.arenaProviderA.ifBlank { prefs.arenaProviderA.ifBlank { ProviderPresets.ID_POLLINATIONS_FREE } }
             val resolvedModA = normalizePollinationsModel(resolvedProvA, session.arenaModelA.ifBlank { prefs.arenaModelA })
             val resolvedPerA = session.arenaPersonaA.ifBlank { prefs.arenaPersonaA.ifBlank { "default" } }
@@ -112,14 +130,28 @@ class ArenaController(
             val resolvedModB = normalizePollinationsModel(resolvedProvB, session.arenaModelB.ifBlank { prefs.arenaModelB })
             val resolvedPerB = session.arenaPersonaB.ifBlank { prefs.arenaPersonaB.ifBlank { "celeste" } }
 
+            val decoded = decodeParticipants(session.arenaParticipantsJson).ifEmpty {
+                listOf(
+                    ArenaParticipant("A", resolvedProvA, resolvedModA, resolvedPerA),
+                    ArenaParticipant("B", resolvedProvB, resolvedModB, resolvedPerB),
+                )
+            }
+            val normalizedList = decoded.map { p ->
+                p.copy(modelName = normalizePollinationsModel(p.providerId, p.modelName))
+            }
+            val first = normalizedList.getOrNull(0) ?: ArenaParticipant("A", resolvedProvA, resolvedModA, resolvedPerA)
+            val second = normalizedList.getOrNull(1) ?: ArenaParticipant("B", resolvedProvB, resolvedModB, resolvedPerB)
+
             _state.value = _state.value.copy(
                 sessionId = session.id,
-                providerAId = resolvedProvA,
-                modelA = resolvedModA,
-                personaAId = resolvedPerA,
-                providerBId = resolvedProvB,
-                modelB = resolvedModB,
-                personaBId = resolvedPerB,
+                participants = normalizedList,
+                providerAId = first.providerId,
+                modelA = first.modelName,
+                personaAId = first.personaId,
+                providerBId = second.providerId,
+                modelB = second.modelName,
+                personaBId = second.personaId,
+                nextTurnSlot = normalizedList.first().slot,
             )
             observeMessages(session.id)
         }
@@ -140,35 +172,118 @@ class ArenaController(
         scope.launch {
             val st = _state.value
             val id = UUID.randomUUID().toString()
+            val list = st.participants.ifEmpty {
+                listOf(
+                    ArenaParticipant("A", st.providerAId, st.modelA, st.personaAId),
+                    ArenaParticipant("B", st.providerBId, st.modelB, st.personaBId),
+                )
+            }
+            val first = list[0]
+            val second = list.getOrElse(1) { first }
             val session = SessionEntity(
                 id = id,
-                title = "Arena: 2-AI Group Chat",
-                personaId = st.personaAId,
-                providerId = st.providerAId,
-                modelName = st.modelA,
+                title = "Arena: ${list.size}-AI Group Chat",
+                personaId = first.personaId,
+                providerId = first.providerId,
+                modelName = first.modelName,
                 isArena = true,
-                arenaProviderA = st.providerAId,
-                arenaModelA = st.modelA,
-                arenaPersonaA = st.personaAId,
-                arenaProviderB = st.providerBId,
-                arenaModelB = st.modelB,
-                arenaPersonaB = st.personaBId,
+                arenaProviderA = first.providerId,
+                arenaModelA = first.modelName,
+                arenaPersonaA = first.personaId,
+                arenaProviderB = second.providerId,
+                arenaModelB = second.modelName,
+                arenaPersonaB = second.personaId,
+                arenaParticipantsJson = encodeParticipants(list),
             )
             dao.upsertSession(session)
             _state.value = st.copy(
                 sessionId = id,
+                participants = list,
                 messages = emptyList(),
                 isRunning = false,
                 isPaused = false,
                 activeSpeaker = "",
                 streamingContent = "",
                 retryStatusText = "",
-                nextTurnSlot = "A",
+                nextTurnSlot = list.first().slot,
                 turnsCompleted = 0,
                 errorMessage = null,
             )
             observeMessages(id)
         }
+    }
+
+    fun addParticipant() {
+        val st = _state.value
+        if (st.participants.size >= 8) return
+        soundEngine.playPop()
+        val usedLetters = st.participants.map { it.slot }.toSet()
+        val nextLetter = ('A'..'H').firstOrNull { it.toString() !in usedLetters }?.toString()
+            ?: (st.participants.size + 1).toString()
+        val builtInIds = BuiltInPersonas.ALL.map { it.id }
+        val nextPersonaId = builtInIds[st.participants.size % builtInIds.size]
+        val baseProv = st.participants.lastOrNull()
+        val added = ArenaParticipant(
+            slot = nextLetter,
+            providerId = baseProv?.providerId ?: ProviderPresets.ID_POLLINATIONS_FREE,
+            modelName = baseProv?.modelName ?: "openai-fast",
+            personaId = nextPersonaId,
+        )
+        val updated = st.participants + added
+        _state.value = st.copy(participants = updated)
+        persistArenaConfig()
+    }
+
+    fun removeParticipant(slot: String) {
+        val st = _state.value
+        if (st.participants.size <= 2) return
+        soundEngine.playClick()
+        val updated = st.participants.filterNot { it.slot == slot }
+        if (updated.size < 2) return
+        val nextSlot = if (st.nextTurnSlot == slot) updated.first().slot else st.nextTurnSlot
+        val first = updated[0]
+        val second = updated[1]
+        _state.value = st.copy(
+            participants = updated,
+            providerAId = first.providerId,
+            modelA = first.modelName,
+            personaAId = first.personaId,
+            providerBId = second.providerId,
+            modelB = second.modelName,
+            personaBId = second.personaId,
+            nextTurnSlot = nextSlot,
+        )
+        persistArenaConfig()
+    }
+
+    fun updateParticipant(slot: String, providerId: String, model: String, personaId: String) {
+        val st = _state.value
+        val updated = st.participants.map { p ->
+            if (p.slot == slot) p.copy(providerId = providerId, modelName = model, personaId = personaId)
+            else p
+        }
+        val first = updated.getOrNull(0)
+        val second = updated.getOrNull(1)
+        _state.value = st.copy(
+            participants = updated,
+            providerAId = first?.providerId ?: st.providerAId,
+            modelA = first?.modelName ?: st.modelA,
+            personaAId = first?.personaId ?: st.personaAId,
+            providerBId = second?.providerId ?: st.providerBId,
+            modelB = second?.modelName ?: st.modelB,
+            personaBId = second?.personaId ?: st.personaBId,
+        )
+        persistArenaConfig()
+    }
+
+    fun updateSlotA(providerId: String, model: String, personaId: String) {
+        val slot = _state.value.participants.getOrNull(0)?.slot ?: "A"
+        updateParticipant(slot, providerId, model, personaId)
+    }
+
+    fun updateSlotB(providerId: String, model: String, personaId: String) {
+        val slot = _state.value.participants.getOrNull(1)?.slot ?: "B"
+        updateParticipant(slot, providerId, model, personaId)
     }
 
     private fun observeMessages(sessionId: String) {
@@ -180,26 +295,18 @@ class ArenaController(
         }
     }
 
-    fun updateSlotA(providerId: String, model: String, personaId: String) {
-        _state.value = _state.value.copy(providerAId = providerId, modelA = model, personaAId = personaId)
-        persistArenaConfig()
-    }
-
-    fun updateSlotB(providerId: String, model: String, personaId: String) {
-        _state.value = _state.value.copy(providerBId = providerId, modelB = model, personaBId = personaId)
-        persistArenaConfig()
-    }
-
     private fun persistArenaConfig() {
         val st = _state.value
+        val first = st.participants.getOrNull(0)
+        val second = st.participants.getOrNull(1)
         scope.launch {
             prefsStore.updateArenaDefaults(
-                providerA = st.providerAId,
-                modelA = st.modelA,
-                personaA = st.personaAId,
-                providerB = st.providerBId,
-                modelB = st.modelB,
-                personaB = st.personaBId,
+                providerA = first?.providerId ?: st.providerAId,
+                modelA = first?.modelName ?: st.modelA,
+                personaA = first?.personaId ?: st.personaAId,
+                providerB = second?.providerId ?: st.providerBId,
+                modelB = second?.modelName ?: st.modelB,
+                personaB = second?.personaId ?: st.personaBId,
             )
             val sid = st.sessionId
             if (sid != null) {
@@ -207,18 +314,127 @@ class ArenaController(
                 if (existing != null) {
                     dao.upsertSession(
                         existing.copy(
-                            arenaProviderA = st.providerAId,
-                            arenaModelA = st.modelA,
-                            arenaPersonaA = st.personaAId,
-                            arenaProviderB = st.providerBId,
-                            arenaModelB = st.modelB,
-                            arenaPersonaB = st.personaBId,
+                            arenaProviderA = first?.providerId ?: st.providerAId,
+                            arenaModelA = first?.modelName ?: st.modelA,
+                            arenaPersonaA = first?.personaId ?: st.personaAId,
+                            arenaProviderB = second?.providerId ?: st.providerBId,
+                            arenaModelB = second?.modelName ?: st.modelB,
+                            arenaPersonaB = second?.personaId ?: st.personaBId,
+                            arenaParticipantsJson = encodeParticipants(st.participants),
                             updatedAtMs = System.currentTimeMillis(),
                         )
                     )
                 }
             }
             onArenaConfigChanged()
+        }
+    }
+
+    fun editArenaMessage(message: MessageEntity, newContent: String, resendAfter: Boolean) {
+        val clean = newContent.trim()
+        if (clean.isEmpty()) return
+        soundEngine.playClick()
+        scope.launch {
+            val sid = _state.value.sessionId ?: message.sessionId
+            if (resendAfter) {
+                stop()
+            }
+            dao.upsertMessage(
+                message.copy(
+                    content = clean,
+                    tokenEstimate = ProviderPresets.estimateTokens(clean),
+                )
+            )
+            if (resendAfter) {
+                val all = dao.getMessagesForSessionOnce(sid)
+                val targetIndex = all.indexOfFirst { it.id == message.id }
+                if (targetIndex >= 0 && targetIndex < all.lastIndex) {
+                    val toDelete = all.subList(targetIndex + 1, all.size)
+                    toDelete.forEach { dao.deleteMessage(it.id) }
+                }
+                val participants = _state.value.participants
+                val nextSlot = if (message.role == "user") {
+                    participants.firstOrNull()?.slot ?: "A"
+                } else {
+                    val speakerSlot = Regex("""^AI\s+([A-Z0-9]+)""").find(message.speakerLabel)?.groupValues?.getOrNull(1)
+                    val idx = participants.indexOfFirst { it.slot == speakerSlot }
+                    if (idx >= 0) participants[(idx + 1) % participants.size].slot
+                    else participants.firstOrNull()?.slot ?: "A"
+                }
+                _state.value = _state.value.copy(
+                    nextTurnSlot = nextSlot,
+                    isPaused = false,
+                    errorMessage = null,
+                )
+                updateArenaSessionStats(sid, clean)
+                launchLoop(singleStep = false)
+            } else {
+                updateArenaSessionStats(sid, clean)
+            }
+        }
+    }
+
+    fun exportArenaJson(): String {
+        val st = _state.value
+        val root = JSONObject()
+        root.put("format", "cellium_arena_v2")
+        root.put("exportedAtMs", System.currentTimeMillis())
+        root.put("sessionId", st.sessionId.orEmpty())
+        val partArr = JSONArray()
+        st.participants.forEach { p ->
+            partArr.put(
+                JSONObject().apply {
+                    put("slot", p.slot)
+                    put("providerId", p.providerId)
+                    put("modelName", p.modelName)
+                    put("personaId", p.personaId)
+                    put("personaName", resolvePersona(p.personaId).name)
+                }
+            )
+        }
+        root.put("participants", partArr)
+        val msgArr = JSONArray()
+        st.messages.forEach { m ->
+            msgArr.put(
+                JSONObject().apply {
+                    put("id", m.id)
+                    put("role", m.role)
+                    put("speaker", m.speakerLabel.ifBlank { if (m.role == "user") "You" else "AI" })
+                    put("provider", m.providerName)
+                    put("model", m.modelName)
+                    put("content", m.content)
+                    if (m.thought.isNotBlank()) put("thought", m.thought)
+                    put("createdAtMs", m.createdAtMs)
+                }
+            )
+        }
+        root.put("messages", msgArr)
+        return root.toString(2)
+    }
+
+    fun exportArenaMarkdown(): String {
+        val st = _state.value
+        return buildString {
+            appendLine("# Cel.Cellium Arena Transcript")
+            appendLine()
+            appendLine("## Participants (${st.participants.size} AIs)")
+            st.participants.forEach { p ->
+                val persona = resolvePersona(p.personaId)
+                val prov = providersProvider().firstOrNull { it.id == p.providerId }?.name
+                    ?: ProviderCatalog.byId(p.providerId)?.name ?: p.providerId
+                appendLine("- **AI ${p.slot} · ${persona.name}** — `${p.modelName}` ($prov)")
+            }
+            appendLine()
+            appendLine("## Conversation")
+            appendLine()
+            st.messages.forEach { m ->
+                val speaker = m.speakerLabel.ifBlank { if (m.role == "user") "You" else "AI" }
+                val modelSuffix = if (m.role != "user" && m.modelName.isNotBlank()) " _(${m.modelName})_" else ""
+                appendLine("### $speaker$modelSuffix")
+                appendLine()
+                appendLine(m.content)
+                appendLine()
+            }
         }
     }
 
@@ -300,9 +516,18 @@ class ArenaController(
                         delay(200)
                     }
                     val sid = _state.value.sessionId ?: break
-                    val slot = _state.value.nextTurnSlot
-                    runSingleArenaTurn(sid, slot)
-                    val nextSlot = if (slot == "A") "B" else "A"
+                    val participants = _state.value.participants
+                    if (participants.isEmpty()) break
+                    val currentIdx = participants.indexOfFirst { it.slot == _state.value.nextTurnSlot }.let {
+                        if (it >= 0) it else 0
+                    }
+                    val activeParticipant = participants[currentIdx]
+                    runSingleArenaTurn(sid, activeParticipant, participants)
+                    val refreshedList = _state.value.participants.ifEmpty { participants }
+                    val refreshedIdx = refreshedList.indexOfFirst { it.slot == activeParticipant.slot }.let {
+                        if (it >= 0) it else 0
+                    }
+                    val nextSlot = refreshedList[(refreshedIdx + 1) % refreshedList.size].slot
                     _state.value = _state.value.copy(
                         nextTurnSlot = nextSlot,
                         turnsCompleted = _state.value.turnsCompleted + 1,
@@ -328,28 +553,29 @@ class ArenaController(
         }
     }
 
-    private suspend fun runSingleArenaTurn(sessionId: String, slot: String) {
-        val st = _state.value
-        val provId = if (slot == "A") st.providerAId else st.providerBId
-        val modelName = if (slot == "A") st.modelA else st.modelB
-        val personaId = if (slot == "A") st.personaAId else st.personaBId
-        val otherPersonaId = if (slot == "A") st.personaBId else st.personaAId
-
-        val baseProv = providersProvider().firstOrNull { it.id == provId }
-            ?: ProviderCatalog.byId(provId)?.toEntity()
+    private suspend fun runSingleArenaTurn(
+        sessionId: String,
+        participant: ArenaParticipant,
+        allParticipants: List<ArenaParticipant>,
+    ) {
+        val slot = participant.slot
+        val baseProv = providersProvider().firstOrNull { it.id == participant.providerId }
+            ?: ProviderCatalog.byId(participant.providerId)?.toEntity()
             ?: ProviderPresets.defaultProfiles().first()
-        val effectiveProv = baseProv.copy(selectedModel = modelName.ifBlank { baseProv.selectedModel })
+        val effectiveProv = baseProv.copy(selectedModel = participant.modelName.ifBlank { baseProv.selectedModel })
 
-        val myPersona = resolvePersona(personaId)
-        val otherPersona = resolvePersona(otherPersonaId)
+        val myPersona = resolvePersona(participant.personaId)
+        val otherNames = allParticipants
+            .filter { it.slot != slot }
+            .joinToString(", ") { other -> "AI ${other.slot} (${resolvePersona(other.personaId).name})" }
         val speakerTag = "AI $slot · ${myPersona.name}"
 
         val allMsgs = dao.getMessagesForSessionOnce(sessionId)
         val transcriptPrompt = buildString {
-            append("You are participating in a lively 3-way group chat called Cel.Cellium Arena with the Human ('You') and another AI (${otherPersona.name}).\n")
+            append("You are participating in a lively ${allParticipants.size + 1}-way group chat called Cel.Cellium Arena with the Human ('You') and other AIs: $otherNames.\n")
             append("Respond directly to the latest messages in 2-4 concise, engaging sentences without prefixing your own name.\n\n")
             append("[Conversation Transcript]\n")
-            allMsgs.takeLast(14).forEach { m ->
+            allMsgs.takeLast(18).forEach { m ->
                 val who = m.speakerLabel.ifBlank { if (m.role == "user") "You" else "Assistant" }
                 append("$who: ${m.content}\n")
             }
@@ -448,7 +674,6 @@ class ArenaController(
             estimatedCostUsd = cost,
         )
 
-        // Clear live streaming slot BEFORE upserting to Room so the message NEVER renders twice!
         _state.value = _state.value.copy(
             activeSpeaker = "",
             streamingContent = "",
@@ -464,7 +689,7 @@ class ArenaController(
     private suspend fun updateArenaSessionStats(sessionId: String, preview: String) {
         val sess = dao.getSession(sessionId) ?: return
         val msgs = dao.getMessagesForSessionOnce(sessionId)
-        val title = if (sess.title == "Arena: 2-AI Group Chat" && msgs.size <= 2) {
+        val title = if (sess.title.startsWith("Arena:") && sess.title.endsWith("Group Chat") && msgs.size <= 2) {
             "Arena: ${preview.replace("\n", " ").take(36)}"
         } else sess.title
         dao.upsertSession(
@@ -490,5 +715,37 @@ class ArenaController(
             )
         }
         return BuiltInPersonas.resolve(id, custom)
+    }
+
+    private fun encodeParticipants(list: List<ArenaParticipant>): String {
+        val arr = JSONArray()
+        list.forEach { p ->
+            arr.put(
+                JSONObject().apply {
+                    put("slot", p.slot)
+                    put("providerId", p.providerId)
+                    put("modelName", p.modelName)
+                    put("personaId", p.personaId)
+                }
+            )
+        }
+        return arr.toString()
+    }
+
+    private fun decodeParticipants(raw: String): List<ArenaParticipant> {
+        if (raw.isBlank()) return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val slot = o.optString("slot").ifBlank { ('A' + i).toString() }
+                    val prov = o.optString("providerId").ifBlank { ProviderPresets.ID_POLLINATIONS_FREE }
+                    val model = o.optString("modelName").ifBlank { "openai-fast" }
+                    val persona = o.optString("personaId").ifBlank { "default" }
+                    add(ArenaParticipant(slot, prov, model, persona))
+                }
+            }
+        }.getOrDefault(emptyList())
     }
 }

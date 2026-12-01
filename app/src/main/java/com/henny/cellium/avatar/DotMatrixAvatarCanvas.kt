@@ -118,12 +118,20 @@ fun DotMatrixAvatarCanvas(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    // Manual blink trigger
-    LaunchedEffect(blinkTrigger) {
-        if (blinkTrigger > 0) {
+    val exprCanBlink = remember(expression?.name, expression?.blinkEnabled) {
+        val e = expression ?: return@remember false
+        e.blinkEnabled && e.baseName.lowercase() !in NO_BLINK_EXPRS && (e.blinkLeft || e.blinkRight)
+    }
+
+    // Manual blink trigger (strictly respects closed-eye expressions!)
+    LaunchedEffect(blinkTrigger, exprCanBlink) {
+        if (blinkTrigger > 0 && exprCanBlink) {
             sim.blinkActive = true
             sim.blinkHoldUntilMs = System.currentTimeMillis() + 170L
             sim.dirtCounter = 0f
+        } else if (!exprCanBlink) {
+            sim.blinkActive = false
+            sim.blinkOffset = 0f
         }
     }
 
@@ -343,11 +351,13 @@ fun DotMatrixAvatarCanvas(
 
     Canvas(
         modifier = modifier
-            .pointerInput(scale) {
+            .pointerInput(scale, exprCanBlink) {
                 detectTapGestures {
-                    sim.blinkActive = true
-                    sim.blinkHoldUntilMs = System.currentTimeMillis() + 170L
-                    sim.dirtCounter = 0f
+                    if (exprCanBlink) {
+                        sim.blinkActive = true
+                        sim.blinkHoldUntilMs = System.currentTimeMillis() + 170L
+                        sim.dirtCounter = 0f
+                    }
                     onTapped?.invoke()
                 }
             }

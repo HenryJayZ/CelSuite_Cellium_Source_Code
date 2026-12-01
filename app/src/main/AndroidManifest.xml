@@ -72,6 +72,8 @@
         <activity
             android:name=".assistant.AssistantConsentActivity"
             android:exported="true"
+            android:taskAffinity=""
+            android:noHistory="true"
             android:excludeFromRecents="true"
             android:launchMode="singleTask"
             android:showWhenLocked="true"

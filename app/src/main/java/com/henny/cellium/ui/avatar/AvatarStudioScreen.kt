@@ -258,7 +258,7 @@ fun AvatarStudioScreen(
                 onTapped = { soundEngine.playPop() },
                 onPetted = {
                     soundEngine.playAnimalesePurr()
-                    petCaption = PET_PAT_GREETINGS.random()
+                    petCaption = com.henny.cellium.avatar.VoiceLineBank.next(com.henny.cellium.avatar.VoiceLineCategory.PET_PAT)
                     AvatarStudioLiveBus.emit(
                         AvatarStudioLiveEvent(
                             gender = selectedGender,
@@ -355,7 +355,10 @@ fun AvatarStudioScreen(
                     onClick = {
                         selectedGender = g
                         soundEngine.playClick()
-                        scope.launch { viewModel.prefsStore.updateAvatarGender(g) }
+                        scope.launch {
+                            viewModel.prefsStore.updateAvatarGender(g)
+                            viewModel.notifyPrefsChangedForSync()
+                        }
                         AvatarStudioLiveBus.emit(
                             AvatarStudioLiveEvent(
                                 gender = g,

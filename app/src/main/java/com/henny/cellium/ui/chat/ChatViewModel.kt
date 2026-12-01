@@ -50,6 +50,7 @@ import com.henny.cellium.data.local.MessageEntity
 import com.henny.cellium.data.local.PromptTemplateEntity
 import com.henny.cellium.data.local.ProviderProfileEntity
 import com.henny.cellium.data.local.SessionEntity
+import com.henny.cellium.data.sync.CloudStorageItem
 import com.henny.cellium.data.sync.CloudStorageSummary
 import com.henny.cellium.data.sync.CloudSyncManager
 import com.henny.cellium.data.sync.CloudSyncMode
@@ -108,6 +109,8 @@ data class CelliumUiState(
     val isStreaming: Boolean = false,
     val streamingContent: String = "",
     val streamingThought: String = "",
+    val streamingToolPills: List<String> = emptyList(),
+    val streamingPreToolContent: String = "",
     val streamingParentMessageId: String? = null,
     val retryStatusText: String = "",
     val currentMood: String = "idle",
@@ -125,6 +128,7 @@ data class CelliumUiState(
     val cloudStorageSummary: CloudStorageSummary? = null,
     val cloudStorageLoading: Boolean = false,
     val cloudStorageError: String? = null,
+    val cloudQuotaExceededChats: List<CloudStorageItem> = emptyList(),
     val kaggleCacheStatusMap: Map<String, KaggleImageEngine.CacheEntry> = emptyMap(),
     val kaggleCacheBusyPreset: String? = null,
     val kaggleCacheStatusText: String = "",
@@ -797,11 +801,18 @@ class CelliumViewModel(application: Application) : AndroidViewModel(application)
                 prov = catEntry.toEntity()
                 dao.upsertProvider(prov)
             }
-            val updatedProv = if (!modelOverride.isNullOrBlank()) {
-                prov.copy(selectedModel = modelOverride.trim(), updatedAtMs = System.currentTimeMillis()).also {
-                    dao.upsertProvider(it)
-                }
-            } else prov
+            val chosenModel = if (!modelOverride.isNullOrBlank()) modelOverride.trim() else prov.selectedModel
+            val discoveredLevels = UniversalLlmClient
+                .discoverThinkingLevels(prov.protocol, prov.baseUrl, chosenModel)
+                .joinToString(",")
+            val updatedProv = prov.copy(
+                selectedModel = chosenModel,
+                supportedThinkingLevels = discoveredLevels,
+                selectedThinkingLevel = if (discoveredLevels.isBlank()) "" else prov.selectedThinkingLevel,
+                updatedAtMs = System.currentTimeMillis(),
+            ).also {
+                dao.upsertProvider(it)
+            }
             prefsStore.updateActiveProviderId(updatedProv.id)
             val sid = _activeSessionId.value ?: return@launch
             val existing = dao.getSession(sid) ?: return@launch
@@ -812,6 +823,21 @@ class CelliumViewModel(application: Application) : AndroidViewModel(application)
                     updatedAtMs = System.currentTimeMillis(),
                 )
             )
+        }
+    }
+
+    fun updateActiveProviderThinkingLevel(level: String) {
+        soundEngine.playClick()
+        viewModelScope.launch {
+            val prov = _uiState.value.activeProvider ?: return@launch
+            val normalized = level.trim().lowercase().let { if (it == "auto") "" else it }
+            dao.upsertProvider(
+                prov.copy(
+                    selectedThinkingLevel = normalized,
+                    updatedAtMs = System.currentTimeMillis(),
+                )
+            )
+            scheduleBackgroundCloudSync()
         }
     }
 
@@ -1583,14 +1609,28 @@ class CelliumViewModel(application: Application) : AndroidViewModel(application)
                 var inlineMood = parsedMoodAndBody.first
                 var finalBody = parsedMoodAndBody.second.ifBlank { parsedThoughtAndBody.second.ifBlank { rawContent.toString().trim() } }
 
+                val preToolParts = mutableListOf<String>()
+                val toolPillLabels = mutableListOf<String>()
+                fun publishLiveToolMeta() {
+                    _uiState.value = _uiState.value.copy(
+                        streamingToolPills = toolPillLabels.toList(),
+                        streamingPreToolContent = preToolParts.joinToString("\n\n"),
+                    )
+                }
+
                 // Autonomous keyless agentic [WEB_SEARCH] loop (up to 2 rounds)
                 if (!saveAsCompactSummary) {
                     var webRound = 0
                     val accumulatedWebBlocks = StringBuilder()
                     while (webRound < 2) {
-                        val (searchQuery, _) = UniversalLlmClient.extractWebSearchQuery(finalBody)
+                        val (searchQuery, proseBeforeWeb) = UniversalLlmClient.extractWebSearchQuery(finalBody)
                         if (searchQuery.isNullOrBlank()) break
                         webRound++
+                        if (proseBeforeWeb.isNotBlank()) {
+                            preToolParts.add(proseBeforeWeb.trim())
+                        }
+                        toolPillLabels.add("Searching the web for \"$searchQuery\"")
+                        publishLiveToolMeta()
                         _uiState.value = _uiState.value.copy(
                             retryStatusText = "Searching web for \"$searchQuery\"...",
                         )
@@ -1637,6 +1677,11 @@ class CelliumViewModel(application: Application) : AndroidViewModel(application)
                         val (imgPaths, bodyWithoutViewTags) = UniversalLlmClient.extractViewImagePaths(finalBody, maxCount = 5)
                         if (imgPaths.isEmpty()) break
                         viewRound++
+                        if (bodyWithoutViewTags.isNotBlank()) {
+                            preToolParts.add(bodyWithoutViewTags.trim())
+                        }
+                        toolPillLabels.add("Inspecting ${imgPaths.size} local image(s)")
+                        publishLiveToolMeta()
                         _uiState.value = _uiState.value.copy(
                             retryStatusText = "Inspecting ${imgPaths.size} local image(s)...",
                         )
@@ -1687,6 +1732,12 @@ class CelliumViewModel(application: Application) : AndroidViewModel(application)
                         val actionPayloads = AndroidDeviceActions.extractActionPayloads(finalBody)
                         if (actionPayloads.isEmpty()) break
                         actionRound++
+                        val proseBeforeAction = AndroidDeviceActions.stripActionTags(finalBody).trim()
+                        if (proseBeforeAction.isNotBlank()) {
+                            preToolParts.add(proseBeforeAction)
+                        }
+                        toolPillLabels.add("Running Android action")
+                        publishLiveToolMeta()
                         _uiState.value = _uiState.value.copy(
                             retryStatusText = "Running Android action...",
                         )
@@ -1861,11 +1912,24 @@ class CelliumViewModel(application: Application) : AndroidViewModel(application)
                     }
                 }
 
+                val extractedAgentCmd = if (prefs.agentModeEnabled && !saveAsCompactSummary) {
+                    CommandGuard.extractAgentCommand(finalBody)
+                } else null
+                if (!extractedAgentCmd.isNullOrBlank()) {
+                    toolPillLabels.add("Agent Shell: ${extractedAgentCmd.take(48)}")
+                    finalBody = finalBody
+                        .replace(Regex("""\[SHIZUKU_RUN\][\s\S]*?\[/SHIZUKU_RUN\]""", RegexOption.IGNORE_CASE), "")
+                        .trim()
+                }
                 finalBody = UniversalLlmClient.sanitizeVisibleReply(finalBody)
+                val encodedPillsJson = if (toolPillLabels.isNotEmpty()) {
+                    org.json.JSONArray(toolPillLabels).toString()
+                } else ""
+                val mergedPreTool = preToolParts.joinToString("\n\n").trim()
 
                 val latency = (System.currentTimeMillis() - startMs).coerceAtLeast(1L)
                 val detectedMood = inlineMood ?: MoodDetector.detectMood(finalBody)
-                val estTokens = ProviderPresets.estimateTokens(finalBody + mergedThought)
+                val estTokens = ProviderPresets.estimateTokens(finalBody + mergedThought + mergedPreTool)
                 val tps = (estTokens.toFloat() / (latency.toFloat() / 1000f)).coerceAtMost(999f)
                 val modelUsed = if (prov.protocol == "on_device") {
                     onDeviceEngine.status.value.modelName.ifBlank { prov.selectedModel }
@@ -1879,8 +1943,10 @@ class CelliumViewModel(application: Application) : AndroidViewModel(application)
                     parentId = parentMessageId,
                     role = "assistant",
                     speakerLabel = if (saveAsCompactSummary) "Context Compact" else persona.name,
-                    content = finalBody.ifBlank { "(Empty response)" },
+                    content = finalBody.ifBlank { if (!extractedAgentCmd.isNullOrBlank()) "Executing agent command..." else "(Empty response)" },
                     thought = mergedThought,
+                    preToolContent = mergedPreTool,
+                    toolPillsJson = encodedPillsJson,
                     mood = detectedMood,
                     providerName = prov.name,
                     modelName = modelUsed,
@@ -1907,6 +1973,8 @@ class CelliumViewModel(application: Application) : AndroidViewModel(application)
                     isStreaming = false,
                     streamingContent = "",
                     streamingThought = "",
+                    streamingToolPills = emptyList(),
+                    streamingPreToolContent = "",
                     streamingParentMessageId = null,
                     retryStatusText = "",
                     currentMood = detectedMood,
@@ -1928,17 +1996,14 @@ class CelliumViewModel(application: Application) : AndroidViewModel(application)
                     showBanner("Conversation compacted! Future messages use this summary as fresh context.")
                 }
 
-                if (prefs.agentModeEnabled && !saveAsCompactSummary) {
-                    val agentCmd = CommandGuard.extractAgentCommand(finalBody)
-                    if (!agentCmd.isNullOrBlank()) {
-                        val assessment = CommandGuard.assess(agentCmd)
-                        if (assessment.tier == CommandSafetyTier.SAFE && prefs.agentAutoApproveSafe) {
-                            executeAgentCommand(sessionId, assistantId, assessment.command)
-                        } else {
-                            _uiState.value = _uiState.value.copy(
-                                pendingGuard = PendingAgentGuard(sessionId, assistantId, assessment)
-                            )
-                        }
+                if (!extractedAgentCmd.isNullOrBlank()) {
+                    val assessment = CommandGuard.assess(extractedAgentCmd)
+                    if (assessment.tier == CommandSafetyTier.SAFE && prefs.agentAutoApproveSafe) {
+                        executeAgentCommand(sessionId, assistantId, assessment.command)
+                    } else {
+                        _uiState.value = _uiState.value.copy(
+                            pendingGuard = PendingAgentGuard(sessionId, assistantId, assessment)
+                        )
                     }
                 }
             } catch (e: CancellationException) {
@@ -1947,6 +2012,8 @@ class CelliumViewModel(application: Application) : AndroidViewModel(application)
                     isStreaming = false,
                     streamingContent = "",
                     streamingThought = "",
+                    streamingToolPills = emptyList(),
+                    streamingPreToolContent = "",
                     streamingParentMessageId = null,
                     retryStatusText = "",
                 )
@@ -2112,11 +2179,17 @@ class CelliumViewModel(application: Application) : AndroidViewModel(application)
 
         val all = dao.getMessagesForSessionOnce(sessionId)
         val path = ChatTreeHelper.buildAncestorPath(all, toolMsgId)
+        val recentToolChainCount = path.takeLastWhile { it.role == "tool" || it.role == "assistant" }.count { it.role == "tool" }
+        val continuationPrompt = if (recentToolChainCount < 12) {
+            "Continue your OpenCode Read-Reason-Act loop using the $runnerName output above. If another verification, read, edit, or build step is needed, emit the next [SHIZUKU_RUN] block immediately. Once the goal is fully verified, summarize the final result clearly and concisely for the user."
+        } else {
+            "Summarize all $runnerName steps and outputs above clearly and concisely for the user."
+        }
         runAssistantGeneration(
             sessionId = sessionId,
             parentMessageId = toolMsgId,
             historyBeforePrompt = path,
-            promptText = "Summarize the $runnerName command output above clearly and concisely for the user.",
+            promptText = continuationPrompt,
             attachmentBitmaps = emptyList(),
             attachedFile = null,
         )
@@ -2214,6 +2287,7 @@ class CelliumViewModel(application: Application) : AndroidViewModel(application)
         onDelta: (String) -> Unit,
         onMoodChanged: (String) -> Unit = {},
         onEndCallRequested: () -> Unit = {},
+        onSwitchToFloating: () -> Unit = {},
         onComplete: (String) -> Unit,
         onError: (String) -> Unit,
     ) {
@@ -2223,11 +2297,12 @@ class CelliumViewModel(application: Application) : AndroidViewModel(application)
         val prefs = preferences.value
         val persona = _uiState.value.resolvedPersona
         val ctxCfg = prefs.contextModify
+        val shizukuReady = shizukuBridge.isConnected()
         val systemPrompt = llmClient.buildSystemPrompt(
             persona = persona,
             memories = _uiState.value.memories,
             agentModeEnabled = false,
-            shizukuConnected = false,
+            shizukuConnected = shizukuReady,
             moodMethod = prefs.moodMethod,
             contextConfig = ContextModifyConfig(
                 includePersona = true,
@@ -2237,7 +2312,7 @@ class CelliumViewModel(application: Application) : AndroidViewModel(application)
                 includeMoodInstructions = prefs.moodMethod == "inline_tag",
             ),
             includeDeviceActions = true,
-            extraInstruction = "[Live Voice Mode] Output PURE SPOKEN PLAIN TEXT ONLY. NEVER format text with markdown: zero **bold**, zero *italics*, zero backticks, zero # headings, zero bullet points, zero numbered lists, and zero paragraph breaks. Keep responses as short and conversational as possible (1 to 3 quick spoken sentences by default) unless the user specifically asks for a longer explanation, and NEVER exceed 50 lines. Remember the conversation history and active persona. If the user asks to end the call, hang up, stop, or close Live Mode, say a brief friendly goodbye and append [END_CALL] at the very end.",
+            extraInstruction = "[Live Voice Mode] Output PURE SPOKEN PLAIN TEXT ONLY. NEVER format text with markdown: zero **bold**, zero *italics*, zero backticks, zero # headings, zero bullet points, zero numbered lists, and zero paragraph breaks. Keep responses as short and conversational as possible (1 to 3 quick spoken sentences by default) unless the user specifically asks for a longer explanation, and NEVER exceed 50 lines. Remember the conversation history and active persona. If the user asks you to look at another app, interact with their screen, or float over other apps, say a brief friendly handoff line and append [ACTION:SWITCH_TO_FLOATING] at the very end. If the user asks to end the call, hang up, stop, or close Live Mode, say a brief friendly goodbye and append [END_CALL] at the very end.",
         )
 
         // Cancel any previous in-flight live request so Pollinations Classic API never throws HTTP 429 overlap
@@ -2352,7 +2427,12 @@ class CelliumViewModel(application: Application) : AndroidViewModel(application)
                     if (actionPayloads.isNotEmpty()) {
                         onStageChanged("Running action...")
                         for (payload in actionPayloads.take(3)) {
-                            val res = AndroidDeviceActions.executePayload(appContext, payload, webTools)
+                            val res = AndroidDeviceActions.executePayload(
+                                context = appContext,
+                                rawPayload = payload,
+                                webTools = webTools,
+                                shizukuBridge = shizukuBridge,
+                            )
                             toolResults.append("[Device Action (${res.action}): ${if (res.success) "OK" else "FAILED"}] ${res.output}\n")
                         }
                     }
@@ -2384,12 +2464,25 @@ class CelliumViewModel(application: Application) : AndroidViewModel(application)
                     out = finalBody.ifBlank { finalClean.ifBlank { rawOut.trim() } }
                 }
 
-                val endCallTagged = out.contains("[END_CALL]", ignoreCase = true) ||
-                    rawOut.contains("[END_CALL]", ignoreCase = true) ||
-                    detectUserEndCallIntent(cleanTranscript)
+                val switchToFloatingTagged = out.contains("[ACTION:SWITCH_TO_FLOATING]", ignoreCase = true) ||
+                    rawOut.contains("[ACTION:SWITCH_TO_FLOATING]", ignoreCase = true)
+                val endCallTagged = !switchToFloatingTagged && (
+                    out.contains("[END_CALL]", ignoreCase = true) ||
+                        rawOut.contains("[END_CALL]", ignoreCase = true) ||
+                        detectUserEndCallIntent(cleanTranscript)
+                    )
 
-                out = sanitizeLiveVoiceReply(UniversalLlmClient.sanitizeVisibleReply(out))
-                    .ifBlank { if (endCallTagged) "Alright, talk to you soon!" else "Done!" }
+                out = sanitizeLiveVoiceReply(
+                    UniversalLlmClient.sanitizeVisibleReply(
+                        out.replace(Regex("""\[ACTION:SWITCH_TO_FLOATING]""", RegexOption.IGNORE_CASE), "")
+                    )
+                ).ifBlank {
+                    when {
+                        switchToFloatingTagged -> "Switching to Floating Cel so I can help right on your screen!"
+                        endCallTagged -> "Alright, talk to you soon!"
+                        else -> "Done!"
+                    }
+                }
 
                 val mood = tagMood ?: MoodDetector.detectMood(out)
                 val latency = (System.currentTimeMillis() - startMs).coerceAtLeast(1L)
@@ -2414,7 +2507,9 @@ class CelliumViewModel(application: Application) : AndroidViewModel(application)
                 refreshSessionStats(sid)
 
                 onMoodChanged(mood)
-                if (endCallTagged) {
+                if (switchToFloatingTagged) {
+                    onSwitchToFloating()
+                } else if (endCallTagged) {
                     onEndCallRequested()
                 }
                 onComplete(out)
@@ -2453,10 +2548,14 @@ class CelliumViewModel(application: Application) : AndroidViewModel(application)
                     !profile.requiresKey -> list.first()
                     else -> ""
                 }
+                val discoveredLevels = UniversalLlmClient
+                    .discoverThinkingLevels(profile.protocol, profile.baseUrl, chosenModel)
+                    .joinToString(",")
                 dao.upsertProvider(
                     profile.copy(
                         cachedModelsJson = ProviderPresets.encodeModels(list),
                         selectedModel = chosenModel,
+                        supportedThinkingLevels = discoveredLevels,
                         updatedAtMs = System.currentTimeMillis(),
                     )
                 )
@@ -3360,15 +3459,15 @@ class CelliumViewModel(application: Application) : AndroidViewModel(application)
             if (!silent) {
                 _uiState.value = _uiState.value.copy(isSyncingCloud = false)
                 res.onSuccess { report ->
-                    if (report.storageSummary != null) {
-                        _uiState.value = _uiState.value.copy(
-                            cloudStorageSummary = report.storageSummary,
-                            cloudStorageError = null,
-                        )
-                    } else {
+                    _uiState.value = _uiState.value.copy(
+                        cloudStorageSummary = report.storageSummary ?: _uiState.value.cloudStorageSummary,
+                        cloudStorageError = null,
+                        cloudQuotaExceededChats = if (report.quotaExceeded) report.oversizedChats else emptyList(),
+                    )
+                    if (report.storageSummary == null) {
                         refreshCloudStorage()
                     }
-                    showSettingsFeedback(report.message, isError = false)
+                    showSettingsFeedback(report.message, isError = report.quotaExceeded)
                 }.onFailure {
                     showSettingsFeedback(it.localizedMessage ?: "Cloud sync failed", isError = true)
                 }
@@ -3376,10 +3475,28 @@ class CelliumViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    fun dismissCloudQuotaDialog() {
+        _uiState.value = _uiState.value.copy(cloudQuotaExceededChats = emptyList())
+    }
+
+    fun toggleExcludeChatFromCloudSync(sessionId: String) {
+        val nextExcluded = sessionId !in preferences.value.excludedSyncSessionIds
+        soundEngine.playToggle(nextExcluded)
+        viewModelScope.launch {
+            prefsStore.toggleExcludedSyncSession(sessionId, nextExcluded)
+            showSettingsFeedback(
+                if (nextExcluded) "Chat marked 'Don't Sync' (stays local only)."
+                else "Chat re-enabled for compressed Cloud Sync.",
+                isError = false,
+            )
+            refreshCloudStorage()
+        }
+    }
+
     fun refreshCloudStorage() {
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(cloudStorageLoading = true, cloudStorageError = null)
-            val res = cloudSync.inspectCloudStorage()
+            val res = cloudSync.inspectCloudStorage(preferences.value)
             res.onSuccess { summary ->
                 _uiState.value = _uiState.value.copy(
                     cloudStorageLoading = false,

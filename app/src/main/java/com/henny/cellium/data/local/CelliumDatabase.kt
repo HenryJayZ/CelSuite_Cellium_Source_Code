@@ -17,7 +17,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         PromptTemplateEntity::class,
         ArtworkEntity::class,
     ],
-    version = 4,
+    version = 5,
     exportSchema = false,
 )
 abstract class CelliumDatabase : RoomDatabase() {
@@ -40,6 +40,16 @@ abstract class CelliumDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE providers ADD COLUMN supportedThinkingLevels TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE providers ADD COLUMN selectedThinkingLevel TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE sessions ADD COLUMN arenaParticipantsJson TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE messages ADD COLUMN preToolContent TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE messages ADD COLUMN toolPillsJson TEXT NOT NULL DEFAULT '[]'")
+            }
+        }
+
         private val INDEX_CALLBACK = object : RoomDatabase.Callback() {
             override fun onOpen(db: SupportSQLiteDatabase) {
                 super.onOpen(db)
@@ -56,7 +66,7 @@ abstract class CelliumDatabase : RoomDatabase() {
                     context.applicationContext,
                     CelliumDatabase::class.java,
                     "cel_cellium_local.db",
-                ).addMigrations(MIGRATION_2_3, MIGRATION_3_4)
+                ).addMigrations(MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
                     .addCallback(INDEX_CALLBACK)
                     .fallbackToDestructiveMigration(dropAllTables = true)
                     .build()

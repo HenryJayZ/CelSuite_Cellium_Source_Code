@@ -56,6 +56,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.henny.cellium.assistant.FloatingCelOverlayService
+import com.henny.cellium.assistant.InstalledAppIndexer
 import com.henny.cellium.core.AuthManager
 import com.henny.cellium.data.sync.CloudSyncMode
 import com.henny.cellium.ui.analytics.AnalyticsScreen
@@ -152,6 +153,11 @@ fun CelliumApp(
         } else if (!prefs.floatingMiniCel) {
             FloatingCelOverlayService.stop(context)
         }
+    }
+
+    // Periodic lightweight installed-app index refresh (default weekly, configurable in Assistant settings)
+    LaunchedEffect(Unit) {
+        runCatching { InstalledAppIndexer.maybeRefreshIfDue(context, viewModel.prefsStore) }
     }
 
     if (!prefsLoaded && !prefs.onboardingCompleted) {
@@ -265,8 +271,10 @@ fun CelliumApp(
         }
 
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-            val useRail = maxWidth >= 700.dp
+            // Full tablet support: switch to left NavigationRail starting at 600dp (#33)
+            val useRail = maxWidth >= 600.dp
             val scrollCaptureActive = LocalScrollCaptureInProgress.current
+            val navBg = if (visuals.isNormalTheme) visuals.surfaceBg else visuals.surfaceBg.copy(alpha = 0.92f)
 
             Scaffold(
                 containerColor = Color.Transparent,
@@ -274,14 +282,14 @@ fun CelliumApp(
                 bottomBar = {
                     if (!useRail && !scrollCaptureActive) {
                         NavigationBar(
-                            containerColor = visuals.surfaceBg.copy(alpha = 0.92f),
+                            containerColor = navBg,
                             tonalElevation = 0.dp,
                         ) {
                             CelliumTab.entries.forEach { tab ->
                                 NavigationBarItem(
                                     selected = currentTab == tab,
                                     onClick = {
-                                        viewModel.soundEngine.playClick()
+                                        viewModel.soundEngine.playTabSwitch()
                                         currentTab = tab
                                     },
                                     icon = { Icon(tab.icon, contentDescription = tab.label) },
@@ -295,10 +303,10 @@ fun CelliumApp(
                                     },
                                     colors = NavigationBarItemDefaults.colors(
                                         selectedIconColor = visuals.primary,
-                                        selectedTextColor = CelTextPrimary,
-                                        unselectedIconColor = CelTextMuted,
-                                        unselectedTextColor = CelTextMuted,
-                                        indicatorColor = visuals.primary.copy(alpha = 0.22f),
+                                        selectedTextColor = visuals.textPrimary,
+                                        unselectedIconColor = visuals.textMuted,
+                                        unselectedTextColor = visuals.textMuted,
+                                        indicatorColor = visuals.primary.copy(alpha = if (visuals.isLightTheme) 0.14f else 0.22f),
                                     ),
                                     modifier = Modifier.testTag(tab.tag),
                                 )
@@ -315,14 +323,14 @@ fun CelliumApp(
                 ) {
                     if (useRail && !scrollCaptureActive) {
                         NavigationRail(
-                            containerColor = visuals.surfaceBg.copy(alpha = 0.92f),
+                            containerColor = navBg,
                             modifier = Modifier.fillMaxHeight(),
                         ) {
                             CelliumTab.entries.forEach { tab ->
                                 NavigationRailItem(
                                     selected = currentTab == tab,
                                     onClick = {
-                                        viewModel.soundEngine.playClick()
+                                        viewModel.soundEngine.playTabSwitch()
                                         currentTab = tab
                                     },
                                     icon = { Icon(tab.icon, contentDescription = tab.label) },
@@ -336,10 +344,10 @@ fun CelliumApp(
                                     },
                                     colors = NavigationRailItemDefaults.colors(
                                         selectedIconColor = visuals.primary,
-                                        selectedTextColor = CelTextPrimary,
-                                        unselectedIconColor = CelTextMuted,
-                                        unselectedTextColor = CelTextMuted,
-                                        indicatorColor = visuals.primary.copy(alpha = 0.22f),
+                                        selectedTextColor = visuals.textPrimary,
+                                        unselectedIconColor = visuals.textMuted,
+                                        unselectedTextColor = visuals.textMuted,
+                                        indicatorColor = visuals.primary.copy(alpha = if (visuals.isLightTheme) 0.14f else 0.22f),
                                     ),
                                     modifier = Modifier.testTag(tab.tag),
                                 )

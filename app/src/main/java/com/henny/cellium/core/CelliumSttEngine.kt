@@ -394,6 +394,7 @@ class CelliumSttEngine(context: Context) {
         preSpeechTimeoutMs: Long = 60_000L,
         silenceAutoStopMs: Long = 3_500L,
         manualStopOnly: Boolean = false,
+        keepListeningOnBlank: Boolean = false,
         onReadyForSpeech: () -> Unit = {},
         onRmsLevel: (Float) -> Unit = {},
         onElapsedSeconds: (Int) -> Unit = {},
@@ -426,121 +427,159 @@ class CelliumSttEngine(context: Context) {
             return@withContext Result.failure(IllegalStateException("Microphone initialization failed."))
         }
 
-        val pcmOut = ByteArrayOutputStream(64 * 1024)
-        val buf = ShortArray(1024)
-        val byteScratch = ByteArray(buf.size * 2)
-        var speechDetected = false
-        var speechStartMs = 0L
-        var consecutiveSpeechFrames = 0
-        var lastSpeechMs = System.currentTimeMillis()
-        val startMs = System.currentTimeMillis()
-        var lastReportedSec = -1
+        val overallStartMs = System.currentTimeMillis()
+        var attemptRound = 0
+        val maxBlankRounds = if (keepListeningOnBlank && !manualStopOnly) 6 else 1
 
-        var ambientRms = 180f
-        var calibratedFrames = 0
+        while (attemptRound < maxBlankRounds && currentCoroutineContext().isActive && !cancelRequested) {
+            attemptRound++
+            val pcmOut = ByteArrayOutputStream(64 * 1024)
+            // Keep ~450ms (7 frames of 1024 shorts @ 16kHz) rolling pre-roll so the first syllable is never clipped
+            val preRollFrames = ArrayDeque<ByteArray>(8)
+            val buf = ShortArray(1024)
+            val byteScratch = ByteArray(buf.size * 2)
+            var speechDetected = false
+            var speechStartMs = 0L
+            var consecutiveSpeechFrames = 0
+            var lastSpeechMs = System.currentTimeMillis()
+            val startMs = System.currentTimeMillis()
+            var lastReportedSec = -1
 
-        try {
-            recorder.startRecording()
-            withContext(Dispatchers.Main) {
-                onReadyForSpeech()
-                onElapsedSeconds(0)
-            }
+            var ambientRms = 175f
+            var calibratedFrames = 0
 
-            while (currentCoroutineContext().isActive && !manualStopRequested && !cancelRequested) {
-                val read = recorder.read(buf, 0, buf.size)
-                if (read > 0) {
-                    var sumSq = 0.0
-                    for (i in 0 until read) {
-                        val s = buf[i].toInt()
-                        sumSq += s.toDouble() * s.toDouble()
-                        byteScratch[i * 2] = (s and 0xFF).toByte()
-                        byteScratch[i * 2 + 1] = ((s shr 8) and 0xFF).toByte()
-                    }
-                    pcmOut.write(byteScratch, 0, read * 2)
+            try {
+                recorder.startRecording()
+                withContext(Dispatchers.Main) {
+                    onReadyForSpeech()
+                    onElapsedSeconds(0)
+                }
 
-                    val rms = sqrt(sumSq / read).toFloat()
-                    val now = System.currentTimeMillis()
-                    val elapsedSec = ((now - startMs) / 1000L).toInt()
-                    if (elapsedSec != lastReportedSec) {
-                        lastReportedSec = elapsedSec
-                        withContext(Dispatchers.Main) { onElapsedSeconds(elapsedSec) }
-                    }
-
-                    val normLevel = ((rms - (ambientRms * 0.7f)) / 3200f).coerceIn(0.05f, 0.98f)
-                    withContext(Dispatchers.Main) { onRmsLevel(normLevel) }
-
-                    if (!manualStopOnly) {
-                        if (calibratedFrames < 6) {
-                            ambientRms = if (calibratedFrames == 0) rms.coerceIn(55f, 600f)
-                            else (ambientRms * 0.72f + rms.coerceIn(55f, 600f) * 0.28f)
-                            calibratedFrames++
-                        } else if (!speechDetected && rms < ambientRms * 1.45f) {
-                            ambientRms = (ambientRms * 0.96f + rms.coerceIn(55f, 600f) * 0.04f)
+                while (currentCoroutineContext().isActive && !manualStopRequested && !cancelRequested) {
+                    val read = recorder.read(buf, 0, buf.size)
+                    if (read > 0) {
+                        var sumSq = 0.0
+                        for (i in 0 until read) {
+                            val s = buf[i].toInt()
+                            sumSq += s.toDouble() * s.toDouble()
+                            byteScratch[i * 2] = (s and 0xFF).toByte()
+                            byteScratch[i * 2 + 1] = ((s shr 8) and 0xFF).toByte()
                         }
 
-                        // Peak-envelope VAD with natural breath grace window (>= 2.2s silence required)
-                        val crispPeakThreshold = maxOf(460f, ambientRms * 2.60f)
-                        val onsetThreshold = maxOf(260f, ambientRms * 1.85f)
-                        val holdThreshold = maxOf(135f, ambientRms * 1.20f)
+                        val rms = sqrt(sumSq / read).toFloat()
+                        val now = System.currentTimeMillis()
+                        val elapsedSec = ((now - startMs) / 1000L).toInt()
+                        if (elapsedSec != lastReportedSec) {
+                            lastReportedSec = elapsedSec
+                            withContext(Dispatchers.Main) { onElapsedSeconds(elapsedSec) }
+                        }
 
-                        if (!speechDetected) {
-                            if (rms >= crispPeakThreshold) {
-                                speechDetected = true
-                                speechStartMs = now
-                                lastSpeechMs = now
-                                consecutiveSpeechFrames = 2
-                            } else if (rms >= onsetThreshold) {
-                                consecutiveSpeechFrames++
-                                if (consecutiveSpeechFrames >= 2) {
+                        val normLevel = ((rms - (ambientRms * 0.7f)) / 3200f).coerceIn(0.05f, 0.98f)
+                        withContext(Dispatchers.Main) { onRmsLevel(normLevel) }
+
+                        if (manualStopOnly) {
+                            pcmOut.write(byteScratch, 0, read * 2)
+                        } else {
+                            // First ~250ms (4 frames): calibrate ambient noise floor strictly
+                            if (calibratedFrames < 4) {
+                                ambientRms = if (calibratedFrames == 0) rms.coerceIn(55f, 550f)
+                                else (ambientRms * 0.70f + rms.coerceIn(55f, 550f) * 0.30f)
+                                calibratedFrames++
+                            } else if (!speechDetected && rms < ambientRms * 1.40f) {
+                                ambientRms = (ambientRms * 0.95f + rms.coerceIn(55f, 550f) * 0.05f)
+                            }
+
+                            // Loudness-gated onset: require RMS >= max(260, ambient * 1.55) sustained >= ~120ms (2 frames)
+                            // or crisp voice peak >= max(460, ambient * 2.40) before arming the 2.2s silence cutoff.
+                            val crispPeakThreshold = maxOf(460f, ambientRms * 2.40f)
+                            val onsetThreshold = maxOf(260f, ambientRms * 1.55f)
+                            val holdThreshold = maxOf(145f, ambientRms * 1.22f)
+
+                            if (!speechDetected) {
+                                val frameCopy = byteScratch.copyOf(read * 2)
+                                if (preRollFrames.size >= 7) preRollFrames.removeFirst()
+                                preRollFrames.addLast(frameCopy)
+
+                                if (calibratedFrames >= 4 && rms >= crispPeakThreshold) {
                                     speechDetected = true
                                     speechStartMs = now
                                     lastSpeechMs = now
+                                    consecutiveSpeechFrames = 2
+                                    preRollFrames.forEach { pcmOut.write(it) }
+                                    preRollFrames.clear()
+                                } else if (calibratedFrames >= 4 && rms >= onsetThreshold) {
+                                    consecutiveSpeechFrames++
+                                    if (consecutiveSpeechFrames >= 2) {
+                                        speechDetected = true
+                                        speechStartMs = now
+                                        lastSpeechMs = now
+                                        preRollFrames.forEach { pcmOut.write(it) }
+                                        preRollFrames.clear()
+                                    }
+                                } else {
+                                    consecutiveSpeechFrames = 0
+                                    if (now - startMs >= preSpeechTimeoutMs) {
+                                        break
+                                    }
                                 }
                             } else {
-                                consecutiveSpeechFrames = 0
-                                if (now - startMs >= preSpeechTimeoutMs) {
+                                pcmOut.write(byteScratch, 0, read * 2)
+                                if (rms >= holdThreshold) {
+                                    lastSpeechMs = now
+                                }
+                                // Wait at least 2.2s of true silence so natural breath pauses never cut off speech
+                                val effectiveSilenceMs = maxOf(silenceAutoStopMs, 2_200L)
+                                if (now - lastSpeechMs >= effectiveSilenceMs) {
                                     break
                                 }
                             }
-                        } else {
-                            if (rms >= holdThreshold) {
-                                lastSpeechMs = now
-                            }
-                            // Always wait at least 2.2s of true silence so natural breath pauses never cut off speech
-                            val effectiveSilenceMs = maxOf(silenceAutoStopMs, 2_200L)
-                            if (now - lastSpeechMs >= effectiveSilenceMs) {
-                                break
-                            }
+                        }
+
+                        val effectiveMaxMs = if (manualStopOnly) maxOf(maxDurationMs, 300_000L) else maxDurationMs
+                        if (now - startMs >= effectiveMaxMs) {
+                            break
                         }
                     }
-
-                    val effectiveMaxMs = if (manualStopOnly) maxOf(maxDurationMs, 300_000L) else maxDurationMs
-                    if (now - startMs >= effectiveMaxMs) {
-                        break
-                    }
                 }
+            } catch (ce: CancellationException) {
+                runCatching { recorder.stop() }
+                runCatching { recorder.release() }
+                throw ce
+            } finally {
+                runCatching { recorder.stop() }
             }
-        } catch (ce: CancellationException) {
-            throw ce
-        } finally {
-            runCatching { recorder.stop() }
+
+            if (cancelRequested) {
+                runCatching { recorder.release() }
+                return@withContext Result.success("")
+            }
+
+            val pcmBytes = pcmOut.toByteArray()
+            if (pcmBytes.size < 4000 || (!manualStopOnly && !speechDetected && !manualStopRequested)) {
+                if (keepListeningOnBlank && !manualStopOnly && !manualStopRequested && (System.currentTimeMillis() - overallStartMs) < preSpeechTimeoutMs) {
+                    continue
+                }
+                runCatching { recorder.release() }
+                return@withContext Result.success("")
+            }
+
+            val speechDurationMs = if (speechStartMs > 0L) (lastSpeechMs - speechStartMs).coerceAtLeast(200L) else 2000L
+            withContext(Dispatchers.Main) { onTranscribing() }
+            val wavBytes = wrapPcmAsWav(pcmBytes, sampleRate)
+            val res = transcribeWav(engineId, apiKey.trim(), modelOverride.trim(), wavBytes, onModelAutoSelected)
+                .map { raw -> sanitizeTranscript(raw, speechDurationMs) }
+
+            val text = res.getOrNull().orEmpty()
+            if (res.isSuccess && text.isBlank() && keepListeningOnBlank && !manualStopOnly && !manualStopRequested) {
+                // Blank/noise-only transcription — seamlessly stay armed waiting for real speech!
+                continue
+            }
             runCatching { recorder.release() }
+            return@withContext res
         }
 
-        if (cancelRequested) {
-            return@withContext Result.success("")
-        }
-
-        val pcmBytes = pcmOut.toByteArray()
-        if (pcmBytes.size < 4000 || (!manualStopOnly && !speechDetected && !manualStopRequested)) {
-            return@withContext Result.success("")
-        }
-
-        val speechDurationMs = if (speechStartMs > 0L) (lastSpeechMs - speechStartMs).coerceAtLeast(200L) else 2000L
-        withContext(Dispatchers.Main) { onTranscribing() }
-        val wavBytes = wrapPcmAsWav(pcmBytes, sampleRate)
-        transcribeWav(engineId, apiKey.trim(), modelOverride.trim(), wavBytes, onModelAutoSelected)
-            .map { raw -> sanitizeTranscript(raw, speechDurationMs) }
+        runCatching { recorder.release() }
+        Result.success("")
     }
 
     private fun transcribeWav(

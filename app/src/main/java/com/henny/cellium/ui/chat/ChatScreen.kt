@@ -19,6 +19,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.FileProvider
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -38,6 +39,9 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowDropDown
@@ -45,13 +49,19 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -62,6 +72,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -87,12 +98,14 @@ import com.henny.cellium.avatar.AvatarLibrary
 import com.henny.cellium.avatar.DotMatrixAvatarCanvas
 import com.henny.cellium.core.CelliumSttEngine
 import com.henny.cellium.data.local.ProviderProfileEntity
+import com.henny.cellium.ai.UniversalLlmClient
 import com.henny.cellium.ui.components.CelliumIcons
 import com.henny.cellium.ui.components.GlassCard
 import com.henny.cellium.ui.components.GlassPill
 import com.henny.cellium.ui.components.MarkdownMessageContent
 import com.henny.cellium.ui.components.ThoughtAccordion
 import com.henny.cellium.ui.components.VectorBadgeIcon
+import com.henny.cellium.ui.components.VelocityGlowBox
 import com.henny.cellium.ui.components.copyTextToClipboard
 import com.henny.cellium.ui.settings.ProviderEditDialog
 import com.henny.cellium.ui.theme.CelAmber
@@ -134,18 +147,44 @@ fun ChatScreen(
     var showPersonaSheet by remember { mutableStateOf(false) }
     var showModifySheet by remember { mutableStateOf(false) }
     var showWorkspacePrompt by remember { mutableStateOf(false) }
+    var showAgentOnboarding by remember { mutableStateOf(false) }
+    var showThinkingMenu by remember { mutableStateOf(false) }
+    var showQuickLockPinDialog by remember { mutableStateOf(false) }
+    var quickLockPinInput by remember { mutableStateOf("") }
+    var quickLockPinError by remember { mutableStateOf<String?>(null) }
     var configuringProvider by remember { mutableStateOf<ProviderProfileEntity?>(null) }
     var viewingImagePath by remember { mutableStateOf<String?>(null) }
     var saveAsSourcePath by remember { mutableStateOf<String?>(null) }
     var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
 
     val listState = rememberLazyListState()
+    var userPausedAutoScroll by remember { mutableStateOf(false) }
+    val isNearBottom by remember {
+        derivedStateOf {
+            val layout = listState.layoutInfo
+            val total = layout.totalItemsCount
+            if (total == 0) true
+            else {
+                val lastVisible = layout.visibleItemsInfo.lastOrNull()?.index ?: 0
+                lastVisible >= total - 2
+            }
+        }
+    }
+    LaunchedEffect(listState.isScrollInProgress, isNearBottom) {
+        if (listState.isScrollInProgress) {
+            userPausedAutoScroll = !isNearBottom
+        } else if (isNearBottom) {
+            userPausedAutoScroll = false
+        }
+    }
+
     val starredModels = remember(prefs.starredModelsJson) {
         viewModel.prefsStore.decodeStarredModels(prefs.starredModelsJson)
     }
 
     var isRecordingVoice by remember { mutableStateOf(false) }
     var isTranscribingVoice by remember { mutableStateOf(false) }
+    var autoSendAfterVoice by remember { mutableStateOf(false) }
     var recordingSeconds by remember { mutableStateOf(0) }
     var recordingEngineLabel by remember { mutableStateOf("") }
     var deviceRecognizer by remember { mutableStateOf<SpeechRecognizer?>(null) }
@@ -295,6 +334,8 @@ fun ChatScreen(
                 injectedComposerText = combined
                 deviceCapturedChunks = ""
                 deviceLivePartial = ""
+            } else if (autoSendAfterVoice) {
+                autoSendAfterVoice = false
             }
             isRecordingVoice = false
             isTranscribingVoice = false
@@ -303,7 +344,13 @@ fun ChatScreen(
         }
     }
 
+    val stopVoiceAndSend: () -> Unit = {
+        autoSendAfterVoice = true
+        stopVoiceRecording()
+    }
+
     val cancelVoiceRecording: () -> Unit = {
+        autoSendAfterVoice = false
         if (prefs.sttEngine == CelliumSttEngine.ENGINE_DEVICE) {
             deviceManualActive = false
             deviceTimerJob?.cancel()
@@ -424,9 +471,11 @@ fun ChatScreen(
         }
     }
 
-    LaunchedEffect(ui.activeMessages.size, ui.isStreaming, ui.isGeneratingImage) {
+    LaunchedEffect(ui.activeMessages.size, ui.isStreaming, ui.isGeneratingImage, ui.streamingContent.length) {
         val count = ui.activeMessages.size + (if (ui.isStreaming) 1 else 0) + (if (ui.isGeneratingImage) 1 else 0)
-        if (count > 0) listState.animateScrollToItem(count - 1)
+        if (count > 0 && !userPausedAutoScroll) {
+            listState.scrollToItem(count - 1)
+        }
     }
 
     val persona = ui.resolvedPersona
@@ -571,7 +620,9 @@ fun ChatScreen(
                     scope.launch {
                         viewModel.prefsStore.updateAgentMode(enabling)
                     }
-                    if (enabling && !prefs.agentWorkspacePrompted) {
+                    if (enabling && !prefs.agentModeOnboardingSeen) {
+                        showAgentOnboarding = true
+                    } else if (enabling && !prefs.agentWorkspacePrompted) {
                         showWorkspacePrompt = true
                     }
                 },
@@ -593,8 +644,104 @@ fun ChatScreen(
                 )
             }
 
+            // Dynamic Thinking Level Dropdown Pill (right behind Agent toggle)
+            val thinkingLevels = remember(activeProv?.protocol, activeProv?.baseUrl, activeProv?.selectedModel, activeProv?.supportedThinkingLevels) {
+                if (activeProv == null) emptyList()
+                else {
+                    val saved = activeProv.supportedThinkingLevels
+                        .split(",")
+                        .map { it.trim() }
+                        .filter { it.isNotBlank() }
+                    saved.ifEmpty {
+                        UniversalLlmClient.discoverThinkingLevels(
+                            activeProv.protocol,
+                            activeProv.baseUrl,
+                            activeProv.selectedModel,
+                        )
+                    }
+                }
+            }
+            if (thinkingLevels.isNotEmpty() && activeProv != null) {
+                Box {
+                    val activeLevel = activeProv.selectedThinkingLevel.ifBlank { "auto" }
+                    GlassPill(
+                        onClick = {
+                            viewModel.soundEngine.playClick()
+                            showThinkingMenu = true
+                        },
+                        selected = activeProv.selectedThinkingLevel.isNotBlank(),
+                        modifier = Modifier.testTag("thinking_level_pill"),
+                    ) {
+                        Icon(
+                            Icons.Rounded.Psychology,
+                            contentDescription = "Thinking level",
+                            tint = visuals.primary,
+                            modifier = Modifier.size(15.dp),
+                        )
+                        Text(
+                            text = "Think: ${activeLevel.replaceFirstChar { it.uppercase() }}",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = visuals.textPrimary,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                        Icon(Icons.Rounded.ArrowDropDown, contentDescription = null, tint = CelLavender, modifier = Modifier.size(15.dp))
+                    }
+                    DropdownMenu(
+                        expanded = showThinkingMenu,
+                        onDismissRequest = { showThinkingMenu = false },
+                    ) {
+                        thinkingLevels.forEach { lvl ->
+                            val isSelected = (lvl == "auto" && activeProv.selectedThinkingLevel.isBlank()) ||
+                                lvl.equals(activeProv.selectedThinkingLevel, ignoreCase = true)
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = lvl.replaceFirstChar { it.uppercase() } + if (isSelected) "  ✓" else "",
+                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                                    )
+                                },
+                                onClick = {
+                                    showThinkingMenu = false
+                                    viewModel.updateActiveProviderThinkingLevel(lvl)
+                                },
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Quick Chat Lock Padlock Pill
+            val activeSess = ui.activeSession
+            if (activeSess != null) {
+                GlassPill(
+                    onClick = {
+                        viewModel.soundEngine.playClick()
+                        if (prefs.vaultPinHash.isBlank()) {
+                            quickLockPinInput = ""
+                            quickLockPinError = null
+                            showQuickLockPinDialog = true
+                        } else {
+                            viewModel.toggleLockSession(activeSess)
+                        }
+                    },
+                    selected = activeSess.isLocked,
+                    modifier = Modifier.testTag("quick_lock_chat_pill"),
+                ) {
+                    Icon(
+                        imageVector = if (activeSess.isLocked) Icons.Rounded.Lock else Icons.Rounded.LockOpen,
+                        contentDescription = if (activeSess.isLocked) "Unlock this chat" else "Lock this chat",
+                        tint = if (activeSess.isLocked) CelAmber else CelTextSecondary,
+                        modifier = Modifier.size(15.dp),
+                    )
+                }
+            }
+
             GlassPill(
-                onClick = { viewModel.startNewSession() },
+                onClick = {
+                    viewModel.soundEngine.playPop()
+                    viewModel.startNewSession()
+                },
                 modifier = Modifier.testTag("new_chat_button"),
             ) {
                 Icon(Icons.Rounded.Add, contentDescription = "New Chat", tint = CelLavender, modifier = Modifier.size(16.dp))
@@ -697,6 +844,8 @@ fun ChatScreen(
                                 providerName = activeProv?.name.orEmpty(),
                                 thought = ui.streamingThought,
                                 content = ui.streamingContent,
+                                toolPills = ui.streamingToolPills,
+                                preToolContent = ui.streamingPreToolContent,
                                 retryStatusText = ui.retryStatusText,
                                 codeWordWrap = prefs.codeWordWrap,
                                 onImageClick = onImageClickStable,
@@ -722,6 +871,54 @@ fun ChatScreen(
                                     }
                                 }
                             }
+                        }
+                    }
+                }
+
+                // Centered Velocity Purple Jump-to-Bottom Pill when user scrolls up
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = !isNearBottom && ui.activeMessages.isNotEmpty(),
+                    enter = fadeIn(),
+                    exit = fadeOut(),
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = 12.dp),
+                ) {
+                    VelocityGlowBox(
+                        active = true,
+                        shape = RoundedCornerShape(99.dp),
+                        glowColor = visuals.primary,
+                        backgroundColor = Color(0xE8160C2E),
+                        borderWidth = 2.dp,
+                        modifier = Modifier
+                            .clickable {
+                                viewModel.soundEngine.playClick()
+                                userPausedAutoScroll = false
+                                scope.launch {
+                                    val target = (listState.layoutInfo.totalItemsCount - 1).coerceAtLeast(0)
+                                    listState.animateScrollToItem(target)
+                                }
+                            }
+                            .testTag("jump_to_bottom_fab"),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.KeyboardArrowDown,
+                                contentDescription = "Jump to bottom",
+                                tint = visuals.primary,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Text(
+                                text = "Latest",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = Color.White,
+                                maxLines = 1,
+                                softWrap = false,
+                            )
                         }
                     }
                 }
@@ -764,6 +961,9 @@ fun ChatScreen(
                 },
                 onCancelVoiceInput = cancelVoiceRecording,
                 onStopVoiceInput = stopVoiceRecording,
+                onStopVoiceAndSend = stopVoiceAndSend,
+                autoSendAfterInject = autoSendAfterVoice,
+                onConsumedAutoSend = { autoSendAfterVoice = false },
                 isRecordingVoice = isRecordingVoice,
                 isTranscribingVoice = isTranscribingVoice,
                 recordingSeconds = recordingSeconds,
@@ -773,6 +973,7 @@ fun ChatScreen(
                 onOpenArena = onOpenArena,
                 onStopStreaming = { viewModel.stopStreaming() },
                 onSend = { text ->
+                    userPausedAutoScroll = false
                     val imgs = pendingImages
                     val file = pendingFile
                     pendingImages = emptyList()
@@ -842,6 +1043,92 @@ fun ChatScreen(
                 }
             },
             onDismiss = { showModifySheet = false },
+        )
+    }
+
+    if (showAgentOnboarding) {
+        AlertDialog(
+            onDismissRequest = {
+                showAgentOnboarding = false
+                scope.launch { viewModel.prefsStore.markAgentModeOnboardingSeen() }
+                if (!prefs.agentWorkspacePrompted) showWorkspacePrompt = true
+            },
+            containerColor = Color(0xFF140D26),
+            icon = { Icon(Icons.Rounded.Terminal, contentDescription = null, tint = CelEmeraldThought) },
+            title = { Text("OpenCode Agent Mode", color = CelTextPrimary) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Agent Mode empowers Cel with an autonomous OpenCode-style Read-Reason-Act execution loop.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = CelTextPrimary,
+                    )
+                    Text(
+                        text = "• Reads project files & runs shell inspections via Shizuku or local sandbox.\n• Chains multi-step builds, edits, and verification tests automatically.\n• Guarded by Command Safety tiers: risky or destructive commands always ask your approval first.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = CelTextSecondary,
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showAgentOnboarding = false
+                        scope.launch { viewModel.prefsStore.markAgentModeOnboardingSeen() }
+                        if (!prefs.agentWorkspacePrompted) showWorkspacePrompt = true
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = visuals.primary),
+                ) {
+                    Text("Got It", maxLines = 1, softWrap = false)
+                }
+            },
+        )
+    }
+
+    if (showQuickLockPinDialog) {
+        AlertDialog(
+            onDismissRequest = { showQuickLockPinDialog = false },
+            containerColor = Color(0xFF140D26),
+            icon = { Icon(Icons.Rounded.Lock, contentDescription = null, tint = CelAmber) },
+            title = { Text("Set Vault PIN to Lock Chat", color = CelTextPrimary) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Create a 4-digit PIN to protect locked chats across Chat, Live Mode, and Floating Cel.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = CelTextSecondary,
+                    )
+                    OutlinedTextField(
+                        value = quickLockPinInput,
+                        onValueChange = { if (it.length <= 6 && it.all(Char::isDigit)) quickLockPinInput = it },
+                        label = { Text("4-6 digit PIN") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    quickLockPinError?.let { err ->
+                        Text(err, style = MaterialTheme.typography.labelSmall, color = CelRedError)
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        if (quickLockPinInput.length < 4) {
+                            quickLockPinError = "Enter at least 4 digits."
+                        } else {
+                            viewModel.setVaultPin(quickLockPinInput)
+                            ui.activeSession?.let { viewModel.toggleLockSession(it) }
+                            showQuickLockPinDialog = false
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = visuals.primary),
+                ) {
+                    Text("Set PIN & Lock", maxLines = 1, softWrap = false)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showQuickLockPinDialog = false }) { Text("Cancel") }
+            },
         )
     }
 
@@ -958,6 +1245,8 @@ private fun StreamingAssistantBubble(
     providerName: String,
     thought: String,
     content: String,
+    toolPills: List<String> = emptyList(),
+    preToolContent: String = "",
     retryStatusText: String = "",
     codeWordWrap: Boolean = true,
     onImageClick: (String) -> Unit = {},
@@ -979,6 +1268,9 @@ private fun StreamingAssistantBubble(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
+        if (toolPills.isNotEmpty()) {
+            ToolPillsStrip(pills = toolPills, active = true)
+        }
         if (retryStatusText.isNotBlank()) {
             Surface(
                 color = CelAmber.copy(alpha = 0.16f),
@@ -993,13 +1285,20 @@ private fun StreamingAssistantBubble(
             }
         }
         if (thought.isNotBlank()) ThoughtAccordion(thought = thought)
+        if (preToolContent.isNotBlank()) {
+            PreToolAccordion(
+                content = preToolContent,
+                codeWordWrap = codeWordWrap,
+                onImageClick = onImageClick,
+            )
+        }
         if (content.isNotBlank()) {
             InlineRichMessageContent(
                 text = content,
                 codeWordWrap = codeWordWrap,
                 onImageClick = onImageClick,
             )
-        } else if (retryStatusText.isBlank()) {
+        } else if (retryStatusText.isBlank() && toolPills.isEmpty()) {
             Text("Thinking...", style = MaterialTheme.typography.bodySmall, color = CelTextSecondary)
         }
     }

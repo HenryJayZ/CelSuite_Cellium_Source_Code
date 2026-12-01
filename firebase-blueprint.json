@@ -66,6 +66,23 @@
         "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp written via FieldValue.serverTimestamp()." }
       },
       "required": ["userId", "title", "content", "enabled", "createdAt", "updatedAt"]
+    },
+    "ChatArchive": {
+      "title": "ChatArchive",
+      "description": "Deflate-9 ZIP-compressed bundle of user chat sessions and messages stored as Base64 chunks.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID." },
+        "format": { "type": "string", "description": "Archive compression format identifier (zip_deflate9_v1)." },
+        "chunkIndex": { "type": "integer", "description": "Zero-based chunk index for multi-part archives." },
+        "chunkCount": { "type": "integer", "description": "Total chunk count in the archive bundle." },
+        "rawBytes": { "type": "integer", "description": "Uncompressed UTF-8 byte count." },
+        "compressedBytes": { "type": "integer", "description": "Compressed ZIP byte count." },
+        "sessionCount": { "type": "integer", "description": "Number of sessions packed inside the archive." },
+        "payload": { "type": "string", "description": "Base64-encoded ZIP chunk payload." },
+        "updatedAtMs": { "type": "integer", "description": "Epoch millisecond timestamp of latest archive update." }
+      },
+      "required": ["userId", "format", "payload", "updatedAtMs"]
     }
   },
   "firestore": {
@@ -84,6 +101,10 @@
     "/users/{userId}/memories/{memoryId}": {
       "schema": { "$ref": "#/entities/MemoryPreset" },
       "description": "User-authored persistent memory entries."
+    },
+    "/users/{userId}/archives/{archiveId}": {
+      "schema": { "$ref": "#/entities/ChatArchive" },
+      "description": "Owner-only compressed ZIP chat archive chunks."
     }
   }
 }

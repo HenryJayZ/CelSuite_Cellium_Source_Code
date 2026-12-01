@@ -5,6 +5,8 @@ import android.content.Context
 import android.content.ServiceConnection
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.os.IBinder
 import android.os.Process
 import com.henny.cellium.core.DevLogBuffer
@@ -190,6 +192,59 @@ class ShizukuBridge(private val context: Context) {
         }.onFailure { err ->
             DevLogBuffer.add("ERROR", "ShizukuShell", err.localizedMessage ?: "Command failed")
         }
+    }
+
+    fun isConnected(): Boolean = shellService != null
+
+    /**
+     * Captures the current Android display silently via Shizuku `screencap -p` (zero MediaProjection
+     * consent dialog!), decodes to a downscaled Bitmap, and deletes the temporary PNG immediately.
+     */
+    suspend fun captureScreenBitmap(maxDim: Int = 1080): Bitmap? = withContext(Dispatchers.IO) {
+        if (shellService == null) {
+            if (isBinderAlive() && hasPermission()) bindService()
+            return@withContext null
+        }
+        val dir = appContext.externalCacheDir ?: appContext.cacheDir
+        val outFile = File(dir, "cel_shizuku_cap_${System.currentTimeMillis()}.png")
+        try {
+            val res = runCommand("screencap -p \"${outFile.absolutePath}\"", timeoutSec = 8)
+            if (res.isFailure || !outFile.exists() || outFile.length() < 128L) {
+                return@withContext null
+            }
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(outFile.absolutePath, bounds)
+            val w = bounds.outWidth
+            val h = bounds.outHeight
+            if (w <= 0 || h <= 0) return@withContext null
+            var sample = 1
+            while (maxOf(w / sample, h / sample) > maxDim) sample *= 2
+            val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sample }
+            BitmapFactory.decodeFile(outFile.absolutePath, decodeOpts)
+        } catch (e: Exception) {
+            DevLogBuffer.add("WARN", "ShizukuScreen", "Shizuku screencap failed: ${e.localizedMessage}")
+            null
+        } finally {
+            runCatching { outFile.delete() }
+        }
+    }
+
+    /** Executes a privileged screen tap at pixel coordinates (x, y) via Shizuku. */
+    suspend fun tapScreen(x: Int, y: Int): Result<String> {
+        val sx = x.coerceIn(0, 8192)
+        val sy = y.coerceIn(0, 8192)
+        return runCommand("input tap $sx $sy", timeoutSec = 6)
+    }
+
+    /** Executes a privileged swipe gesture via Shizuku. */
+    suspend fun swipeScreen(x1: Int, y1: Int, x2: Int, y2: Int, durationMs: Int = 260): Result<String> {
+        val d = durationMs.coerceIn(50, 2000)
+        return runCommand("input swipe $x1 $y1 $x2 $y2 $d", timeoutSec = 8)
+    }
+
+    /** Sends an Android keyevent (e.g., KEYCODE_HOME=3, KEYCODE_BACK=4) via Shizuku. */
+    suspend fun pressKeyEvent(keyCode: Int): Result<String> {
+        return runCommand("input keyevent $keyCode", timeoutSec = 6)
     }
 
     /**

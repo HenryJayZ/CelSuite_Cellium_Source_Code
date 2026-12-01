@@ -74,6 +74,7 @@ import androidx.compose.material.icons.rounded.Cameraswitch
 import androidx.compose.material.icons.rounded.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Keyboard
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Loop
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.MicOff
@@ -141,6 +142,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.henny.cellium.assistant.FloatingCelOverlayService
+import com.henny.cellium.assistant.WakeWordService
 import com.henny.cellium.avatar.AvatarLibrary
 import com.henny.cellium.avatar.DotMatrixAvatarCanvas
 import com.henny.cellium.avatar.ExpressionDirector
@@ -380,6 +382,7 @@ fun LiveModeScreen(
     val outroAnim = remember { Animatable(0f) }
     var isExiting by remember { mutableStateOf(false) }
     var pendingEndCall by remember { mutableStateOf(false) }
+    var pendingSwitchToFloating by remember { mutableStateOf(false) }
 
     // Immersive OLED Eye toggle
     var guiHidden by remember { mutableStateOf(false) }
@@ -426,9 +429,12 @@ fun LiveModeScreen(
     var failedPrompt by remember { mutableStateOf<String?>(null) }
     var failedBitmap by remember { mutableStateOf<Bitmap?>(null) }
 
-    // In-place Pickers
+    // In-place Pickers & Vault PIN Gate (#29)
     var showPersonaPicker by remember { mutableStateOf(false) }
     var showChatSwitcher by remember { mutableStateOf(false) }
+    var pendingLockedSessionId by remember { mutableStateOf<String?>(null) }
+    var lockedPinInput by remember { mutableStateOf("") }
+    var lockedPinError by remember { mutableStateOf(false) }
 
     val isSynthLive = prefs.liveTtsEngine == CelliumTtsEngine.ENGINE_SYNTH
 
@@ -481,6 +487,8 @@ fun LiveModeScreen(
         cloudSttJob = null
         viewModel.sttEngine.cancelRecording()
         runCatching { recognizer?.cancel() }
+        WakeWordService.markMicHolderActive(false)
+        WakeWordService.setPaused(context.applicationContext, false)
         if (phase == LivePhase.PREPARING_MIC || phase == LivePhase.LISTENING || phase == LivePhase.TRANSCRIBING) {
             phase = LivePhase.IDLE
             stageLabel = ""
@@ -581,6 +589,9 @@ fun LiveModeScreen(
             onEndCallRequested = {
                 scope.launch(Dispatchers.Main) { pendingEndCall = true }
             },
+            onSwitchToFloating = {
+                scope.launch(Dispatchers.Main) { pendingSwitchToFloating = true }
+            },
             onComplete = { finalReply ->
                 scope.launch(Dispatchers.Main) {
                     if (isExiting) return@launch
@@ -618,6 +629,30 @@ fun LiveModeScreen(
                                 phase = LivePhase.IDLE
                                 stageLabel = ""
                                 mouthOpenness = 0.05f
+                                if (pendingSwitchToFloating) {
+                                    pendingSwitchToFloating = false
+                                    delay(260L)
+                                    if (Settings.canDrawOverlays(context)) {
+                                        scope.launch { viewModel.prefsStore.updateFloatingMiniCel(true) }
+                                        FloatingCelOverlayService.start(
+                                            context = context.applicationContext,
+                                            autoListen = false,
+                                            enableHandsFree = true,
+                                            requestScreenVision = true,
+                                        )
+                                        triggerExit()
+                                    } else {
+                                        errorMsg = "Grant 'Display over other apps' so Cel can float over your screen!"
+                                        runCatching {
+                                            val intent = Intent(
+                                                Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                                Uri.parse("package:${context.packageName}"),
+                                            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                            context.startActivity(intent)
+                                        }
+                                    }
+                                    return@launch
+                                }
                                 if (pendingEndCall) {
                                     pendingEndCall = false
                                     delay(380L)
@@ -709,6 +744,8 @@ fun LiveModeScreen(
             viewModel.ttsEngine.stop()
             clearDeviceSpeechAccumulator()
             cloudSttJob?.cancel()
+            WakeWordService.markMicHolderActive(true)
+            WakeWordService.setPaused(context.applicationContext, true)
             phase = LivePhase.PREPARING_MIC
             stageLabel = "Starting mic..."
             mood = "listening"
@@ -719,12 +756,16 @@ fun LiveModeScreen(
             if (sttEngineId == CelliumSttEngine.ENGINE_DEVICE) {
                 val sr = recognizer
                 if (sr == null) {
+                    WakeWordService.markMicHolderActive(false)
+                    WakeWordService.setPaused(context.applicationContext, false)
                     phase = LivePhase.IDLE
                     stageLabel = ""
                     errorMsg = "Device speech recognition unavailable. Switch STT engine in Settings -> Voice."
                 } else {
                     runCatching { sr.startListening(buildDeviceSpeechIntent()) }
                         .onFailure {
+                            WakeWordService.markMicHolderActive(false)
+                            WakeWordService.setPaused(context.applicationContext, false)
                             phase = LivePhase.IDLE
                             stageLabel = ""
                             errorMsg = "Device speech recognition unavailable. Switch STT engine in Settings -> Voice."
@@ -734,6 +775,8 @@ fun LiveModeScreen(
                 val opt = CelliumSttEngine.ALL_ENGINES.firstOrNull { it.id == sttEngineId }
                 val apiKey = viewModel.resolveSttApiKey(sttEngineId)
                 if (opt?.requiresKey == true && apiKey.isBlank()) {
+                    WakeWordService.markMicHolderActive(false)
+                    WakeWordService.setPaused(context.applicationContext, false)
                     phase = LivePhase.IDLE
                     stageLabel = ""
                     errorMsg = "Missing API key for ${opt.label}. Add your key in Settings -> Voice & Audio."
@@ -747,6 +790,7 @@ fun LiveModeScreen(
                             preSpeechTimeoutMs = 60_000L,
                             silenceAutoStopMs = 2_400L,
                             manualStopOnly = false,
+                            keepListeningOnBlank = true,
                             onReadyForSpeech = {
                                 scope.launch(Dispatchers.Main) {
                                     phase = LivePhase.LISTENING
@@ -769,6 +813,8 @@ fun LiveModeScreen(
                                 viewModel.persistAutoSelectedSttModel(sttEngineId, picked)
                             },
                         )
+                        WakeWordService.markMicHolderActive(false)
+                        WakeWordService.setPaused(context.applicationContext, false)
                         if (!isExiting) {
                             res.onSuccess { txt ->
                                 handleSttTranscript(txt)
@@ -939,6 +985,8 @@ fun LiveModeScreen(
             viewModel.sttEngine.cancelRecording()
             viewModel.cancelLiveStream()
             runCatching { sr?.destroy() }
+            WakeWordService.markMicHolderActive(false)
+            WakeWordService.setPaused(context.applicationContext, false)
             viewModel.ttsEngine.stop()
             cameraController.release()
         }
@@ -1693,10 +1741,10 @@ fun LiveModeScreen(
         )
     }
 
-    // Quick In-Live Chat Switcher Dialog (#4s)
+    // Quick In-Live Chat Switcher Dialog (#4s & #29 Vault PIN gate)
     if (showChatSwitcher) {
         val availableChats = remember(uiState.sessions) {
-            uiState.sessions.filter { !it.isLocked && !it.isArena }
+            uiState.sessions.filter { !it.isArena }
                 .sortedByDescending { it.updatedAtMs }
                 .take(30)
         }
@@ -1746,33 +1794,54 @@ fun LiveModeScreen(
                                     .clip(RoundedCornerShape(10.dp))
                                     .background(if (isActive) visuals.primary.copy(alpha = 0.20f) else CelTerminalBg)
                                     .clickable {
-                                        showChatSwitcher = false
-                                        viewModel.selectSession(sess.id)
-                                        userTranscript = ""
-                                        celReply = ""
-                                        errorMsg = null
-                                        failedPrompt = null
-                                        failedBitmap = null
+                                        if (sess.isLocked) {
+                                            showChatSwitcher = false
+                                            pendingLockedSessionId = sess.id
+                                            lockedPinInput = ""
+                                            lockedPinError = false
+                                        } else {
+                                            showChatSwitcher = false
+                                            viewModel.selectSession(sess.id)
+                                            userTranscript = ""
+                                            celReply = ""
+                                            errorMsg = null
+                                            failedPrompt = null
+                                            failedBitmap = null
+                                        }
                                     }
                                     .padding(horizontal = 10.dp, vertical = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.SpaceBetween,
                             ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = sess.title.ifBlank { "Untitled Chat" },
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = CelTextPrimary,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                    Text(
-                                        text = "${sess.messageCount} msgs · ${sess.lastMessagePreview.ifBlank { "Empty" }}",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = CelTextSecondary,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
+                                Row(
+                                    modifier = Modifier.weight(1f),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                                ) {
+                                    if (sess.isLocked) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Lock,
+                                            contentDescription = "Locked",
+                                            tint = CelAmber,
+                                            modifier = Modifier.size(14.dp),
+                                        )
+                                    }
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = sess.title.ifBlank { "Untitled Chat" },
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = CelTextPrimary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        Text(
+                                            text = if (sess.isLocked) "Locked chat · PIN required" else "${sess.messageCount} msgs · ${sess.lastMessagePreview.ifBlank { "Empty" }}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = if (sess.isLocked) CelAmber.copy(alpha = 0.85f) else CelTextSecondary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
                                 }
                                 if (isActive) {
                                     Icon(Icons.Rounded.Check, contentDescription = null, tint = visuals.primary, modifier = Modifier.size(16.dp))
@@ -1785,6 +1854,86 @@ fun LiveModeScreen(
             confirmButton = {
                 TextButton(onClick = { showChatSwitcher = false }) {
                     Text("Close", color = CelLavender)
+                }
+            },
+        )
+    }
+
+    // Vault PIN verification dialog for opening locked chats inside Live Mode (#29)
+    val lockedTargetId = pendingLockedSessionId
+    if (lockedTargetId != null) {
+        AlertDialog(
+            onDismissRequest = {
+                pendingLockedSessionId = null
+                lockedPinInput = ""
+                lockedPinError = false
+            },
+            containerColor = Color(0xFF120E1D),
+            title = {
+                Text("Unlock Chat", color = CelTextPrimary, style = MaterialTheme.typography.titleMedium)
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = if (prefs.vaultPinHash.isBlank()) "Enter a new PIN to unlock this chat." else "Enter your Vault PIN to switch to this locked chat.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = CelTextSecondary,
+                    )
+                    OutlinedTextField(
+                        value = lockedPinInput,
+                        onValueChange = { next ->
+                            lockedPinInput = next.filter { it.isDigit() }.take(12)
+                            lockedPinError = false
+                        },
+                        singleLine = true,
+                        placeholder = { Text("Vault PIN", color = CelTextSecondary) },
+                        isError = lockedPinError,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    if (lockedPinError) {
+                        Text("Incorrect PIN.", style = MaterialTheme.typography.labelSmall, color = CelDangerRed)
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val ok = if (prefs.vaultPinHash.isBlank()) {
+                            if (lockedPinInput.length >= 4) {
+                                viewModel.setVaultPin(lockedPinInput)
+                                true
+                            } else false
+                        } else {
+                            viewModel.verifyVaultPin(lockedPinInput)
+                        }
+                        if (ok) {
+                            viewModel.selectSession(lockedTargetId)
+                            userTranscript = ""
+                            celReply = ""
+                            errorMsg = null
+                            failedPrompt = null
+                            failedBitmap = null
+                            pendingLockedSessionId = null
+                            lockedPinInput = ""
+                            lockedPinError = false
+                        } else {
+                            lockedPinError = true
+                        }
+                    },
+                ) {
+                    Text("Unlock", color = visuals.primary)
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        pendingLockedSessionId = null
+                        lockedPinInput = ""
+                        lockedPinError = false
+                    },
+                ) {
+                    Text("Cancel", color = CelTextSecondary)
                 }
             },
         )
@@ -1951,64 +2100,23 @@ private fun LiquidGlassCircleButton(
     iconSize: Dp,
     modifier: Modifier = Modifier,
 ) {
-    val fillBrush = remember(tint, active) {
-        if (active) {
-            Brush.verticalGradient(
-                listOf(
-                    Color.White.copy(alpha = 0.30f),
-                    tint.copy(alpha = 0.62f),
-                    tint.copy(alpha = 0.36f),
-                )
-            )
-        } else {
-            Brush.verticalGradient(
-                listOf(
-                    Color.White.copy(alpha = 0.16f),
-                    tint.copy(alpha = 0.18f),
-                    Color(0x99110D1E),
-                )
-            )
-        }
-    }
-    val rimBrush = remember(tint, active) {
-        Brush.verticalGradient(
-            listOf(
-                Color.White.copy(alpha = if (active) 0.72f else 0.48f),
-                tint.copy(alpha = if (active) 0.65f else 0.32f),
-                Color.White.copy(alpha = 0.14f),
-            )
-        )
-    }
+    // Modern flat & transparent circle button with crisp hairline border and subtle active tint
+    val bgColor = if (active) tint.copy(alpha = 0.14f) else Color.Transparent
+    val borderColor = if (active) tint.copy(alpha = 0.72f) else Color.White.copy(alpha = 0.24f)
+    val iconColor = if (active) tint.copy(alpha = 0.98f) else Color.White.copy(alpha = 0.88f)
     Box(
         modifier = modifier
             .size(size)
             .clip(CircleShape)
-            .background(fillBrush)
-            .border(1.35.dp, rimBrush, CircleShape)
+            .background(bgColor)
+            .border(1.dp, borderColor, CircleShape)
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
-        // Specular optical glass dome sheen along the top curve
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val w = this.size.width
-            val h = this.size.height
-            drawOval(
-                brush = Brush.verticalGradient(
-                    colors = listOf(
-                        Color.White.copy(alpha = if (active) 0.34f else 0.22f),
-                        Color.Transparent,
-                    ),
-                    startY = 0f,
-                    endY = h * 0.52f,
-                ),
-                topLeft = Offset(w * 0.14f, h * 0.05f),
-                size = Size(w * 0.72f, h * 0.44f),
-            )
-        }
         Icon(
             imageVector = icon,
             contentDescription = contentDescription,
-            tint = Color.White,
+            tint = iconColor,
             modifier = Modifier.size(iconSize),
         )
     }

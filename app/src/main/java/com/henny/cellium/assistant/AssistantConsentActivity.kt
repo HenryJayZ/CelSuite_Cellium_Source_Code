@@ -49,7 +49,7 @@ class AssistantConsentActivity : Activity() {
                 val fromEarpiece = action == Intent.ACTION_VOICE_COMMAND ||
                     action == ACTION_VOICE_SEARCH_HANDS_FREE ||
                     action == Intent.ACTION_SEARCH_LONG_PRESS
-                DevLogBuffer.add("INFO", "Assistant", "AssistantConsentActivity received $action")
+                DevLogBuffer.add("INFO", "Assistant", "AssistantConsentActivity received $action (earpiece=$fromEarpiece)")
                 val launchedNativeSession = CelliumVoiceInteractionService.requestShowSession(fromEarpiece)
                 if (!launchedNativeSession) {
                     val launchedFloating = if (Settings.canDrawOverlays(this)) {
@@ -58,7 +58,8 @@ class AssistantConsentActivity : Activity() {
                             true
                         }.getOrDefault(false)
                     } else false
-                    if (!launchedFloating) {
+                    // Never hijack foreground with MainActivity when summoned from Bluetooth earpiece
+                    if (!launchedFloating && !fromEarpiece) {
                         runCatching {
                             startActivity(
                                 Intent(this, MainActivity::class.java).apply {
@@ -73,10 +74,16 @@ class AssistantConsentActivity : Activity() {
                         }
                     }
                 }
-                finish()
+                finishSilently()
             }
-            else -> finish()
+            else -> finishSilently()
         }
+    }
+
+    private fun finishSilently() {
+        finish()
+        @Suppress("DEPRECATION")
+        overridePendingTransition(0, 0)
     }
 
     @Deprecated("Deprecated in Java")
