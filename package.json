@@ -1,0 +1,11 @@
+{
+  "name": "cellium-apk-hub",
+  "version": "2612.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "node server.mjs",
+    "start": "node server.mjs",
+    "build": "node -e \"console.log('Cellium Android release hub ready')\""
+  }
+}

@@ -17,7 +17,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         PromptTemplateEntity::class,
         ArtworkEntity::class,
     ],
-    version = 5,
+    version = 6,
     exportSchema = false,
 )
 abstract class CelliumDatabase : RoomDatabase() {
@@ -27,36 +27,74 @@ abstract class CelliumDatabase : RoomDatabase() {
         @Volatile
         private var INSTANCE: CelliumDatabase? = null
 
+        private fun hasColumn(db: SupportSQLiteDatabase, table: String, column: String): Boolean {
+            db.query("PRAGMA table_info(`$table`)").use { cursor ->
+                val nameIdx = cursor.getColumnIndex("name")
+                while (cursor.moveToNext()) {
+                    if (nameIdx >= 0 && cursor.getString(nameIdx).equals(column, ignoreCase = true)) {
+                        return true
+                    }
+                }
+            }
+            return false
+        }
+
+        private fun addColumnIfMissing(
+            db: SupportSQLiteDatabase,
+            table: String,
+            column: String,
+            definition: String,
+        ) {
+            if (!hasColumn(db, table, column)) {
+                db.execSQL("ALTER TABLE `$table` ADD COLUMN `$column` $definition")
+            }
+        }
+
+        private fun normalizeIndicesForV6(db: SupportSQLiteDatabase) {
+            // Remove legacy undeclared indices injected by older INDEX_CALLBACK.onOpen()
+            db.execSQL("DROP INDEX IF EXISTS `idx_sessions_updated`")
+            db.execSQL("DROP INDEX IF EXISTS `idx_messages_session_created`")
+            // Ensure Room-declared indices match CelliumEntities.kt exactly
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_sessions_updatedAtMs` ON `sessions` (`updatedAtMs`)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_messages_sessionId` ON `messages` (`sessionId`)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_messages_parentId` ON `messages` (`parentId`)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_messages_sessionId_createdAtMs` ON `messages` (`sessionId`, `createdAtMs`)")
+        }
+
         private val MIGRATION_2_3 = object : Migration(2, 3) {
             override fun migrate(db: SupportSQLiteDatabase) {
-                db.execSQL("ALTER TABLE providers ADD COLUMN usageCount INTEGER NOT NULL DEFAULT 0")
-                db.execSQL("ALTER TABLE messages ADD COLUMN isCompactSummary INTEGER NOT NULL DEFAULT 0")
+                addColumnIfMissing(db, "providers", "usageCount", "INTEGER NOT NULL DEFAULT 0")
+                addColumnIfMissing(db, "messages", "isCompactSummary", "INTEGER NOT NULL DEFAULT 0")
             }
         }
 
         private val MIGRATION_3_4 = object : Migration(3, 4) {
             override fun migrate(db: SupportSQLiteDatabase) {
-                db.execSQL("ALTER TABLE sessions ADD COLUMN isLocked INTEGER NOT NULL DEFAULT 0")
+                addColumnIfMissing(db, "sessions", "isLocked", "INTEGER NOT NULL DEFAULT 0")
             }
         }
 
         private val MIGRATION_4_5 = object : Migration(4, 5) {
             override fun migrate(db: SupportSQLiteDatabase) {
-                db.execSQL("ALTER TABLE providers ADD COLUMN supportedThinkingLevels TEXT NOT NULL DEFAULT ''")
-                db.execSQL("ALTER TABLE providers ADD COLUMN selectedThinkingLevel TEXT NOT NULL DEFAULT ''")
-                db.execSQL("ALTER TABLE sessions ADD COLUMN arenaParticipantsJson TEXT NOT NULL DEFAULT ''")
-                db.execSQL("ALTER TABLE messages ADD COLUMN preToolContent TEXT NOT NULL DEFAULT ''")
-                db.execSQL("ALTER TABLE messages ADD COLUMN toolPillsJson TEXT NOT NULL DEFAULT '[]'")
+                addColumnIfMissing(db, "providers", "supportedThinkingLevels", "TEXT NOT NULL DEFAULT ''")
+                addColumnIfMissing(db, "providers", "selectedThinkingLevel", "TEXT NOT NULL DEFAULT ''")
+                addColumnIfMissing(db, "sessions", "arenaParticipantsJson", "TEXT NOT NULL DEFAULT ''")
+                addColumnIfMissing(db, "messages", "preToolContent", "TEXT NOT NULL DEFAULT ''")
+                addColumnIfMissing(db, "messages", "toolPillsJson", "TEXT NOT NULL DEFAULT '[]'")
+                db.execSQL("DROP INDEX IF EXISTS `idx_sessions_updated`")
+                db.execSQL("DROP INDEX IF EXISTS `idx_messages_session_created`")
             }
         }
 
-        private val INDEX_CALLBACK = object : RoomDatabase.Callback() {
-            override fun onOpen(db: SupportSQLiteDatabase) {
-                super.onOpen(db)
-                runCatching {
-                    db.execSQL("CREATE INDEX IF NOT EXISTS idx_messages_session_created ON messages(sessionId, createdAtMs)")
-                    db.execSQL("CREATE INDEX IF NOT EXISTS idx_sessions_updated ON sessions(updatedAtMs DESC)")
-                }
+        private val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                // Idempotently ensure all v5 columns exist in case a user arrived from an intermediate build
+                addColumnIfMissing(db, "providers", "supportedThinkingLevels", "TEXT NOT NULL DEFAULT ''")
+                addColumnIfMissing(db, "providers", "selectedThinkingLevel", "TEXT NOT NULL DEFAULT ''")
+                addColumnIfMissing(db, "sessions", "arenaParticipantsJson", "TEXT NOT NULL DEFAULT ''")
+                addColumnIfMissing(db, "messages", "preToolContent", "TEXT NOT NULL DEFAULT ''")
+                addColumnIfMissing(db, "messages", "toolPillsJson", "TEXT NOT NULL DEFAULT '[]'")
+                normalizeIndicesForV6(db)
             }
         }
 
@@ -66,8 +104,7 @@ abstract class CelliumDatabase : RoomDatabase() {
                     context.applicationContext,
                     CelliumDatabase::class.java,
                     "cel_cellium_local.db",
-                ).addMigrations(MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
-                    .addCallback(INDEX_CALLBACK)
+                ).addMigrations(MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
                     .fallbackToDestructiveMigration(dropAllTables = true)
                     .build()
                     .also { INSTANCE = it }

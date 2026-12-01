@@ -1,6 +1,6 @@
-Cel.Cellium-v2612.1.0-release.apk
-versionName=v2612.1.0
-versionCode=12
+Cel.Cellium-v2612.1.1-release.apk
+versionName=v2612.1.1
+versionCode=13
 applicationId=CelSuite.HenryJayz.Cellium
-sizeBytes=32314375
-sha256=bb96c620cd0ba41ca4baab42d35360167c08d72659f8495f62626d08f429c15e
+sizeBytes=32313995
+sha256=50f944911e2a11d0fc0577283f80c12388dc974b9fc6e121e1f793e911c321bc

@@ -25,7 +25,12 @@ data class ProviderProfileEntity(
     val updatedAtMs: Long = System.currentTimeMillis(),
 )
 
-@Entity(tableName = "sessions")
+@Entity(
+    tableName = "sessions",
+    indices = [
+        Index(value = ["updatedAtMs"]),
+    ],
+)
 data class SessionEntity(
     @PrimaryKey val id: String,
     val title: String,
@@ -56,6 +61,7 @@ data class SessionEntity(
     indices = [
         Index(value = ["sessionId"]),
         Index(value = ["parentId"]),
+        Index(value = ["sessionId", "createdAtMs"]),
     ],
 )
 data class MessageEntity(
