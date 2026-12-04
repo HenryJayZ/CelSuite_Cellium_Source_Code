@@ -29,8 +29,8 @@
 
 # Preserve Shizuku AIDL & UserService
 -keep class rikka.shizuku.** { *; }
--keep class com.henny.cellium.shizuku.** { *; }
--keep interface com.henny.cellium.shizuku.** { *; }
+-keep class CelSuite.HenryJayz.Cellium.shizuku.** { *; }
+-keep interface CelSuite.HenryJayz.Cellium.shizuku.** { *; }
 -dontwarn rikka.shizuku.**
 
 # Preserve Kotlinx Serialization & Backup/Data models
@@ -42,14 +42,14 @@
 -keepclasseswithmembers class kotlinx.serialization.json.** {
     kotlinx.serialization.KSerializer serializer(...);
 }
--keep,includedescriptorclasses class com.henny.cellium.**$$serializer { *; }
--keepclassmembers class com.henny.cellium.** {
+-keep,includedescriptorclasses class CelSuite.HenryJayz.Cellium.**$$serializer { *; }
+-keepclassmembers class CelSuite.HenryJayz.Cellium.** {
     *** Companion;
 }
--keepclasseswithmembers class com.henny.cellium.** {
+-keepclasseswithmembers class CelSuite.HenryJayz.Cellium.** {
     kotlinx.serialization.KSerializer serializer(...);
 }
--keep class com.henny.cellium.data.** { *; }
+-keep class CelSuite.HenryJayz.Cellium.data.** { *; }
 
 # Preserve Jetpack CredentialManager & Google Sign-In
 -keep class androidx.credentials.** { *; }
@@ -60,7 +60,7 @@
 -dontwarn com.google.android.libraries.identity.googleid.**
 
 # Preserve Default Digital Assistant, VoiceInteractionSession & Overlay Services
--keep class com.henny.cellium.assistant.** { *; }
+-keep class CelSuite.HenryJayz.Cellium.assistant.** { *; }
 -keep class * extends android.service.voice.VoiceInteractionService { *; }
 -keep class * extends android.service.voice.VoiceInteractionSessionService { *; }
 -keep class * extends android.service.voice.VoiceInteractionSession { *; }

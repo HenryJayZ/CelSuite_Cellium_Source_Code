@@ -7,15 +7,15 @@ plugins {
 }
 
 android {
-    namespace = "com.henny.cellium"
+    namespace = "CelSuite.HenryJayz.Cellium"
     compileSdk = 36
 
     defaultConfig {
         applicationId = "CelSuite.HenryJayz.Cellium"
         minSdk = 26
         targetSdk = 36
-        versionCode = 13
-        versionName = "v2612.1.1"
+        versionCode = 14
+        versionName = "v2612.3.0"
 
         ndk {
             abiFilters += listOf("arm64-v8a")

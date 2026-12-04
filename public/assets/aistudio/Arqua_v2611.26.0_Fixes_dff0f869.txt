@@ -1,0 +1,54 @@
+1. The icon .png is not transparent, I'm seeing blapk on the corners, and make it in a way Home launchers like nova launchers know how to do weird stuff with it (search the web), cuz right now Nova Launcher sees it as a legacy Icon so refuses to resize or do anything to it.
+
+2. The lyrics highlight is not fluid, as it's filling up, it can just skip from 40% to 100% filled, then when going to the next song it would skip 0% to 100% leaving no chance for the white to show...
+
+3. The Pill at the bottom (the one with home, settings and equilizer) is showing ontop of the floating pill (the one with the song), make it so that it joins with the home bar so nothing overlaps anyone... It should be a fluid fun animation so when I leave the player to equilizer, I see the quick merge animation to become one pill
+
+4. The limit button is too merciless when I increase the volume pass 4, like I'm increasing the volume CUZ the limiter is making it too quiet, so let the limit button know when the user is increasing the volume so it makes the limit threshold smaller... cuz even 200+ db and limit drags it down to 12db ...
+4b. Isn't there a way to make the audio sound so smooth? even on very high volume?, deep search the web for genius methods 
+
+5. The Classic Modern theme is still looking like the rest of the themes, can't you impress everyone with an extremely cool theme that rivals top music players?, also rename it to "True Modern" to show you how cool this theme must be from the rest 🙏 (make the default theme, but on the setup screen, they can pick the theme they want)
+
+6. The preset songs, when I click on it, It takes me to a demo folder, making it "unreadable" since it's in the data folder, so make it so clicking any of the inbuilt song takes you straight to the playlist instead of the folder
+
+7. I heard there was a cool way for Android to allow music players so when they lock their phone screen, then open their phone to check the time, the music player would merge like a widget or something and be fullscreen and Idk it just looks so cool!, Instead of a boring notification... I heard ArchiveTune does this tho
+
+8. There are cases where the cover art is white making the lyrics to draw white water on white background making it look like the lyrics aren't animated, so gray background will fix this right?
+
+9. Pressing the 3 dots in the lyrics place at the bottom right makes the app crash 😳
+
+10. Add back the monitor for what key is pressed on the earpiece/airpod, cuz now I plugged wired Earpiece and it doesn't work 🥺 (also make it work I guess)
+
+11. I noticed some songs unlike themselves 🤔 
+
+12. When playing songs on reversed, it's so buggy, Like sometimes it would play just 4 seconds and go to the next song, and when I try to seek, it goes to the next song instead 😭 
+
+13. Pressing next no longer feels instant, Research how to do it so clicking next song takes 0.01 millisecond 😭🙏 
+
+14. When I click a lyric  to skip to the part of the song that has that line of lyric...Let it play 1 second before the lyrics instead of playing exactly where the specific lyric start... E.g if "I loved her" starts by 0:20, when I click the lyric, it should start playing from  0:19
+
+15. The logs are so useless, so as a song went to the next song it only played the first one second and then immediately stopped, it was just on a spinning cycle forever, even when I spammed the stuck play button, But when I press the next song, it would work, but it would as usual only play the first one second and just get stuck.... just look at these useless logs 😵‍💫👇 
+"""
+=== CelSuite · Cel.Arqua v26 Diagnostics Log ===
+Filter: All | Entries: 7
+-------------------------------------------------------
+[13:49:44.575] [Keys/BT/INFO] AudioRoute: Route changed -> JS59 (Bluetooth Audio)
+[13:49:44.576] [System/INFO] AppInit: CelSuite · Cel.Arqua v26 initialized (SDK 33)
+[13:49:44.856] [Keys/BT/INFO] DualBT: Refreshed outputs: total=2, bt=1, leAuracast=false
+[13:49:45.474] [System/INFO] MilkVis: Loaded 262 visualizer presets (builtIn=11, apk=251, paDir=0, user=0)
+[13:52:55.539] [Audio/DSP/INFO] AutoSkipOutro: Skipped quiet outro (1052ms left) -> "Its Alright - song_4"
+[13:53:03.761] [Keys/BT/INFO] MediaSession: Captured KEYCODE_MEDIA_PAUSE (DOWN) -> AirPods single-tap sends Play/Pause
+[13:53:04.162] [Keys/BT/INFO] KeyBind: Fired PLAY_PAUSE via MEDIA_PLAY_PAUSE (Click 1x)
+"""
+
+
+
+
+
+
+
+
+
+
+
+

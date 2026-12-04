@@ -4,7 +4,7 @@ import path from 'node:path';
 
 const ROOT = process.cwd();
 const APK_DIR = path.join(ROOT, 'apk');
-const PORT = Number(process.env.PORT || 3000);
+const PORT = 3000;
 
 function readLatestRelease() {
   const metaPath = path.join(APK_DIR, 'LATEST_RELEASE.txt');

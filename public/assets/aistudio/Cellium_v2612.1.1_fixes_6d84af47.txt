@@ -1,0 +1,45 @@
+1. when it's done searching the web, it should say "Searched"like past tense
+2. Why can't it search the web perfectly, what search engine is it using that it's giving stale results 👀, it can't search the latest news?... cuz that's the latest news about Argon...
+3. I want it to be able to ask [CelQuestion] blocks so I can check a checklist of multiple questions, so code it perfectly and she can summon it anytime she wants, let it be exactly like OpenCode or Google Antigravity method of how the agent asks questions, and the todo list can be as long as they want, with scroll incase, but the main border covers max half the screen with the scroll bar
+
+4. isn't it weird that the thinking is on but the app doesn't catch the server for the actual thinking stream from the AI?, Cuz I can remember Gemini flash lite can think, and no it's not forced <think> blocks, its actual official thinking from Google® servers themselves, So Cellium is missing a specific way to grab the actual thinking 🤔, Search the web to see official api docs or something...
+
+5. Is there a way for the app to see its own internal logs and always like save it to the you know log file like in the data folder or something I don't know like so when the app crashes, I don't have to run this Test_App script to know why when I can open the app and copy the previous logs (put it in the about section)
+
+6. When I turn off my Internet, the app should be smart to know it's off so it should wait until network is back no matter how long it will take (the stop button is there Atleast), so it would say "Offline, sending later", and when a chat has replied but the user wasn't there, the chat would have a blue 🔵 dot, but if it's still sending, red 🔴 dot... and if it was a task pending approval it's Purple 🟣 
+
+7.  In Assistant Pop-up, when I click the "><" minimize, it minimizes YES , but, It is still taking over the screen so I can't tap other apps, so it is acting exactly like a glass window, I can see through it but not interact with anything behind it... and when I closed it and held my home button again, I think it crashed cuz It never came up again, forcing me to "force stop" Cellium in Android settings 😭, fix all these!
+
+8. so in the assistant popup I noticed that if I didn't touch anything like if I did my command with just The Voice, after it's done it doesn't turn back on the mic to see if I want anything because that was hands-free I just did I think you know touch the keyboard so the app should know im hands-free
+
+9. When I'm in the app somewhere e.g Settings, and I hold the home button, it should take me to live mode
+
+10. if the user is using an api model e.g Gemini or whatever and not local LLM, if it's a new chat, Let the AI type the name of the chat only once at the top as something like "chat_name: _ "... But same thing with "mood:", remove it when it types... also in settings if the user picks background AI to do it, then no need...
+
+11. saying "Okay Cel" still doesn't work, even when I max the sensitivity or lower it to the minimum 😭, What does it take to make this work, Also I noticed that hiding the green mic 🎤 makes it impossible to tell when other apps are using my mic... 😔 Gemini is this really impossible?, Is it that Google Kept it a secret how they do their perfectly working "okay google" with zero battery drain 😔 
+
+12. I was thinking that Cel can wake up from her sleep, of course, maybe if I call on my phone or unlock the phone when she's really sleeping or maybe after some time, because you know, she can't just sleep forever. Maybe she just wake up and continue interacting with me again by randomly taking screenshots of my screen, blah blah blah.
+
+13. There was something that I wanted to say. You know the speaker button? It seems like in the normal chat, when I click the speaker button, nothing happens. I felt like I didn't click it, so I kept spamming it. That is not good. The bot should execute that, do something in the background, and tell you when it's done. I don't know, it just changed to different SVG icons. And I even noticed that the buttons there are very small and very very small to click and they mostly don't say they have to scan the barcode or anything that the button has been pressed.
+
+14. So, you know the feature we added that if the user did not sync their voice but they picked an actual text-to-speech engine, and if they enter live mode and they click the hide icon, you know the feature where it will hide everything, right? But if they pick sync, it will hide everything but the chat at the bottom so that they can still type. So now, I want it to be like this: when you tap the screen, instead of just the hide button to show for a second, it should be both the hide button and the keyboard button, in case you are tired of talking and you are lazy to enter settings to change the option to sync, so you can just quickly type in your keyboard for now. And yes, it will disable voice temporarily. Like after you now send the message with the keyboard, the voice will enable back because it could be a one-time use of the keyboard.
+
+15. All right, this is going to be very, very complex to add. I want you to add two things. Number one, in Pogo, to enable fallback models in case the user wants their AI to be as fast as possible. So if an AI hits a rate limit or anything like that, it should fall back to the second model that they put in their list. And the second thing I want you to add is the ability to add multiple keys for a single provider. For instance, for Google keys, I can add like two keys or three keys, like any amount, so that in case there's a rate limit on that model, it will switch to the second key for 1 minute until the time for the first key is up or second key is up so that it responds as fast as possible and third and vice versa 
+
+16. 
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
