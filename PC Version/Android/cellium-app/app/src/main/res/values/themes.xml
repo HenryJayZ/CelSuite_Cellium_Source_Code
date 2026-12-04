@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.Cellium" parent="Theme.Material3.Dark.NoActionBar">
+        <item name="colorPrimary">@color/cel_accent</item>
+        <item name="colorOnPrimary">@color/cel_on_accent</item>
+        <item name="colorSecondary">@color/cel_accent_deep</item>
+        <item name="colorSurface">@color/cel_surface</item>
+        <item name="colorOnSurface">@color/cel_text</item>
+        <item name="android:windowBackground">@color/cel_bg</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="materialButtonStyle">@style/Widget.Cellium.Button</item>
+        <item name="materialCardViewStyle">@style/Widget.Cellium.Card</item>
+    </style>
+</resources>

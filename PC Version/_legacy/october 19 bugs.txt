@@ -1,0 +1,86 @@
+1. notification said "o tokens in 0.0 sec" hmm, inspect
+2. in the persona tab in the settings... make the default width about 5 lines, and max width to be showing 10 lines when mouse hover, cuz it's hard to see the persona when it's all squeezed...
+3. the "1st time setup" button is above the "back to chat" button... put it as a button in dev logs
+4. the queued messages didn't send when Cel finished typing...
+5. when I went to avatar studio, I saw "Female original" selected which is good, but the preview on the right showed the "Detailed female", long story short, I had to switch back and forth for me to get the female original so it seems the app doesn't know what it has selected?
+6. Similar to number 1 and in addition "thinking time" is never accurate especially for local models... now the Analytics page is no longer working, it is no more saving anything I do with the model
+7. The blink button seems to not work in model hub hmm..
+8. tiny visual change, move the GUI for "banned models" to the bottom of "available models", cuz they are banned, I dont want to see them unless I scroll all the way down...
+9. Improve the "Ambient Particles" overall.
+10. Her face is too close to the screen reduce the size by 25%, so in avatar hub, Make it so the scale the user picked there is what would approximately appear in both pet and live mode...
+11. disable blinking in the Home Circle face (the new chat where if you click the face it cycles kaomojis), disable blinking and just make it a seperate texture, we have to figure more ways to make that bubble feel alive...
+12. THE LIVE MODE THE MODEL KEEPS TYPING "Mood: Crazy" or whatever it wants!!!!, it is only forbidden to type a mood from the list of moods available!, cuz if it keeps this up, it would have the same face forever!!... 
+13. I am seeing 2 duplicate of Cel's bubbles on the right [Image]
+14. the floating animation typing notification toast thingy... so when it pops up, and another one pops up, I want it to be if the one below it has gone down, then the one on the top just glides smoothly down until it fades itself away too, this is to not have a mess of 6+ toast notifications covering my screen when there is space below it...
+15a. first, when I edit a message with any attatchment, the attatchment should attatch to the editing so incase I want the attatchment to still send again with my edited message...
+15b. when you edit a message with a "pasted snipped 173 lines",then you paste again a new snippet e.g 174 lines, then you click "save and send", the snippet would send but, visual bug is to the User the snippet is both in the sent bubble to Cel, and in the chat box at the bottom still floating there waiting for the user to click "x" on it since it already sent.
+16. when I send a normal code to Cel, the spaces in my message gets deleted because it thinks I accidentally spammed space but no it's indentation... so make my chat support indentation too
+17. add a "Coding" Mode, So in a new chat, Normally it's on Chat mode, but when you pick "Switch to Coding Mode" (it would change to "Switch back to Chat Mode"), when in coding mode, it would not apply any persona or any memory or anything, it would strip down everything sent to Cel to the bare minimum... It's only goal is to output code... so instead of saying nonsense noise like:
+"""🚫
+Here is your full code just for you:
+```python
+print("Hello World") #Prints Hello world because print belongs to python 
+```
+That sais Hello world when you run the python file, feel free to change the string to your desired choice User... let me know if you need anything else
+"""🚫
+
+instead it would output this:
+"""✅️
+```python
+print("Hello World")
+```
+Change "Hello World" to desired string.
+""" ✅️
+This is code mode, very short and concise.
+
+18. [Image] it seems the agent mode doesn't show me commands ran in it's beautiful manner and everything is stuck in one bubble, let a bubble end once the AI has stopped responding and has sent a tool so the bubbles would look seperate and neat and not compact and like a mess like this:
+"""
+<think> Alright, let's run that command in Henry's directory...
+
+TOOLWhoops, looks like Henry's shell Exec command was a bit too eager there! 🤦‍♂️ The argument should've been wrapped in a dictionary with the key "commands" or simply as a list of strings under that key. Let me correct that for you real quick.
+
+TOOLSweet, the ls command worked like a charm! 👌 Henry gets to see all the files in his /etcetera- directory, neatly organized with sizes and dates. Looks like he's got a mix of assets, GD scripts, and project files there. 📁 Now, what's next on the agenda? 🤔
+"""
+
+
+
+18. Rename "off" in thinking mode to "Default"
+19. I turned off thinking, then I enabled agent mode, so what hidden instructions is it being fed for the model to act dumb like this:
+"""
+think:
+"Let's get this coding party started, Henry! We're going to whip up some GD fun in no time. First off, I checked the ls -lh for our folder... and found that precious player.gd script waiting for us in there!"
+
+TOOLmood: excited
+think:
+"I've checked the folder, and we got a wild bunch of GD files here! There's even a delightful Cel Imagine.png file for your enjoyment. Let's dive into our precious player.gd script while we're at it!"
+
+TOOL
+"""
+
+
+
+
+
+what is this spam?:
+nter; did you forget to destroy it or call QPainter::end() on it?
+QBackingStore::endPaint() called with active painter; did you forget to destroy it or call QPainter::end() on it?
+QBackingStore::endPaint() called with active painter; did you forget to destroy it or call QPainter::end() on it?
+QBackingStore::endPaint() called with active painter; did you forget to destroy it or call QPainter::end() on it?
+QBackingStore::endPaint() called with active painter; did you forget to destroy it or call QPainter::end() on it?
+QBackingStore::endPaint() called with active painter; did you forget to destroy it or call QPainter::end() on it?
+QBackingStore::endPaint() called with active painter; did you forget to destroy it or call QPainter::end() on it?
+QBackingStore::endPaint() called with active painter; did you forget to destroy it or call QPainter::end() on it?
+QBackingStore::endPaint() called with active painter; did you forget to destroy it or call QPainter::end() on it?
+QBackingStore::endPaint() called with active painter; did you forget to destroy it or call QPainter::end() on it?
+QBackingStore::endPaint() called with active painter; did you forget to destroy it or call QPainter::end() on it?
+QBackingStore::endPaint() called with active painter; did you forget to destroy it or call QPainter::end() on it?
+QBackingStore::endPaint() called with active painter; did you forget to destroy it or call QPainter::end() on it?
+QBackingStore::endPaint() called with active painter; did you forget to destroy it or call QPainter::end() on it?
+QBackingStore::endPaint() called with active painter; did you forget to destroy it or call QPainter::end() on it?
+QBackingStore::endPaint() called with active painter; did you forget to destroy it or call QPainter::end() on it?
+QBackingStore::endPaint() called with active painter; did you forget to destroy it or call QPainter::end() on it?
+QBackingStore::endPaint() called with active painter; did you forget to destroy it or call QPainter::end() on it?
+QBackingStore::endPaint() called with active painter; did you forget to destroy it or call QPainter::end() on it?
+QBackingStore::endPaint() called with active painter; did you forget to destroy it or call QPainter::end() on it?
+QBackingStore::endPaint() called with active painter; did you forget to destroy it or call QPainter::end() on it?
+QBackingStore::endPaint() called with active painter; did you forget to destroy it or call QPainter

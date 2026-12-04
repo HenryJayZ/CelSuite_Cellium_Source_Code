@@ -1,0 +1,12 @@
+1a. Let the offline model have the exact MB/GB size next to them in the file name e.g "📂 Offline: gemma-3-1b-it-abliterated.i1-Q4_K_M.gguf 806.1MB"
+1b. let the user have two options in settings, one is to turn off "Show MB/GB size of offline Model?" which is at default on!, the second option is "Show 'Offline' for offline models?" which is automatically off (yes turn mine off right now), so all you will see is something like "📂 gemma-3-1b-it-abliterated.i1-Q4_K_M.gguf 806.1MB"
+1c. also make all of these smooth Toggles, not checkboxes... and also add another one for "Put Model Size at the beginning" so it looks like: "📂 806.1MB gemma-3-1b-it-abliterated.i1-Q4_K_M.gguf"
+
+2a. in this image, the box needs to always dynamically expand to the loading text cuz now I cant see the amount of tokens that is actually being loaded...
+2b. also do a check to see if the loading tokens is actually accurate, and also you see in the main app, above the "Free RAM" button, make it so the tokens down there must show total tokens used since app launch
+2c. in the info tags, make sure that the app is able to trully check what a model can support so it doesnt default to "text" for every model lol... Search the web for the best way to do it... also in the info tags, add a new tag called 'Total tokens in this chat:' and you already know how to code it so it works...
+
+
+3. Optimization time, When I open "info" tag, the emoji panel, settings, even recent chats... the app is not snappy and it's laggy, Time to optimize (please don't break anything)
+
+4. 

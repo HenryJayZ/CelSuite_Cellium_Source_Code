@@ -1,0 +1,9 @@
+{
+  "appId": "HenryJayZ.CelSuite.Cellium",
+  "appName": "Cellium",
+  "webDir": "dist",
+  "bundledWebRuntime": false,
+  "server": {
+    "androidScheme": "https"
+  }
+}

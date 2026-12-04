@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="cel_bg">#0B0616</color>
+    <color name="cel_panel">#17102B</color>
+    <color name="cel_surface">#1A1230</color>
+    <color name="cel_surface_high">#241743</color>
+    <color name="cel_input">#141024</color>
+    <color name="cel_accent">#C084FC</color>
+    <color name="cel_accent_deep">#9333EA</color>
+    <color name="cel_accent_bright">#A855F7</color>
+    <color name="cel_on_accent">#1A0B2E</color>
+    <color name="cel_text">#F4F1FF</color>
+    <color name="cel_text_dim">#B9A8E0</color>
+    <color name="cel_user_bubble">#3A2358</color>
+    <color name="cel_cel_bubble">#1D1333</color>
+    <color name="cel_good">#6EE7B7</color>
+    <color name="cel_warn">#FBBF24</color>
+    <color name="cel_bad">#F87171</color>
+    <color name="cel_error_bg">#3A1420</color>
+    <color name="cel_blush">#FF69B4</color>
+    <color name="cel_stroke">#2A1E4D</color>
+    <color name="cel_ripple">#40FFFFFF</color>
+</resources>

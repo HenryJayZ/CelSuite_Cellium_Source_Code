@@ -1,0 +1,79 @@
+# ─── opcode: Cellium Android night-shift ───
+# Reuses Cellium desktop .gitignore (secrets, logs, zips) + Android additions.
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# ─── SECRETS & USER DATA (NEVER COMMIT) ───
+cerebrium_settings.json
+cerebrium_sessions.json
+cerebrium_presets.json
+cerebrium_memory_presets.json
+*.settings.json
+keystore.properties
+*.jks
+*.keystore
+secrets.json
+.env
+.env.*
+id_rsa
+id_ed25519
+
+# ─── Logs & diagnostics ───
+*.log
+logs/
+debug.log
+
+# ─── Build & packaging artifacts ───
+build/
+dist/
+*.build/
+*.dist/
+*.onefile-build/
+*.bin
+*.apk
+*.aab
+*.ipa
+.buildozer/
+*.so
+*.dylib
+release/
+bin/
+
+# ─── Gradle / Android local ───
+.gradle/
+local.properties
+captures/
+.externalNativeBuild/
+.cxx/
+*.hprof
+
+# ─── Local env / venv ───
+.venv/
+venv/
+env/
+ENV/
+__pypackages__/
+
+# ─── IDE / editor ───
+.vscode/
+.idea/
+*.iml
+*.sublime-project
+*.sublime-workspace
+*.swp
+*.swo
+*~
+
+# ─── OS cruft ───
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# ─── Zips & temp shots ───
+*.zip
+*.tmp
+*.temp

@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Cellium</string>
+    <string name="app_id">HenryJayZ.CelSuite.Cellium</string>
+    <string name="app_version">2610.12.3</string>
+    <string name="hint_message">Message Cellium…</string>
+    <string name="assistant_label">Cellium voice assistant</string>
+</resources>

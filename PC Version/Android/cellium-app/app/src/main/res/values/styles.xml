@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 2026 design language: pill buttons, no ALL-CAPS, tonal cards. -->
+    <style name="Widget.Cellium.Button" parent="Widget.Material3.Button">
+        <item name="backgroundTint">@color/cel_accent_deep</item>
+        <item name="android:textColor">@color/cel_text</item>
+        <item name="android:textAllCaps">false</item>
+        <item name="android:textSize">14sp</item>
+        <item name="cornerRadius">24dp</item>
+        <item name="android:minHeight">48dp</item>
+    </style>
+
+    <style name="Widget.Cellium.Button.Secondary" parent="Widget.Material3.Button.OutlinedButton">
+        <item name="strokeColor">@color/cel_accent</item>
+        <item name="strokeWidth">1dp</item>
+        <item name="android:textColor">@color/cel_accent</item>
+        <item name="android:textAllCaps">false</item>
+        <item name="android:textSize">14sp</item>
+        <item name="cornerRadius">24dp</item>
+        <item name="android:minHeight">48dp</item>
+    </style>
+
+    <style name="Widget.Cellium.Button.Danger" parent="Widget.Material3.Button">
+        <item name="backgroundTint">@color/cel_error_bg</item>
+        <item name="android:textColor">@color/cel_bad</item>
+        <item name="android:textAllCaps">false</item>
+        <item name="android:textSize">14sp</item>
+        <item name="cornerRadius">24dp</item>
+        <item name="android:minHeight">48dp</item>
+    </style>
+
+    <style name="Widget.Cellium.Card" parent="Widget.Material3.CardView.Elevated">
+        <item name="cardBackgroundColor">@color/cel_surface</item>
+        <item name="cardCornerRadius">16dp</item>
+        <item name="strokeColor">@color/cel_stroke</item>
+        <item name="strokeWidth">1dp</item>
+    </style>
+
+    <style name="TextAppearance.Cellium.Headline" parent="TextAppearance.Material3.HeadlineSmall">
+        <item name="android:textColor">@color/cel_accent</item>
+        <item name="android:textStyle">bold</item>
+    </style>
+
+    <style name="TextAppearance.Cellium.Title" parent="TextAppearance.Material3.TitleMedium">
+        <item name="android:textColor">@color/cel_text</item>
+        <item name="android:textStyle">bold</item>
+    </style>
+
+    <style name="TextAppearance.Cellium.Label" parent="TextAppearance.Material3.LabelMedium">
+        <item name="android:textColor">@color/cel_text_dim</item>
+    </style>
+</resources>

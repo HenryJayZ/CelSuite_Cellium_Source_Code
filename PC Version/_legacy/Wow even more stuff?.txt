@@ -1,0 +1,7 @@
+Mobile app:
+1. I want hands free live mode possible just like the PC version
+2. from the PySide6 PC app, scan every pixel and add all missing features into the mobile app very perfectly...
+3. there is no memory in live mode on mobile, lol meaning pet mode also has no memory....
+4. Offline models... do I need to explain more than this tho?
+5. when I am editing my message, let there be 2, "edit and save" and "edit and send"
+6. do not automatically pin branched chats (even on PC version too)

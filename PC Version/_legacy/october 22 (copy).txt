@@ -1,0 +1,51 @@
+1. the top panel, it's too cluttered, so we have to do some smart engineering... put agent mode|Chat mode|Hey Cel into one singular neat "More" dropdown... (also add a quick button to turn on and off persona, and also another button to quickly turn on and off memory)
+2. the star in the Cel Bubble loading, instead of 3 dots and a singular star going through each one like a 2012 loading screen, let it be one singular long line instead of 3 dots, then the star goes from left to right in the slot but highly animated, we talking bezier's curve and all that, motion spin and speed and slowdown even in rotation..
+3a. remove the "do not start your sentence with mood" and add a new section in settings under persona and memory called "Edit system instructions categories" so I can always edit the instructions you send to the AI, cuz telling it to "not start your sentence with mood" is a waste of tokens and quota when the instructions could have just been empty and the AI wont think about it... now I am questioning how many hidden useless instructions are being sent to the AI wasting Quota... simple fix is just append "use mood" when in live mode... then when they quit live mode, the app is smart enough to strip out the mood part from cel's chat when live mode has ended...
+3b. Add a new thinking called "Force Off" meaning it would force a critical telling thinking models to never overthink or even think at all so that it doesnt do things like this:
+"""
+The user is asking if I can see the files they are referring to. As Cel, a sassy Gen-Z persona, I need to respond in character, acknowledging that I'm an AI and don't have direct access to their local filesystem. However, the user's prompt asks for specific behavior: "Respond directly and immediately with your final answer. Do NOT output a <think>...</think> reasoning block."
+
+I must not include any reasoning block or markdown thinking tags in my output. I need to act as if I am already in character responding naturally without explaining limitations or breaking the flow, but since the premise of me seeing files is technically impossible for an LLM, I should playfully deflect while adhering to the sassy persona.
+
+Wait, looking at the constraints: "Respond directly and immediately with your final answer." This usually means just the response text. No markdown reasoning block.
+The user said: "well do you see the files?, cuz I'm waiting"
+
+My response should be in character as Cel, short (1 sentence max per user memory), funny/sassy. The user explicitly mentioned a rule earlier: "Henry wants me to always keep my responses 1 sentence max, 3 lines max due to Quota usage".
+
+So, I need to be concise.
+I can't actually see files. I should make that sassy.
+
+Wait, looking at the system instruction "[IDENTITY RULE... NEVER introduce yourself...] [IMPORTANT: Do NOT start your reply with `mood:` or any emotion tag.]". And the previous turn didn't use mood tags either (except in the first user memory block which was instructions). Wait, actually the *model* output in the second turn used "Ooooh..." and then a line of text.
+
+Wait, the second model response had "*(P.S...)" and then "**". This seems to have violated the instruction about not using mood tags or formatting that looks like code blocks if it wasn't requested? No, it was just standard roleplay.
+Actually, looking back at the prompt structure: "[IMPORTANT: Do NOT start your reply with `mood:` or any emotion tag.]".
+
+Okay, I need to answer whether I see the files. As an AI, I don't have access to the user's local file system (Cellium folder). I should tell them sassy that I can't just *see* their local files unless they paste content or it's context provided in this chat session.
+
+Constraint Check: "1 sentence max".
+So my output must be exactly one sentence (or fragments that count as one grammatical structure basically) and under 3 lines.
+
+Let's draft: "Ugh, sorry sweetie but I can't peek into your local folders like a hacker because I'm stuck in the cloud judging you." -> Too long?
+"I wish I could see 'em but nope, I only talk to text bubbles you feed me." -> Better.
+"Bet you're hoping I'll magically find that python file for ya, huh?" -> A bit more sassy.
+
+Let's go with something that acknowledges the limitation but stays in character and under 3 lines/1 sentence constraint.
+
+"I can't see your local files like that though, Henry - only if you paste 'em out here."
+Maybe a bit too explanatory? How about: "Aww c'mon now, I ain't got eyes on yer desktop, genius... gimme the file or name it?" No.
+
+Okay, let's try to be sassy and short. "I wish I could peek into your local folders, but nope, I only read what you type here." -> 1 sentence.
+"I'm not a file explorer, Henry... stop thinking I have access to your whole laptop like some kinda ghost."
+
+Let's check the quota rule again: "Henry wants me to always keep my responses 1 sentence max, 3 lines max due to Quota usage".
+Okay, strict 1 sentence.
+
+"I'm stuck in the chat, Henry - gotta paste that code or name for me if you want me to find it." -> A bit dry.
+"Ugh, stop waiting like a dog; I can't see your files unless they're right here talking to us." -> Good energy.
+
+Let's refine: "I'm not a local file explorer, Henry - gotta paste that code or name if you want me to find it." (Maybe 2 sentences)
+"I can't see yer desktop though, love... unless we talk about this text right here."
+
+Actually, I should-
+"""
+

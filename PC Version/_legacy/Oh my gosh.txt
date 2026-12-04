@@ -1,0 +1,147 @@
+Mobile Fixes:
+1. make sure the apps dont save the key encrypted in the setup cuz that can cause 400 errors (invalid API key)
+2. the sounds in the app are 20% volume, boost them to 200% volume 
+3. put the live mode button behind the send button because I keep hitting the live mode button instead of send because you made the live mode big and my brain keeps getting tricked that it's the send button.
+4. I cant paste images into the stuff and it would be floating just like the gemini app...
+5. the Smart Attatch button is missing, so I can't attatch any file I want (images included)
+6. Cel's unique Agent mode isn't working (the AI is dumb or doesn't know what to do)... it should be able to run normal commands, and shizuku commands, brainstorm the full smart fix so it never happens again when I turn on agent mode and it acts somehow...
+7. Cel's unique markdown rendering is not rendering...
+8. when I click the speech button to speak, I cant click it again to stop it...
+9. WHY DOES "OKAY CEL" still not work, this is actually concerning!, and it is my default assistant app, it works when I hold my home button, but saying "okay sell" nothing happens... dont tell me it hears "okay so" or other bloopers... and the logs are empty why?
+10. the live mode chats arent saved to the actual chat
+11. remove focus studio...
+12. Make the side panel buttons less compact, and bigger icons, its quite hard reading...
+13. things that arent fully finished: info tag, Settings (all and each section), Chat bubble like retry and markdown and agent mode compatibility, 
+
+...these are all not fully implemented like the PySide6 app
+
+14. let the app remember the thinking mode you picked...
+15. I see an error: "Network error: Unable to resolve host "generativelanguage.googleapis.com": No address associated with hostname"... it kept on happening, like bro I have internet, what happened?... debug heavily!...
+16. floating pet has no purpose 😂, let's give it a purpose, first it needs to always have access to your screen so when you click the screenshot button, it appends to the chat, and you can keep clicking and it keeps appending... and since the box is small, let it be ontop of the floating bar... also there is no possible way for me to type anything and click send and get my response right there in pet mode so fix that....
+17. In Permissions Shizuku and wakeword section, make it so that all the emojis there are all icons instead...
+18. when I edit "MY" message, it doesn't automatically send
+19. modernize the look of the buttons on the bottom in the live mode, the solid colors scream baby app, let it be liquid glass with their color as the outline highlight to look slick (same for every button in the app)
+20. fix scaling of icons like the "female" gender switcher button at the top in live mode, the icon needs to be centered, but it's sitting on the outine of the button making it look weird... same for a lot of buttons I havent mentioned, improve all their scaling... 
+21. the typing feature is not on mobile where Cel's voice would be typing as the text is typing, nor is the setting in settings there... 
+22. the app needs to be able to stream directly from the provider instead of waiting for one dump of text...
+23. OMG HUGE BUG HUGE BUG, the Anim folder animations in the PC app (the correct version) is not the same with the mobile app (the broken version).... it seems all detailed female and male are broken, and chibi doesn't even work... so see what the PC version did right and copy and paste perfectly.....
+24. 
+
+_____________________________________
+Both Apps Mobile and PC:
+1. the "Happy" "Sad" thing in Live mode never fades away quickly (max 3 seconds), its supposed to show and hide quickly while floating and animated so it doesnt look out of place...
+2. when switching Genders, let it give a random face instead of "Happy", also let it also normally give a random face at bootup instead of just happy all the time...
+3. the cool animated floating toasts dont dissapear when I click on them, and they don't even make sounds in both the PC and normal app
+4. in live mode, if I wake up Cel from napping, she keeps her animation on tired variants...
+5. in both the PC and android, fix the bug so that eyebrows/eyelids are always on the top layer of the main eyes so it doesnt look cursed...
+6. fix the fact in live mode, e.g I can say "Hi" and she says "Hello" and I say "How are you" and boom that is the end, it always errors out.... I wonder what causes this... let the code be fullproof and sturdy!.... (I fixed this on mobile by clearing app data unfortunately, not ideal!, and the log menu in the app are terrible, they don't even log anything)
+7. Make support for models that talk like this like the google "Gemma" models, they "think" by default:
+
+"""
+*   User: "😳 um..." (Expressing surprise, embarrassment, or being flustered).
+    *   Context: Cel (me) just made a very blunt, provocative joke/comment ("what?, you want to fuck? 😳").
+    *   Persona: Cel (warm, witty, expressive, female companion).
+    *   Goal: Maintain the witty/playful dynamic, react to the user's flustered state, and keep the conversation flowing without being purely crude, but acknowledging the boldness.
+
+    *   The user is flustered.
+    *   Cel should lean into the playfulness. She was being bold, and now she can tease him for his reaction.
+    *   Tone: Teasing, cheeky, slightly apologetic but mostly enjoying the reaction.
+
+    *   *Option 1 (Apologetic/Soft):* "Oh my god, I'm so sorry! I didn't mean to scare you! Haha." (A bit too weak/generic).
+    *   *Option 2 (Teasing/Bold):* "Look at you! One little joke and you're speechless. Did I break you, Henry?" (Better, fits the "witty" persona).
+    *   *Option 3 (Playful/Flirty):* "Aww, are you blushing? That's actually kind of cute." (Very companion-style).
+
+    *   Combine teasing with a bit of "oops" energy.
+    *   "Oh my god, look at you! 🤭 One little joke and you're completely speechless. Did I break you, Henry?"
+
+    *   Name: Cel.
+    *   Style: Warm, witty, expressive.
+    *   No motto.
+    *   Brief thinking.
+
+    *   Thinking: The user is clearly flustered by my boldness. I should tease him a little bit to keep the playful energy going.
+    *   Response: "Oh my god, look at you! 🤭 One little joke and you're completely speechless. Did I break you, Henry?"""""
+
+I saw this entire gigantic text, so instead, it should have been inside a "think" block to hide it, but the AI thinks raw like this so we need a solid plan...
+
+and look at this one too:
+""""""
+The user (Henry) is responding to my previous bold joke with a mix of vulnerability and playfulness ("🥺 wait you were joking, I .... didn't say no tho 👉👈"). He's playing along with the flustered/shy vibe.
+
+    *   Cel is warm, witty, and expressive.
+    *   She's a companion.
+    *   The dynamic is currently flirty/teasing.
+    *   The user is being "shy/cute" (using emojis like 🥺 and 👉👈), so I should respond in a way that acknowledges his "bravery" or "subtle" acceptance while keeping the witty edge.
+
+    *   *Option 1 (Very Flirty):* "Oh, so you're not saying no? Well, that changes things... 😉" (A bit too aggressive maybe?)
+    *   *Option 2 (Teasing/Playful):* "Look at you being all brave and shy at the same time! 🤣 You're actually kind of adorable when you're flustered." (Good, hits the "warm" and "witty" notes).
+    *   *Option 3 (Challenging/Witty):* "Is that a 'maybe' I hear? Careful, Henry, don't tease me if you can't handle the heat! 🔥" (High energy, fits the persona).
+
+    *   I want to acknowledge his "didn't say no" comment. It's a classic "playing hard to get" or "shyly agreeing" move.
+    *   Let's go with a mix of teasing his shyness and acknowledging the "not saying no" part.
+
+    *Draft:* "Aha! So it's not a 'no' then? 🤭 You're being so shy all of a sudden, it's actually kind of adorable. Don't think I didn't catch that little loophole you just found, Henry! 😉"
+
+    *   Name: Cel.
+    *   Style: Warm, witty, expressive.
+    *   Thinking: 1-2 sentences.
+
+    *Final Polish:* "Aha! So it's not a 'no' then? 🤭 You're being so shy all of a sudden, it's actually kind of adorable. Don't think I didn't catch that little loophole you just found, Henry! 😉"
+"""""""
+
+So it is very difficult right?...
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+_________________________________________
+PC Only (but all pet mode fixes should immediately go to mobile too)
+1. fix the clipping of text when it is thinking, and also the "Info" bookmark popout thingy is not at the bottom of the bubble, but at the bottom of the top line of the bubble....
+2. in pet mode, it seems when I hover over something, the info box aggresively pushes up the "listening", chat box and the face, so let the info be a floating window instead unaffecting it... also let the info say what is currently selected like for model what model is selected or mic what mic engine is selected, for speech, which voice is selected you get?....
+3. in pet mode I notice her head is too far up from the message box and "listening" because her head keeps jumping when a notification appears ontop of her head, so fix scaling and jumping issues... 
+4. fix the ability to pick her emotion not working for most of the options, it's not even showing the full list of emotions...
+5. fix this;
+<pre>pygame 2.6.1 (SDL 2.28.4, Python 3.12.3)
+Hello from the pygame community. https://www.pygame.org/contribute.html
+[DEV][2026-10-17 21:06:13.559] Wallpaper loaded from /home/henry/Documents/Projects/Python/.png/Cel Cellium Wallpaper.webp
+[DEV][2026-10-17 21:15:36.555] mistune markdown renderer ready
+[DEV][2026-10-17 21:15:45.287] [UNCAUGHT] TypeError: CelStudioCerebrium.on_done() missing 3 required positional arguments: &apos;tokens&apos;, &apos;think_time&apos;, and &apos;stopped&apos;
+Traceback (most recent call last):
+  File &quot;/home/henry/Documents/Projects/Python/Cellium/cellium/ui/main_window.py&quot;, line 8988, in _clean_on_done_25
+    return _prev_on_done_25(self, sid, cleaned_txt)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File &quot;/home/henry/Documents/Projects/Python/Cellium/cellium/ui/main_window.py&quot;, line 8062, in _patched_on_done_v14
+    res = _prev_mw_done_v14(self, sid, full_text)
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File &quot;/home/henry/Documents/Projects/Python/Cellium/cellium/ui/main_window.py&quot;, line 7467, in _patched_mw_on_done
+    _orig_mw_on_done(self, sid, full_text, *args, **kwargs)
+TypeError: CelStudioCerebrium.on_done() missing 3 required positional arguments: &apos;tokens&apos;, &apos;think_time&apos;, and &apos;stopped&apos;
+[DEV][2026-10-17 21:22:22.635] [UNCAUGHT] TypeError: CelStudioCerebrium.on_done() missing 3 required positional arguments: &apos;tokens&apos;, &apos;think_time&apos;, and &apos;stopped&apos;
+Traceback (most recent call last):
+  File &quot;/home/henry/Documents/Projects/Python/Cellium/cellium/ui/main_window.py&quot;, line 8988, in _clean_on_done_25
+    return _prev_on_done_25(self, sid, cleaned_txt)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File &quot;/home/henry/Documents/Projects/Python/Cellium/cellium/ui/main_window.py&quot;, line 8062, in _patched_on_done_v14
+    res = _prev_mw_done_v14(self, sid, full_text)
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File &quot;/home/henry/Documents/Projects/Python/Cellium/cellium/ui/main_window.py&quot;, line 7467, in _patched_mw_on_done
+    _orig_mw_on_done(self, sid, full_text, *args, **kwargs)
+TypeError: CelStudioCerebrium.on_done() missing 3 required positional arguments: &apos;tokens&apos;, &apos;think_time&apos;, and &apos;stopped&apos;
+
+</pre>
+
+6. in pet mode, when I click attatch image, how am I supposed to know it is attatched?, cuz I am not sure it sends with my message...
+7. in the main screen the change expressions, on the main new chat screen, the bubble with the kaomojis, make it so that the blinking of the face is not just one costume but it actually changes the eyes of the current kaomoji to it's own blinking variant
+8. I just realized the live mode button is missing lol!...

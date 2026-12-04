@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- VoiceInteractionService descriptor. supportsAssist="true" is what puts
+     Cellium in the system's default-assistant picker. -->
+<voice-interaction-service
+    xmlns:android="http://schemas.android.com/apk/res/android"
+    android:sessionService="HenryJayZ.CelSuite.Cellium.voice.CelInteractionSessionService"
+    android:recognitionService="HenryJayZ.CelSuite.Cellium.voice.CelRecognitionService"
+    android:settingsActivity="HenryJayZ.CelSuite.Cellium.ui.PermissionActivity"
+    android:supportsAssist="true"
+    android:supportsLaunchVoiceAssistFromKeyguard="true"
+    android:supportsLocalInteraction="true" />
