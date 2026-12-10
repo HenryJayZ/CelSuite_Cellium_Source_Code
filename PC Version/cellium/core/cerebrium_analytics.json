@@ -1885,6 +1885,14 @@
       "tokens": 152,
       "seconds": 115.64,
       "chars": 598
+    },
+    {
+      "ts": "2026-12-04T22:23:35",
+      "day": "2026-12-04",
+      "model": "📂 Llama-3.2-3B-Instruct-abliterated.i1-Q6_K.gguf 3.0GB",
+      "tokens": 162,
+      "seconds": 329.54,
+      "chars": 649
     }
   ]
 }

@@ -7922,3 +7922,11 @@ Supported signatures:
 [2026-11-30 16:42:08.006] [DEV][2026-11-30 16:42:08.006] [UNCAUGHT] NameError: name 'time' is not defined
 [2026-11-30 16:42:24.153] [DEV][2026-11-30 16:42:24.152] GGUF cache hit: Hermes-3-Llama-3.2-3B-abliterated.Q4_K_M.gguf
 [2026-11-30 16:45:26.064] [DEV][2026-11-30 16:45:26.056] GGUF cache hit: Hermes-3-Llama-3.2-3B-abliterated.Q4_K_M.gguf
+[2026-12-04 22:17:44.955] [DEV][2026-12-04 22:17:44.955] Wallpaper loaded from /home/henry/Documents/Projects/Python/Cellium/cellium/core/assets/cel_wallpaper.webp
+[2026-12-04 22:17:52.108] [DEV][2026-12-04 22:17:52.101] [Kokoro] Preloaded & warmed up ✓
+[2026-12-04 22:18:06.023] [DEV][2026-12-04 22:18:06.023] mistune markdown renderer ready
+[2026-12-04 22:18:06.094] [DEV][2026-12-04 22:18:06.094] Loading GGUF model: Llama-3.2-3B-Instruct-abliterated.i1-Q6_K.gguf (ctx=2048, threads=3, gpu_layers=0, type_k=f16, type_v=f16, flash_attn=False, cache_prompt=False)
+[2026-12-04 22:18:09.239] [DEV][2026-12-04 22:18:09.234] [realistic-voice] Concept engine WebAudio bridge active on Linux PipeWire.
+[2026-12-04 22:18:33.257] [DEV][2026-12-04 22:18:33.251] GGUF loaded successfully: Llama-3.2-3B-Instruct-abliterated.i1-Q6_K.gguf
+[2026-12-04 22:18:33.262] [DEV][2026-12-04 22:18:33.261] [GGUF] KV reset note: property '_input_ids' of 'Llama' object has no setter
+[2026-12-04 22:36:29.552] [DEV][2026-12-04 22:36:29.552] GGUF cache hit: Llama-3.2-3B-Instruct-abliterated.i1-Q6_K.gguf
