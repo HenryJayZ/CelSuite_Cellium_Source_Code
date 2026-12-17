@@ -3,10 +3,10 @@ Cel.Cellium — Kolab preview
 Version:     v2612.17.1-kolab (versionCode 17)
 Package:     CelSuite.HenryJayz.Cellium
 APK:         Cel.Cellium-v2612.17.1-kolab-release.apk
-Size:        32482778 bytes
-SHA256:      6a85967df5d9b8aac6a4ceb75ac86fa9f1f3d20cd0021a0d5d139c299821d1ef
 Signing:     /apk/debug.keystore (androiddebugkey, standard debug key)
 Built:       2026-12-17
 Features:    fifth Kolab tab, encrypted Kaggle refresh token, quota,
              box launch/stop, token-protected ttyd bridge + WebView TUI
-Notes:       preview branch ; main APK remains v2612.15.1
+Notes:       preview branch `kolab-mobile`; main APK remains v2612.15.1
+Size:        32482778 bytes
+SHA256:      6a85967df5d9b8aac6a4ceb75ac86fa9f1f3d20cd0021a0d5d139c299821d1ef
