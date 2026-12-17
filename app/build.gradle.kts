@@ -14,8 +14,8 @@ android {
         applicationId = "CelSuite.HenryJayz.Cellium"
         minSdk = 26
         targetSdk = 36
-        versionCode = 16
-        versionName = "v2612.15.1"
+        versionCode = 17
+        versionName = "v2612.17.1-kolab"
 
         ndk {
             abiFilters += listOf("arm64-v8a")

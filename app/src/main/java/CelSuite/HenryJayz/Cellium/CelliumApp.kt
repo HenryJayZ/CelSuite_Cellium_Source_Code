@@ -23,6 +23,7 @@ import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.ChatBubble
 import androidx.compose.material.icons.rounded.CloudSync
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -67,6 +68,7 @@ import CelSuite.HenryJayz.Cellium.ui.chat.CelliumViewModel
 import CelSuite.HenryJayz.Cellium.ui.chat.ChatScreen
 import CelSuite.HenryJayz.Cellium.ui.components.CelliumBackground
 import CelSuite.HenryJayz.Cellium.ui.imagine.ImagineStudioScreen
+import CelSuite.HenryJayz.Cellium.kolab.KolabScreen
 import CelSuite.HenryJayz.Cellium.ui.live.LiveModeScreen
 import CelSuite.HenryJayz.Cellium.ui.onboarding.OnboardingScreen
 import CelSuite.HenryJayz.Cellium.ui.settings.SettingsScreen
@@ -79,8 +81,8 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 /**
- * Primary 4-tab layout:
- * Illume · Chat · Live · Settings
+ * Primary 5-tab layout:
+ * Illume · Chat · Live · Kolab · Settings
  */
 enum class CelliumTab(
     val label: String,
@@ -90,6 +92,7 @@ enum class CelliumTab(
     IMAGINE("Illume", Icons.Rounded.AutoAwesome, "nav_illume"),
     CHAT("Chat", Icons.Rounded.ChatBubble, "nav_chat"),
     LIVE("Live", Icons.Rounded.Call, "nav_live"),
+    KOLAB("Kolab", Icons.Rounded.Terminal, "nav_kolab"),
     SETTINGS("Settings", Icons.Rounded.Settings, "nav_settings"),
 }
 
@@ -372,6 +375,7 @@ fun CelliumApp(
                                 onClose = { currentTab = CelliumTab.CHAT },
                                 onOpenVoiceSettings = { openSettingsCategory("VOICE") },
                             )
+                            CelliumTab.KOLAB -> KolabScreen()
                             CelliumTab.SETTINGS -> SettingsScreen(
                                 viewModel = viewModel,
                                 user = currentUser,

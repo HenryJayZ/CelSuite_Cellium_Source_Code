@@ -1,0 +1,342 @@
+package CelSuite.HenryJayz.Cellium.kolab
+
+import android.content.Context
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+import java.security.SecureRandom
+import java.util.Base64
+
+data class KolabUiState(
+    val configured: Boolean = false,
+    val username: String = "",
+    val busy: Boolean = false,
+    val stage: String = "",
+    val error: String = "",
+    val logs: List<String> = emptyList(),
+    val quota: String = "",
+    val kernelStatus: String = "",
+    val kernelVersion: String = "",
+    val notebookSlug: String = KolabStore.DEFAULT_SLUG,
+    val accelerator: String = "NvidiaTeslaT4",
+    val hours: Int = 9,
+    val bridgeUrl: String = "",
+    val bridgeUser: String = "",
+    val terminalOpen: Boolean = false,
+)
+
+/**
+ * Kolab's phone-side coordinator: Kaggle sign-in, quota, box launch/stop and
+ * the bridge credentials. All secrets stay in [KolabStore].
+ */
+class KolabController(private val context: Context) {
+    private val store = KolabStore(context)
+    private val client = KolabKaggleClient()
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    var state by mutableStateOf(KolabUiState())
+        private set
+
+    init {
+        val secrets = store.loadSecrets()
+        val settings = store.loadSettings()
+        state = state.copy(
+            configured = secrets.refreshToken.isNotBlank(),
+            username = secrets.username,
+            notebookSlug = settings.notebookSlug,
+            accelerator = settings.accelerator,
+            hours = settings.hours,
+            bridgeUrl = settings.bridgeUrl,
+            bridgeUser = settings.bridgeUser,
+        )
+    }
+
+    fun refresh() {
+        if (!state.configured) return
+        scope.launch {
+            val token = token()
+            runCatching {
+                val kernel = withContext(Dispatchers.IO) { client.kernel(token, state.notebookSlug) }
+                val session = withContext(Dispatchers.IO) { client.session(token, state.notebookSlug) }
+                state = state.copy(
+                    kernelVersion = if (kernel.version > 0) "v${kernel.version}" else "",
+                    kernelStatus = session.status,
+                    error = "",
+                )
+            }
+            refreshQuota()
+        }
+    }
+
+    fun importCredentials(raw: String, onDone: (Result<String>) -> Unit = {}) {
+        val result = store.importCredentials(raw)
+        result.onSuccess { username ->
+            state = state.copy(
+                configured = true,
+                username = username,
+                error = "",
+                logs = listOf("Kaggle account linked. Minting an access token…"),
+            )
+            refresh()
+        }.onFailure { error ->
+            state = state.copy(error = error.message ?: "Could not read credentials.")
+        }
+        onDone(result)
+    }
+
+    fun setNotebookSlug(value: String) {
+        val clean = value.trim()
+        state = state.copy(notebookSlug = clean)
+        store.saveSettings(store.loadSettings().copy(notebookSlug = clean))
+    }
+
+    fun setAccelerator(value: String) {
+        state = state.copy(accelerator = value)
+        store.saveSettings(store.loadSettings().copy(accelerator = value))
+    }
+
+    fun setHours(value: Int) {
+        val safe = value.coerceIn(1, 12)
+        state = state.copy(hours = safe)
+        store.saveSettings(store.loadSettings().copy(hours = safe))
+    }
+
+    fun refreshQuota() {
+        if (!state.configured || state.busy) return
+        scope.launch {
+            runCatching {
+                val token = token()
+                val quota = withContext(Dispatchers.IO) { client.quota(token) }
+                state = state.copy(quota = describeQuota(quota), error = "")
+            }.onFailure { error ->
+                state = state.copy(error = error.message ?: "Could not read Kaggle quota.")
+            }
+        }
+    }
+
+    fun launch() {
+        if (state.busy) return
+        if (!state.configured) {
+            state = state.copy(error = "Paste your KCT Kaggle credentials first.")
+            return
+        }
+        if (state.bridgeUrl.isNotBlank()) {
+            state = state.copy(terminalOpen = true)
+            return
+        }
+        scope.launch {
+            state = state.copy(
+                busy = true,
+                error = "",
+                logs = listOf("Minting a Kaggle access token…"),
+                stage = "saving",
+            )
+            try {
+                val token = token()
+                val settings = store.loadSettings()
+                val kernel = withContext(Dispatchers.IO) {
+                    client.kernel(token, settings.notebookSlug)
+                }
+                val bridgeUser = "kolab"
+                val bridgePass = randomToken(24)
+                val holdSeconds = (settings.hours * 3600 - 120).coerceAtLeast(600)
+                val source = withContext(Dispatchers.IO) {
+                    val template = context.assets.open("kolab_bootstrap.py")
+                        .bufferedReader()
+                        .use { it.readText() }
+                    val cfg = JSONObject()
+                        .put("hold_seconds", holdSeconds)
+                        .put("bridge_user", bridgeUser)
+                        .put("bridge_pass", bridgePass)
+                    template.replace("__KOLAB_CFG__", cfg.toString())
+                }
+                appendLog("Saving the box cell to ${settings.notebookSlug}…")
+                val response = withContext(Dispatchers.IO) {
+                    client.saveKernel(
+                        token = token,
+                        slug = settings.notebookSlug,
+                        title = kernel.title,
+                        source = source,
+                        machineShape = settings.accelerator,
+                        timeoutSeconds = holdSeconds,
+                        kernelId = kernel.id,
+                    )
+                }
+                val version = response.optString("versionLabel").ifBlank {
+                    val issued = response.optInt("versionNumber")
+                    if (issued > 0) "v$issued" else ""
+                }
+                state = state.copy(
+                    stage = "queued",
+                    kernelVersion = version.ifBlank { state.kernelVersion },
+                )
+                appendLog(
+                    "Kaggle accepted the run" +
+                        if (version.isBlank()) " (queued)." else " as $version.",
+                )
+                var ready = false
+                withContext(Dispatchers.IO) {
+                    runCatching {
+                        client.streamLogs(token, settings.notebookSlug, version, idleSeconds = 25) { line ->
+                            appendLog(line)
+                            stageFromLog(line)?.let { stage ->
+                                scope.launch { state = state.copy(stage = stage) }
+                            }
+                            val parsed = parseReady(line)
+                            if (parsed != null) {
+                                store.saveBridge(parsed.first, parsed.second, parsed.third)
+                                ready = true
+                                scope.launch {
+                                    state = state.copy(
+                                        stage = "ready",
+                                        bridgeUrl = parsed.first,
+                                        bridgeUser = parsed.second,
+                                        kernelStatus = "RUNNING",
+                                        busy = false,
+                                        terminalOpen = true,
+                                    )
+                                }
+                            }
+                            parsed != null
+                        }
+                    }.onFailure { error ->
+                        appendLog("Log stream ended: ${error.message ?: "retrying status…"}")
+                    }
+                }
+                if (!ready) {
+                    val session = withContext(Dispatchers.IO) {
+                        client.session(token, settings.notebookSlug, version)
+                    }
+                    state = state.copy(
+                        busy = false,
+                        kernelStatus = session.status,
+                        stage = session.status.lowercase(),
+                        error = if (session.failure.isNotBlank()) session.failure else state.error,
+                    )
+                    if (session.status == "RUNNING") {
+                        appendLog("Box is running, but the bridge URL has not appeared yet.")
+                    }
+                } else {
+                    state = state.copy(busy = false)
+                }
+                refreshQuota()
+            } catch (error: Exception) {
+                state = state.copy(
+                    busy = false,
+                    stage = "error",
+                    error = error.message ?: "Kolab launch failed.",
+                )
+                appendLog("Launch failed: ${error.message ?: "unknown error"}")
+            }
+        }
+    }
+
+    fun stop() {
+        if (state.busy) return
+        if (!state.configured) return
+        scope.launch {
+            state = state.copy(busy = true, error = "", stage = "stopping")
+            try {
+                val token = token()
+                val session = withContext(Dispatchers.IO) {
+                    client.session(token, state.notebookSlug)
+                }
+                if (session.sessionId > 0) {
+                    withContext(Dispatchers.IO) {
+                        client.cancelSession(token, session.sessionId)
+                    }
+                    appendLog("Asked Kaggle to stop session ${session.sessionId}.")
+                } else {
+                    appendLog("No live session id was available to cancel.")
+                }
+                store.clearBridge()
+                state = state.copy(
+                    busy = false,
+                    bridgeUrl = "",
+                    bridgeUser = "",
+                    kernelStatus = "STOPPED",
+                    terminalOpen = false,
+                    stage = "stopped",
+                )
+            } catch (error: Exception) {
+                state = state.copy(
+                    busy = false,
+                    error = error.message ?: "Could not stop the box.",
+                )
+            }
+        }
+    }
+
+    fun openTerminal() {
+        if (state.bridgeUrl.isNotBlank()) {
+            state = state.copy(terminalOpen = true)
+        }
+    }
+
+    fun closeTerminal() {
+        state = state.copy(terminalOpen = false)
+    }
+
+    fun signOut() {
+        store.clearAll()
+        state = KolabUiState()
+    }
+
+    fun bridgePassword(): String = store.loadSecrets().bridgePass
+
+    private suspend fun token(): String {
+        val refresh = store.loadSecrets().refreshToken
+        if (refresh.isBlank()) throw KolabException("Kaggle sign-in is missing.")
+        return withContext(Dispatchers.IO) { client.mintAccessToken(refresh) }
+    }
+
+    private fun appendLog(line: String) {
+        val text = line.trim()
+        if (text.isBlank()) return
+        scope.launch {
+            state = state.copy(logs = (state.logs + text).takeLast(40))
+        }
+    }
+
+    private fun stageFromLog(line: String): String? {
+        val match = Regex("""KOLAB_STAGE\s+(\w+)""").find(line) ?: return null
+        return match.groupValues[1]
+    }
+
+    private fun parseReady(line: String): Triple<String, String, String>? {
+        val match = Regex("""KOLAB_READY\s+url=(\S+)\s+user=(\S+)\s+pass=(\S+)""")
+            .find(line) ?: return null
+        return Triple(match.groupValues[1], match.groupValues[2], match.groupValues[3])
+    }
+
+    private fun describeQuota(quota: KolabQuota): String {
+        val gpu = if (quota.gpuTotalHours != null) {
+            val used = quota.gpuUsedHours ?: 0.0
+            "GPU ${formatHours(used)} / ${formatHours(quota.gpuTotalHours)}"
+        } else {
+            "GPU quota unavailable"
+        }
+        val tpu = if (quota.tpuTotalHours != null) {
+            val used = quota.tpuUsedHours ?: 0.0
+            "TPU ${formatHours(used)} / ${formatHours(quota.tpuTotalHours)}"
+        } else {
+            ""
+        }
+        return listOf(gpu, tpu).filter { it.isNotBlank() }.joinToString(" · ")
+    }
+
+    private fun formatHours(value: Double): String =
+        if (value >= 10) "${value.toInt()}h" else String.format("%.1fh", value)
+
+    private fun randomToken(bytes: Int): String {
+        val data = ByteArray(bytes)
+        SecureRandom().nextBytes(data)
+        return Base64.getUrlEncoder().withoutPadding().encodeToString(data)
+    }
+}
