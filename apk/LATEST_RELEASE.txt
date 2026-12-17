@@ -1,4 +1,7 @@
 App: Cel.Cellium
-Version: v2612.15.0 (versionCode 15)
+Version: v2612.15.1 (versionCode 16)
 Package: CelSuite.HenryJayz.Cellium
-APK: Cel.Cellium-v2612.15.0-release.apk
+APK: Cel.Cellium-v2612.15.1-release.apk
+Size: 32452803 bytes
+SHA256: ce567771a6feccd3567531a299a18c74a9545f68b90d2c6e71037276d862f6f9
+Built: 2026-12-17

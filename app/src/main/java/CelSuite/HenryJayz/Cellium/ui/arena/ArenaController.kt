@@ -969,7 +969,13 @@ class ArenaController(
                     val flow = if (effectiveProv.protocol == "on_device") {
                         onDeviceEngine.streamReply(systemPrompt, emptyList(), passPrompt)
                     } else {
-                        llmClient.streamChat(effectiveProv, systemPrompt, emptyList(), passPrompt, passBitmaps)
+                        llmClient.streamChat(
+                            provider = effectiveProv,
+                            systemPrompt = systemPrompt,
+                            history = emptyList(),
+                            userPrompt = passPrompt,
+                            imageBitmaps = passBitmaps,
+                        )
                     }
 
                     flow.collect { chunk ->

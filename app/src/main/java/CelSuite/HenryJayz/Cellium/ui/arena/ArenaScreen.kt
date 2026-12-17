@@ -122,7 +122,7 @@ import CelSuite.HenryJayz.Cellium.ui.chat.PendingImageAttachment
 import CelSuite.HenryJayz.Cellium.ui.chat.PersonaPickerSheet
 import CelSuite.HenryJayz.Cellium.ui.chat.PreToolAccordion
 import CelSuite.HenryJayz.Cellium.ui.chat.ProviderSearchDropdownSheet
-import CelSuite.HenryJayz.Cellium.ui.chat.ThoughtAccordion
+import CelSuite.HenryJayz.Cellium.ui.components.ThoughtAccordion
 import CelSuite.HenryJayz.Cellium.ui.chat.ToolExecutionCard
 import CelSuite.HenryJayz.Cellium.ui.chat.ToolPillsStrip
 import CelSuite.HenryJayz.Cellium.ui.components.AgentPlanChecklistCard
