@@ -242,10 +242,11 @@ class CelliumAgentTaskService : Service() {
         }
 
         private fun stopServiceIfIdle(context: Context) {
-            val intent = Intent(context.applicationContext, CelliumAgentTaskService::class.java).apply {
-                action = ACTION_STOP
+            runCatching {
+                context.applicationContext.stopService(
+                    Intent(context.applicationContext, CelliumAgentTaskService::class.java)
+                )
             }
-            runCatching { context.applicationContext.startService(intent) }
         }
     }
 }

@@ -113,6 +113,7 @@ class UniversalLlmClient {
         includeChatNameTag: Boolean = false,
         imagineAskEngineInChat: Boolean = false,
         defaultImagineProvider: String = "aihorde",
+        hasVideoAttached: Boolean = false,
     ): String = buildString {
         if (contextConfig.includePersona && persona.systemPrompt.isNotBlank()) {
             append("[PRIMARY PERSONA — ALWAYS STAY IN CHARACTER]\n")
@@ -152,7 +153,14 @@ class UniversalLlmClient {
         append("Use \"multiSelect\":true for checklists or multiple-choice preferences. The user will answer right inside the interactive card and submit their choices back to you.")
 
         append("\n\n[Conversation Vision Memory]\n")
-        append("Recent images in this conversation — including images YOU generated or fetched earlier — are automatically attached to your visual input. Never say you cannot see images you just generated.")
+        append("Images belong strictly to the turn in which they were shared. Treat a new text-only message as a normal text turn unless it attaches new media.")
+
+        if (hasVideoAttached) {
+            append("\n\n[Video Understanding & Frame Inspection — ACTIVE]\n")
+            append("A video is attached in this chat with metadata, audio transcript (when available), and overview keyframes.\n")
+            append("If you need closer frame-by-frame visual detail for any specific moment or timestamp range (e.g. beginning, middle, ending), emit ONE block (no markdown fences) and wait for Cellium to deliver those extracted frames:\n")
+            append("[CHOP_VIDEO_FRAMES]{\"video_path\":\"/exact/path/from/video/tag\",\"start_sec\":10.0,\"end_sec\":22.0,\"count\":6}[/CHOP_VIDEO_FRAMES]")
+        }
 
         if (contextConfig.includeIllumeInstructions) {
             append("\n\n[Built-In Image Generation & Keyless Web Tools — ACTIVE]\n")
@@ -343,7 +351,7 @@ class UniversalLlmClient {
     private fun fetchPollinationsTextModels(provider: ProviderProfileEntity): Result<List<String>> = runCatching {
         val reqBuilder = Request.Builder()
             .url("https://text.pollinations.ai/models")
-            .header("User-Agent", "Cel.Cellium-Android/2611.22.0")
+            .header("User-Agent", "Cel.Cellium-Android/2612.15.1")
             .get()
         if (provider.apiKey.isNotBlank()) {
             reqBuilder.header("Authorization", "Bearer ${provider.apiKey.trim()}")
@@ -387,7 +395,7 @@ class UniversalLlmClient {
             }
             val req = Request.Builder()
                 .url(url)
-                .header("User-Agent", "Cel.Cellium-Android/2611.22.0")
+                .header("User-Agent", "Cel.Cellium-Android/2612.15.1")
                 .get()
                 .build()
             client.newCall(req).execute().use { resp ->
@@ -500,6 +508,11 @@ class UniversalLlmClient {
         imageBitmaps: List<Bitmap> = emptyList(),
         attachedFileName: String = "",
         attachedFileContent: String = "",
+        attachedFileMimeType: String = "",
+        attachedFileRawBase64: String = "",
+        attachedFileSupportsNativeInlineData: Boolean = false,
+        attachedVideoMimeType: String = "",
+        attachedVideoNativeBase64: String = "",
         historyLimit: Int = 24,
         onRouteStatus: ((String) -> Unit)? = null,
     ): Flow<StreamChunk> = flow {
@@ -534,7 +547,7 @@ class UniversalLlmClient {
         val enrichedPrompt = buildString {
             if (attachedFileName.isNotBlank() && attachedFileContent.isNotBlank()) {
                 append("[Attached File: ").append(attachedFileName).append("]\n```\n")
-                append(attachedFileContent.take(12_000))
+                append(attachedFileContent.take(18_000))
                 append("\n```\n\n")
             }
             append(userPrompt)
@@ -574,9 +587,29 @@ class UniversalLlmClient {
                         attemptProvider.id == ProviderPresets.ID_POLLINATIONS_FREE ->
                             streamPollinationsWithFallback(cleanBase, attemptProvider, systemPrompt, limitedHistory, enrichedPrompt, allImages)
                         isGoogleAi && candidateKey.isNotBlank() ->
-                            streamGoogleGeminiNative(attemptProvider, systemPrompt, limitedHistory, enrichedPrompt, allImages)
+                            streamGoogleGeminiNative(
+                                provider = attemptProvider,
+                                systemPrompt = systemPrompt,
+                                history = limitedHistory,
+                                userPrompt = enrichedPrompt,
+                                images = allImages,
+                                attachedFileMimeType = if (attachedFileSupportsNativeInlineData) attachedFileMimeType else "",
+                                attachedFileRawBase64 = if (attachedFileSupportsNativeInlineData) attachedFileRawBase64 else "",
+                                attachedVideoMimeType = attachedVideoMimeType,
+                                attachedVideoNativeBase64 = attachedVideoNativeBase64,
+                            )
                         else ->
-                            streamOpenAiCompat(cleanBase, attemptProvider, systemPrompt, limitedHistory, enrichedPrompt, allImages)
+                            streamOpenAiCompat(
+                                cleanBase = cleanBase,
+                                provider = attemptProvider,
+                                systemPrompt = systemPrompt,
+                                history = limitedHistory,
+                                userPrompt = enrichedPrompt,
+                                images = allImages,
+                                attachedFileName = attachedFileName,
+                                attachedFileMimeType = if (attachedFileSupportsNativeInlineData) attachedFileMimeType else "",
+                                attachedFileRawBase64 = if (attachedFileSupportsNativeInlineData) attachedFileRawBase64 else "",
+                            )
                     }
                     upstream.collect { chunk ->
                         emittedAny = true
@@ -636,8 +669,12 @@ class UniversalLlmClient {
         history: List<MessageEntity>,
         userPrompt: String,
         images: List<Bitmap>,
+        attachedFileMimeType: String = "",
+        attachedFileRawBase64: String = "",
+        attachedVideoMimeType: String = "",
+        attachedVideoNativeBase64: String = "",
     ): Flow<StreamChunk> = flow {
-        val historyImages = collectRecentHistoryImages(history, maxImages = 4)
+        val historyImagesByMsgId = collectRecentHistoryImagesByMsgId(history, maxImagesTotal = 4)
         val modelId = provider.selectedModel.trim().removePrefix("models/")
         val lowModel = modelId.lowercase()
         val thinkingLvl = provider.selectedThinkingLevel.trim().lowercase()
@@ -654,42 +691,46 @@ class UniversalLlmClient {
                         append("\n[Command Output for `${msg.toolCommand}`]:\n${msg.toolOutput.take(2500)}")
                     }
                 }.trim()
-                if (text.isNotEmpty()) {
+                val msgImgs = if (role == "user") historyImagesByMsgId[msg.id].orEmpty() else emptyList()
+                if (text.isNotEmpty() || msgImgs.isNotEmpty()) {
                     add(buildJsonObject {
                         put("role", role)
                         put("parts", buildJsonArray {
-                            add(buildJsonObject { put("text", text) })
+                            if (text.isNotEmpty()) add(buildJsonObject { put("text", text) })
+                            msgImgs.forEach { bmp ->
+                                val b64 = bitmapToBase64Jpeg(bmp)
+                                bmp.recycle()
+                                add(buildJsonObject {
+                                    put("inlineData", buildJsonObject {
+                                        put("mimeType", "image/jpeg")
+                                        put("data", b64)
+                                    })
+                                })
+                            }
                         })
                     })
                 }
             }
-            val totalVisuals = historyImages.size + images.size
-            val finalPrompt = if (totalVisuals > 0 && historyImages.isNotEmpty()) {
-                buildString {
-                    append("[Recent conversation images attached in order for your vision: ")
-                    append(historyImages.mapIndexed { i, (label, _) -> "${i + 1}) $label" }.joinToString("; "))
-                    if (images.isNotEmpty()) {
-                        append("; followed by ${images.size} newly attached image(s) from the user")
-                    }
-                    append("]\n\n")
-                    append(userPrompt.ifBlank { "Describe these images in detail." })
-                }
-            } else {
-                userPrompt.ifBlank { if (totalVisuals > 0) "Describe these images in detail." else "" }
-            }
+            val finalPrompt = userPrompt.ifBlank { if (images.isNotEmpty()) "Describe these images in detail." else "" }
             add(buildJsonObject {
                 put("role", "user")
                 put("parts", buildJsonArray {
                     if (finalPrompt.isNotBlank()) {
                         add(buildJsonObject { put("text", finalPrompt) })
                     }
-                    historyImages.forEach { (_, bmp) ->
-                        val b64 = bitmapToBase64Jpeg(bmp)
-                        bmp.recycle()
+                    if (attachedFileMimeType.isNotBlank() && attachedFileRawBase64.isNotBlank()) {
                         add(buildJsonObject {
                             put("inlineData", buildJsonObject {
-                                put("mimeType", "image/jpeg")
-                                put("data", b64)
+                                put("mimeType", attachedFileMimeType)
+                                put("data", attachedFileRawBase64)
+                            })
+                        })
+                    }
+                    if (attachedVideoMimeType.isNotBlank() && attachedVideoNativeBase64.isNotBlank()) {
+                        add(buildJsonObject {
+                            put("inlineData", buildJsonObject {
+                                put("mimeType", attachedVideoMimeType)
+                                put("data", attachedVideoNativeBase64)
                             })
                         })
                     }
@@ -763,7 +804,7 @@ class UniversalLlmClient {
         val req = Request.Builder()
             .url(endpoint)
             .post(payload.toRequestBody(mediaTypeJson))
-            .header("User-Agent", "Cel.Cellium-Android/2612.3.0")
+            .header("User-Agent", "Cel.Cellium-Android/2612.15.1")
             .header("Accept", "text/event-stream")
             .build()
 
@@ -855,8 +896,11 @@ class UniversalLlmClient {
         history: List<MessageEntity>,
         userPrompt: String,
         images: List<Bitmap>,
+        attachedFileName: String = "",
+        attachedFileMimeType: String = "",
+        attachedFileRawBase64: String = "",
     ): Flow<StreamChunk> = flow {
-        val historyImages = collectRecentHistoryImages(history, maxImages = 4)
+        val historyImagesByMsgId = collectRecentHistoryImagesByMsgId(history, maxImagesTotal = 4)
         val messagesJson = buildJsonArray {
             if (systemPrompt.isNotBlank()) {
                 add(buildJsonObject {
@@ -875,40 +919,53 @@ class UniversalLlmClient {
                         append("\n[Command Output for `${msg.toolCommand}`]:\n${msg.toolOutput.take(2500)}")
                     }
                 }.trim()
-                if (text.isNotEmpty()) {
+                val msgImgs = if (role == "user") historyImagesByMsgId[msg.id].orEmpty() else emptyList()
+                if (msgImgs.isNotEmpty()) {
+                    add(buildJsonObject {
+                        put("role", role)
+                        put("content", buildJsonArray {
+                            if (text.isNotBlank()) {
+                                add(buildJsonObject {
+                                    put("type", "text")
+                                    put("text", text)
+                                })
+                            }
+                            msgImgs.forEach { bmp ->
+                                val b64 = bitmapToBase64Jpeg(bmp)
+                                bmp.recycle()
+                                add(buildJsonObject {
+                                    put("type", "image_url")
+                                    put("image_url", buildJsonObject {
+                                        put("url", "data:image/jpeg;base64,$b64")
+                                    })
+                                })
+                            }
+                        })
+                    })
+                } else if (text.isNotEmpty()) {
                     add(buildJsonObject {
                         put("role", role)
                         put("content", text)
                     })
                 }
             }
-            val totalVisuals = historyImages.size + images.size
-            if (totalVisuals > 0) {
-                val promptWithVisualGuide = buildString {
-                    if (historyImages.isNotEmpty()) {
-                        append("[Recent conversation images attached in order for your vision: ")
-                        append(historyImages.mapIndexed { i, (label, _) -> "${i + 1}) $label" }.joinToString("; "))
-                        if (images.isNotEmpty()) {
-                            append("; followed by ${images.size} newly attached image(s) from the user")
-                        }
-                        append("]\n\n")
-                    }
-                    append(userPrompt.ifBlank { "Describe these images in detail." })
-                }
+            val supportsOpenAiFile = attachedFileMimeType == "application/pdf" &&
+                attachedFileRawBase64.isNotBlank() &&
+                (cleanBase.contains("openai.com", ignoreCase = true) || cleanBase.contains("openrouter.ai", ignoreCase = true))
+            if (images.isNotEmpty() || supportsOpenAiFile) {
                 add(buildJsonObject {
                     put("role", "user")
                     put("content", buildJsonArray {
                         add(buildJsonObject {
                             put("type", "text")
-                            put("text", promptWithVisualGuide)
+                            put("text", userPrompt.ifBlank { "Describe these images in detail." })
                         })
-                        historyImages.forEach { (_, bmp) ->
-                            val b64 = bitmapToBase64Jpeg(bmp)
-                            bmp.recycle()
+                        if (supportsOpenAiFile) {
                             add(buildJsonObject {
-                                put("type", "image_url")
-                                put("image_url", buildJsonObject {
-                                    put("url", "data:image/jpeg;base64,$b64")
+                                put("type", "file")
+                                put("file", buildJsonObject {
+                                    put("filename", attachedFileName.ifBlank { "document.pdf" })
+                                    put("file_data", "data:application/pdf;base64,$attachedFileRawBase64")
                                 })
                             })
                         }
@@ -1039,46 +1096,52 @@ class UniversalLlmClient {
         userPrompt: String,
         images: List<Bitmap>,
     ): Flow<StreamChunk> = flow {
-        val historyImages = collectRecentHistoryImages(history, maxImages = 4)
+        val historyImagesByMsgId = collectRecentHistoryImagesByMsgId(history, maxImagesTotal = 4)
         val messagesJson = buildJsonArray {
             history.forEach { msg ->
                 val role = if (msg.role == "assistant") "assistant" else "user"
-                val text = cleanInlineImgMarkersForTextHistory(msg.content).trim()
-                if (text.isNotEmpty()) {
+                val text = buildString {
+                    if (msg.attachmentFileName.isNotBlank() && msg.attachmentFileContent.isNotBlank()) {
+                        append("[File: ${msg.attachmentFileName}]\n${msg.attachmentFileContent.take(3000)}\n\n")
+                    }
+                    append(cleanInlineImgMarkersForTextHistory(msg.content))
+                }.trim()
+                val msgImgs = if (role == "user") historyImagesByMsgId[msg.id].orEmpty() else emptyList()
+                if (msgImgs.isNotEmpty()) {
+                    add(buildJsonObject {
+                        put("role", role)
+                        put("content", buildJsonArray {
+                            msgImgs.forEach { bmp ->
+                                val b64 = bitmapToBase64Jpeg(bmp)
+                                bmp.recycle()
+                                add(buildJsonObject {
+                                    put("type", "image")
+                                    put("source", buildJsonObject {
+                                        put("type", "base64")
+                                        put("media_type", "image/jpeg")
+                                        put("data", b64)
+                                    })
+                                })
+                            }
+                            if (text.isNotBlank()) {
+                                add(buildJsonObject {
+                                    put("type", "text")
+                                    put("text", text)
+                                })
+                            }
+                        })
+                    })
+                } else if (text.isNotEmpty()) {
                     add(buildJsonObject {
                         put("role", role)
                         put("content", text)
                     })
                 }
             }
-            val totalVisuals = historyImages.size + images.size
-            if (totalVisuals > 0) {
-                val promptWithVisualGuide = buildString {
-                    if (historyImages.isNotEmpty()) {
-                        append("[Recent conversation images attached in order for your vision: ")
-                        append(historyImages.mapIndexed { i, (label, _) -> "${i + 1}) $label" }.joinToString("; "))
-                        if (images.isNotEmpty()) {
-                            append("; followed by ${images.size} newly attached image(s) from the user")
-                        }
-                        append("]\n\n")
-                    }
-                    append(userPrompt.ifBlank { "Describe these images." })
-                }
+            if (images.isNotEmpty()) {
                 add(buildJsonObject {
                     put("role", "user")
                     put("content", buildJsonArray {
-                        historyImages.forEach { (_, bmp) ->
-                            val b64 = bitmapToBase64Jpeg(bmp)
-                            bmp.recycle()
-                            add(buildJsonObject {
-                                put("type", "image")
-                                put("source", buildJsonObject {
-                                    put("type", "base64")
-                                    put("media_type", "image/jpeg")
-                                    put("data", b64)
-                                })
-                            })
-                        }
                         images.forEach { bmp ->
                             val b64 = bitmapToBase64Jpeg(bmp)
                             add(buildJsonObject {
@@ -1092,7 +1155,7 @@ class UniversalLlmClient {
                         }
                         add(buildJsonObject {
                             put("type", "text")
-                            put("text", promptWithVisualGuide)
+                            put("text", userPrompt.ifBlank { "Describe these images." })
                         })
                     })
                 })
@@ -1173,7 +1236,7 @@ class UniversalLlmClient {
 
     private fun applyAuthHeaders(builder: Request.Builder, provider: ProviderProfileEntity) {
         val key = provider.apiKey.trim()
-        builder.header("User-Agent", "Cel.Cellium-Android/2611.22.0")
+        builder.header("User-Agent", "Cel.Cellium-Android/2612.15.1")
         if (provider.protocol == "anthropic") {
             if (key.isNotEmpty()) builder.header("x-api-key", key)
             builder.header("anthropic-version", "2023-06-01")
@@ -1202,45 +1265,44 @@ class UniversalLlmClient {
         }
 
     /**
-     * Collects up to [maxImages] recent images from conversation history (both assistant-generated
-     * [[CELLIUM_IMG:...]] / attachmentPath images and user-sent attachmentPath images) so Cel
-     * literally sees images she generated earlier or discussed in recent turns!
+     * Maps up to [maxImagesTotal] recent historical images to their OWN MessageEntity ID
+     * (never attaching past photos onto subsequent text-only turns!). Skips SEE_ONCE_VIEWED tokens.
      */
-    private fun collectRecentHistoryImages(
+    private fun collectRecentHistoryImagesByMsgId(
         history: List<MessageEntity>,
-        maxImages: Int = 4,
-    ): List<Pair<String, Bitmap>> {
-        if (history.isEmpty() || maxImages <= 0) return emptyList()
-        val found = ArrayList<Pair<String, File>>()
+        maxImagesTotal: Int = 4,
+    ): Map<String, List<Bitmap>> {
+        if (history.isEmpty() || maxImagesTotal <= 0) return emptyMap()
+        val result = LinkedHashMap<String, List<Bitmap>>()
+        var remaining = maxImagesTotal
         val seenPaths = HashSet<String>()
         val window = history.takeLast(6)
         for (msg in window.asReversed()) {
-            if (found.size >= maxImages) break
-            val roleLabel = if (msg.role == "assistant") "Image you generated/sent earlier" else "Image user sent earlier"
-            val paths = mutableListOf<String>()
-            if (msg.attachmentPath.isNotBlank()) {
-                msg.attachmentPath.split("\n").map { it.trim() }.filter { it.isNotBlank() }.forEach { paths.add(it) }
-            }
-            INLINE_IMG_MARKER_REGEX.findAll(msg.content).forEach { m ->
-                val p = m.groupValues[1].trim()
-                if (p.isNotBlank()) paths.add(p)
-            }
-            for (p in paths.asReversed()) {
-                if (found.size >= maxImages) break
+            if (remaining <= 0) break
+            if (msg.role != "user") continue
+            val paths = msg.attachmentPath
+                .split("\n")
+                .map { it.trim() }
+                .filter { it.isNotBlank() && it != "SEE_ONCE_VIEWED" }
+            val bitmaps = ArrayList<Bitmap>()
+            for (p in paths) {
+                if (remaining <= 0) break
                 if (seenPaths.add(p)) {
                     val f = File(p)
                     if (f.exists() && f.isFile && f.length() > 64L) {
-                        found.add("$roleLabel (${f.name})" to f)
+                        val bmp = decodeScaledBitmapSafe(f, maxSide = 896)
+                        if (bmp != null) {
+                            bitmaps.add(bmp)
+                            remaining--
+                        }
                     }
                 }
             }
+            if (bitmaps.isNotEmpty()) {
+                result[msg.id] = bitmaps
+            }
         }
-        val decoded = ArrayList<Pair<String, Bitmap>>(found.size)
-        for ((label, file) in found.asReversed()) {
-            val bmp = decodeScaledBitmapSafe(file, maxSide = 896)
-            if (bmp != null) decoded.add(label to bmp)
-        }
-        return decoded
+        return result
     }
 
     private fun decodeScaledBitmapSafe(file: File, maxSide: Int = 896): Bitmap? = runCatching {
@@ -1298,6 +1360,34 @@ class UniversalLlmClient {
             """(?:```[a-zA-Z]*\s*)?\[WEB_IMAGE]([\s\S]*?)\[/WEB_IMAGE](?:\s*```)?""",
             RegexOption.IGNORE_CASE,
         )
+
+        private val CHOP_VIDEO_FRAMES_REGEX = Regex(
+            """(?:```[a-zA-Z]*\s*)?\[CHOP_VIDEO_FRAMES]\s*([\s\S]*?)\s*\[/CHOP_VIDEO_FRAMES](?:\s*```)?""",
+            RegexOption.IGNORE_CASE,
+        )
+
+        data class ChopVideoFramesCall(
+            val videoPath: String,
+            val startSec: Double = 0.0,
+            val endSec: Double = 10.0,
+            val count: Int = 6,
+        )
+
+        fun extractChopVideoFramesCall(raw: String): Pair<ChopVideoFramesCall?, String> {
+            val match = CHOP_VIDEO_FRAMES_REGEX.find(raw) ?: return null to raw
+            val payload = match.groupValues[1].trim()
+            val cleaned = raw.removeRange(match.range).trim()
+            val parsed = runCatching {
+                val j = Json { ignoreUnknownKeys = true; isLenient = true }
+                val obj = j.parseToJsonElement(payload).jsonObject
+                val path = (obj["video_path"] ?: obj["path"])?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+                val startSec = obj["start_sec"]?.jsonPrimitive?.contentOrNull?.toDoubleOrNull() ?: 0.0
+                val endSec = obj["end_sec"]?.jsonPrimitive?.contentOrNull?.toDoubleOrNull() ?: (startSec + 10.0)
+                val count = obj["count"]?.jsonPrimitive?.contentOrNull?.toIntOrNull()?.coerceIn(1, 10) ?: 6
+                if (path.isNotBlank()) ChopVideoFramesCall(path, startSec, endSec, count) else null
+            }.getOrNull()
+            return parsed to cleaned
+        }
 
         /**
          * Extracts 1..[maxCount] local image paths requested by Cel via [VIEW_IMAGE]...[/VIEW_IMAGE].
@@ -1411,6 +1501,15 @@ class UniversalLlmClient {
             return null to assistantBodyOnly
         }
 
+        private val SHIZUKU_RUN_BLOCK_REGEX = Regex(
+            """(?:```(?:shizuku|shell_tool|[a-zA-Z]*)\s*)?\[SHIZUKU_RUN][\s\S]*?\[/SHIZUKU_RUN](?:\s*```)?""",
+            RegexOption.IGNORE_CASE,
+        )
+        private val SHIZUKU_RUN_UNCLOSED_REGEX = Regex(
+            """(?:```(?:shizuku|shell_tool|[a-zA-Z]*)\s*)?\[SHIZUKU_RUN][\s\S]*$""",
+            RegexOption.IGNORE_CASE,
+        )
+
         /** Strips all raw internal tool tags (closed or unclosed/malformed) so users never see raw markup in bubbles or TTS. */
         fun sanitizeVisibleReply(raw: String): String {
             var s = CelSuite.HenryJayz.Cellium.assistant.AndroidDeviceActions.stripActionTags(raw)
@@ -1419,6 +1518,9 @@ class UniversalLlmClient {
             s = GENERATE_IMAGE_BLOCK_REGEX.replace(s, "")
             s = GENERATE_IMAGE_UNCLOSED_REGEX.replace(s, "")
             s = VIEW_IMAGE_REGEX.replace(s, "")
+            s = CHOP_VIDEO_FRAMES_REGEX.replace(s, "")
+            s = SHIZUKU_RUN_BLOCK_REGEX.replace(s, "")
+            s = SHIZUKU_RUN_UNCLOSED_REGEX.replace(s, "")
             return s.replace(Regex("\n{3,}"), "\n\n").trim()
         }
 

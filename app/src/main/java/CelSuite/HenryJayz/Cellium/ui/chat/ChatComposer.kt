@@ -6,6 +6,7 @@ import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -60,6 +61,8 @@ import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material.icons.rounded.UploadFile
+import androidx.compose.material.icons.rounded.Videocam
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -78,9 +81,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -89,6 +96,8 @@ import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import CelSuite.HenryJayz.Cellium.core.VideoProcessor
 import CelSuite.HenryJayz.Cellium.data.local.PromptTemplateEntity
 import CelSuite.HenryJayz.Cellium.ui.theme.CelBorderSubtle
 import CelSuite.HenryJayz.Cellium.ui.theme.CelLavender
@@ -98,6 +107,13 @@ import CelSuite.HenryJayz.Cellium.ui.theme.CelTextPrimary
 import CelSuite.HenryJayz.Cellium.ui.theme.CelTextSecondary
 import CelSuite.HenryJayz.Cellium.ui.theme.JetBrainsMono
 import CelSuite.HenryJayz.Cellium.ui.theme.LocalCelliumVisuals
+
+data class PendingImageAttachment(
+    val id: String,
+    val bitmap: Bitmap?,
+    val isCompressing: Boolean = false,
+    val isSeeOnce: Boolean = false,
+)
 
 private data class SlashOption(
     val trigger: String,
@@ -121,14 +137,20 @@ fun ChatComposerBar(
     personaName: String,
     isStreaming: Boolean,
     promptTemplates: List<PromptTemplateEntity>,
-    pendingImages: List<Bitmap>,
+    pendingImages: List<PendingImageAttachment>,
     pendingFile: AttachedTextFile?,
+    pendingVideo: VideoProcessor.AttachedVideo? = null,
     injectedText: String?,
     onClearInjectedText: () -> Unit,
     onPastedBitmap: (Bitmap) -> Unit,
     onRemoveImageAt: (Int) -> Unit,
+    onToggleSeeOnceAt: (Int) -> Unit = {},
+    onPreviewPendingImageAt: (Int) -> Unit = {},
     onClearFile: () -> Unit,
+    onPreviewPendingFile: () -> Unit = {},
+    onClearVideo: () -> Unit = {},
     onPickImage: () -> Unit,
+    onPickVideo: () -> Unit = {},
     onTakePhoto: () -> Unit = {},
     onPickFile: () -> Unit,
     onStartVoiceInput: () -> Unit,
@@ -146,6 +168,8 @@ fun ChatComposerBar(
     onOpenArena: () -> Unit,
     onStopStreaming: () -> Unit,
     onSend: (String) -> Unit,
+    placeholderOverride: String? = null,
+    enableSlashCommands: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -199,12 +223,15 @@ fun ChatComposerBar(
         )
     }
 
-    val matchingSlashOptions by remember(promptTemplates) {
+    val matchingSlashOptions by remember(promptTemplates, enableSlashCommands) {
         derivedStateOf {
-            val t = textState.text.toString()
-            if (!t.startsWith("/") || t.contains("\n") || t.length > 26) {
+            if (!enableSlashCommands) {
                 emptyList()
             } else {
+                val t = textState.text.toString()
+                if (!t.startsWith("/") || t.contains("\n") || t.length > 26) {
+                    emptyList()
+                } else {
                 val query = t.lowercase()
                 val custom = promptTemplates
                     .filterNot { it.slashKey.trim().lowercase().removePrefix("/") == "compact" }
@@ -217,9 +244,10 @@ fun ChatComposerBar(
                             insertText = tpl.promptBody,
                         )
                     }
-                (builtInSlashOptions + custom).filter {
-                    it.trigger.lowercase().startsWith(query) || it.title.lowercase().contains(query.removePrefix("/"))
-                }.take(7)
+                    (builtInSlashOptions + custom).filter {
+                        it.trigger.lowercase().startsWith(query) || it.title.lowercase().contains(query.removePrefix("/"))
+                    }.take(7)
+                }
             }
         }
     }
@@ -313,8 +341,18 @@ fun ChatComposerBar(
             }
         }
 
-        // Pending Multi-Image & File Attachment Strip
-        if (pendingImages.isNotEmpty() || pendingFile != null) {
+        // Pending Multi-Image, Video & File Attachment Strip
+        if (pendingImages.isNotEmpty() || pendingFile != null || pendingVideo != null) {
+            val ringTransition = rememberInfiniteTransition(label = "pending_img_ring")
+            val ringAngle by ringTransition.animateFloat(
+                initialValue = 0f,
+                targetValue = 360f,
+                animationSpec = infiniteRepeatable(
+                    animation = tween(durationMillis = 2200, easing = LinearEasing),
+                    repeatMode = RepeatMode.Restart,
+                ),
+                label = "ring_angle",
+            )
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -322,32 +360,144 @@ fun ChatComposerBar(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                pendingImages.forEachIndexed { idx, bmp ->
+                pendingImages.forEachIndexed { idx, item ->
+                    val gradientBrush = remember(ringAngle) {
+                        Brush.sweepGradient(
+                            colors = listOf(
+                                Color(0xFFA855F7),
+                                Color(0xFFEC4899),
+                                Color(0xFF7C3AED),
+                                Color(0xFFA855F7),
+                            ),
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .size(66.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .drawBehind {
+                                drawRoundRect(
+                                    brush = gradientBrush,
+                                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(14.dp.toPx(), 14.dp.toPx()),
+                                    style = Stroke(width = 2.4.dp.toPx()),
+                                )
+                            }
+                            .background(Color(0xFF170D2E))
+                            .clickable(enabled = !item.isCompressing && item.bitmap != null) {
+                                onPreviewPendingImageAt(idx)
+                            },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (item.isCompressing || item.bitmap == null) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(24.dp),
+                                strokeWidth = 2.5.dp,
+                                color = Color(0xFFA855F7),
+                            )
+                        } else {
+                            Image(
+                                bitmap = item.bitmap.asImageBitmap(),
+                                contentDescription = "Pending image ${idx + 1}",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(66.dp)
+                                    .padding(2.5.dp)
+                                    .clip(RoundedCornerShape(12.dp)),
+                            )
+                            // Bottom-right "1 · See once" floating pill toggle
+                            Surface(
+                                shape = RoundedCornerShape(99.dp),
+                                color = if (item.isSeeOnce) Color(0xFF7C3AED) else Color(0xCC120926),
+                                border = androidx.compose.foundation.BorderStroke(
+                                    1.dp,
+                                    if (item.isSeeOnce) Color(0xFFE9D5FF) else Color(0x88A855F7),
+                                ),
+                                modifier = Modifier
+                                    .align(Alignment.BottomEnd)
+                                    .padding(4.dp)
+                                    .clickable { onToggleSeeOnceAt(idx) },
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.VisibilityOff,
+                                        contentDescription = "See once",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(10.dp),
+                                    )
+                                    if (item.isSeeOnce) {
+                                        Text(
+                                            text = "1",
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                fontFamily = JetBrainsMono,
+                                                fontSize = 9.sp,
+                                                fontWeight = FontWeight.Bold,
+                                            ),
+                                            color = Color.White,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        Box(
+                            modifier = Modifier
+                                .size(20.dp)
+                                .align(Alignment.TopEnd)
+                                .padding(2.dp)
+                                .clip(CircleShape)
+                                .background(Color(0xCC0D071A))
+                                .clickable { onRemoveImageAt(idx) },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(Icons.Rounded.Close, contentDescription = "Remove image", tint = Color.White, modifier = Modifier.size(12.dp))
+                        }
+                    }
+                }
+                if (pendingVideo != null) {
                     Surface(
                         shape = RoundedCornerShape(12.dp),
                         color = visuals.glassSurface,
-                        border = androidx.compose.foundation.BorderStroke(1.dp, visuals.activeBorder),
+                        border = androidx.compose.foundation.BorderStroke(1.5.dp, Color(0xFFA855F7)),
                     ) {
                         Row(
-                            modifier = Modifier.padding(5.dp),
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            horizontalArrangement = Arrangement.spacedBy(7.dp),
                         ) {
-                            Image(
-                                bitmap = bmp.asImageBitmap(),
-                                contentDescription = "Pending image ${idx + 1}",
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.size(38.dp).clip(RoundedCornerShape(8.dp)),
-                            )
-                            Text(
-                                text = "#${idx + 1}",
-                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMono),
-                                color = CelTextPrimary,
-                                maxLines = 1,
-                                softWrap = false,
-                            )
-                            IconButton(onClick = { onRemoveImageAt(idx) }, modifier = Modifier.size(22.dp)) {
-                                Icon(Icons.Rounded.Close, contentDescription = "Remove image", tint = CelTextMuted, modifier = Modifier.size(14.dp))
+                            if (pendingVideo.thumbnail != null) {
+                                Image(
+                                    bitmap = pendingVideo.thumbnail.asImageBitmap(),
+                                    contentDescription = "Pending video thumbnail",
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.size(40.dp).clip(RoundedCornerShape(8.dp)),
+                                )
+                            } else {
+                                Icon(Icons.Rounded.Videocam, contentDescription = null, tint = Color(0xFFA855F7), modifier = Modifier.size(22.dp))
+                            }
+                            Column(modifier = Modifier.heightIn(max = 44.dp)) {
+                                Text(
+                                    text = "${pendingVideo.fileName} (${pendingVideo.formattedDuration()})",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMono),
+                                    color = CelTextPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = pendingVideo.transcriptNote.ifBlank { "Keyframes ready" },
+                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                    color = CelLavender,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            IconButton(onClick = onClearVideo, modifier = Modifier.size(22.dp)) {
+                                Icon(Icons.Rounded.Close, contentDescription = "Remove video", tint = CelTextMuted, modifier = Modifier.size(14.dp))
                             }
                         }
                     }
@@ -357,6 +507,7 @@ fun ChatComposerBar(
                         shape = RoundedCornerShape(12.dp),
                         color = visuals.glassSurface,
                         border = androidx.compose.foundation.BorderStroke(1.dp, visuals.activeBorder),
+                        modifier = Modifier.clickable(onClick = onPreviewPendingFile),
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
@@ -523,7 +674,7 @@ fun ChatComposerBar(
             ) {
                 if (currentText.isEmpty()) {
                     Text(
-                        text = "Message $personaName or type /",
+                        text = placeholderOverride ?: "Message $personaName or type /",
                         style = MaterialTheme.typography.bodyMedium,
                         color = CelTextMuted,
                         maxLines = 1,
@@ -554,7 +705,9 @@ fun ChatComposerBar(
                     Icon(Icons.Rounded.Stop, contentDescription = "Stop generating", tint = Color.White)
                 }
             } else {
-                val canSend = currentText.isNotBlank() || pendingImages.isNotEmpty() || pendingFile != null || isRecordingVoice
+                val hasCompressing = pendingImages.any { it.isCompressing }
+                val hasReadyImage = pendingImages.any { !it.isCompressing && it.bitmap != null }
+                val canSend = (currentText.isNotBlank() || hasReadyImage || pendingFile != null || pendingVideo != null || isRecordingVoice) && !hasCompressing
                 IconButton(
                     onClick = {
                         if (isRecordingVoice) {
@@ -615,10 +768,26 @@ fun ChatComposerBar(
                             onPickImage()
                         },
                     )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    AttachActionCard(
+                        icon = Icons.Rounded.Videocam,
+                        title = "Video",
+                        subtitle = "Frames + STT",
+                        accent = Color(0xFFA855F7),
+                        modifier = Modifier.weight(1f).testTag("attach_video_option"),
+                        onClick = {
+                            showAttachSheet = false
+                            onPickVideo()
+                        },
+                    )
                     AttachActionCard(
                         icon = Icons.Rounded.UploadFile,
-                        title = "File",
-                        subtitle = "TXT, MD, Code",
+                        title = "File / Zip",
+                        subtitle = "Docs, Office, Code",
                         accent = Color(0xFF38BDF8),
                         modifier = Modifier.weight(1f).testTag("attach_file_option"),
                         onClick = {

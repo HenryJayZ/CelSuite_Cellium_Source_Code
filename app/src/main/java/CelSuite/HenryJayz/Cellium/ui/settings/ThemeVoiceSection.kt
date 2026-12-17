@@ -408,7 +408,7 @@ fun VoiceAndAudioLabCard(
     var editingLiveProfile by remember { mutableStateOf(false) }
 
     val selectedEngine = (if (editingLiveProfile) prefs.liveTtsEngine else prefs.ttsEngine)
-        .ifBlank { CelliumTtsEngine.ENGINE_SYNTH }
+        .ifBlank { CelliumTtsEngine.ENGINE_EDGE }
     val selectedVoiceId = if (editingLiveProfile) prefs.liveTtsVoiceName else prefs.ttsVoiceName
     val persistedPitch = if (editingLiveProfile) prefs.liveTtsPitch else prefs.ttsPitch
     val persistedRate = if (editingLiveProfile) prefs.liveTtsSpeechRate else prefs.ttsSpeechRate
@@ -751,7 +751,7 @@ fun VoiceAndAudioLabCard(
                         val defaultVoice = if (selectedVoiceId.startsWith("synth:")) selectedVoiceId else CelliumTtsEngine.SYNTH_VOICES.first().id
                         persistProfileVoice(CelliumTtsEngine.ENGINE_SYNTH, defaultVoice, pitchDraft, rateDraft)
                     },
-                    label = { Text("Synth (Default)", maxLines = 1, softWrap = false) },
+                    label = { Text("Synth Voices", maxLines = 1, softWrap = false) },
                 )
                 FilterChip(
                     selected = selectedEngine == CelliumTtsEngine.ENGINE_EDGE,
@@ -759,7 +759,7 @@ fun VoiceAndAudioLabCard(
                         val defaultVoice = if (selectedVoiceId.endsWith("Neural", true)) selectedVoiceId else CelliumTtsEngine.EDGE_VOICES.first().id
                         persistProfileVoice(CelliumTtsEngine.ENGINE_EDGE, defaultVoice, pitchDraft, rateDraft)
                     },
-                    label = { Text("Edge Neural", maxLines = 1, softWrap = false) },
+                    label = { Text("Edge Neural (Default)", maxLines = 1, softWrap = false) },
                 )
                 FilterChip(
                     selected = selectedEngine == CelliumTtsEngine.ENGINE_POLLY,

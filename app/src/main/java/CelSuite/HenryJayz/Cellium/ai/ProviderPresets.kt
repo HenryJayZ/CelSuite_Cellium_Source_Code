@@ -146,29 +146,52 @@ object ProviderPresets {
         RegexOption.IGNORE_CASE,
     )
 
+    private val MARKDOWN_HEADING_REGEX = Regex("""(?m)^#{1,6}\s+\S""")
+    private val MARKDOWN_LIST_REGEX = Regex("""(?m)^[-*+]\s+\S""")
+    private val MARKDOWN_LINK_REGEX = Regex("""\[[^\]\n]+\]\([^)\n]+\)""")
+
+    private fun looksLikeMarkdownContent(text: String): Boolean {
+        if (text.isBlank()) return false
+        return text.contains("```") ||
+            text.contains('`') ||
+            text.contains("**") ||
+            text.contains("__") ||
+            MARKDOWN_HEADING_REGEX.containsMatchIn(text) ||
+            MARKDOWN_LIST_REGEX.containsMatchIn(text) ||
+            MARKDOWN_LINK_REGEX.containsMatchIn(text)
+    }
+
     /**
      * Parses reasoning/thinking blocks from DeepSeek (<think>), Gemma (<thought>),
      * Claude/Qwen (<thinking>), and Reasoning models (<reasoning>), both complete and streaming.
+     * Guards against falsely swallowing genuine markdown-formatted response text inside a thinking drawer.
      */
     fun parseThoughts(raw: String): Pair<String, String> {
         val thoughts = StringBuilder()
-        var cleaned = raw
-        THOUGHT_CLOSED_REGEX.findAll(raw).forEach { match ->
+        var cleaned = THOUGHT_CLOSED_REGEX.replace(raw) { match ->
             val t = match.groupValues[2].trim()
-            if (t.isNotEmpty()) {
-                if (thoughts.isNotEmpty()) thoughts.append("\n\n")
-                thoughts.append(t)
+            if (t.isNotEmpty() && looksLikeMarkdownContent(t)) {
+                t
+            } else {
+                if (t.isNotEmpty()) {
+                    if (thoughts.isNotEmpty()) thoughts.append("\n\n")
+                    thoughts.append(t)
+                }
+                ""
             }
         }
-        cleaned = cleaned.replace(THOUGHT_CLOSED_REGEX, "")
         val openMatch = THOUGHT_OPEN_REGEX.find(cleaned)
         if (openMatch != null) {
             val partial = cleaned.substring(openMatch.range.last + 1).trim()
-            if (partial.isNotEmpty()) {
-                if (thoughts.isNotEmpty()) thoughts.append("\n\n")
-                thoughts.append(partial)
+            if (partial.isNotEmpty() && looksLikeMarkdownContent(partial)) {
+                cleaned = cleaned.removeRange(openMatch.range)
+            } else {
+                if (partial.isNotEmpty()) {
+                    if (thoughts.isNotEmpty()) thoughts.append("\n\n")
+                    thoughts.append(partial)
+                }
+                cleaned = cleaned.substring(0, openMatch.range.first)
             }
-            cleaned = cleaned.substring(0, openMatch.range.first)
         }
         // Strip any stray closing tag if model opened implicitly
         cleaned = cleaned.replace(Regex("""</(think|thought|thinking|reasoning)>""", RegexOption.IGNORE_CASE), "")

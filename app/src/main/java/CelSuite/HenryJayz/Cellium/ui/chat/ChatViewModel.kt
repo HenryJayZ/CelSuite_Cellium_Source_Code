@@ -30,6 +30,7 @@ import CelSuite.HenryJayz.Cellium.ai.ProviderCatalogEntry
 import CelSuite.HenryJayz.Cellium.ai.ProviderPresets
 import CelSuite.HenryJayz.Cellium.ai.UniversalLlmClient
 import CelSuite.HenryJayz.Cellium.ai.WebToolsClient
+import androidx.room.withTransaction
 import CelSuite.HenryJayz.Cellium.assistant.AgentPlanParser
 import CelSuite.HenryJayz.Cellium.assistant.AndroidDeviceActions
 import CelSuite.HenryJayz.Cellium.assistant.CelliumAgentTaskService
@@ -41,10 +42,12 @@ import CelSuite.HenryJayz.Cellium.core.CelliumSttEngine
 import CelSuite.HenryJayz.Cellium.core.CelliumTtsEngine
 import CelSuite.HenryJayz.Cellium.core.ContextModifyConfig
 import CelSuite.HenryJayz.Cellium.core.DevLogBuffer
+import CelSuite.HenryJayz.Cellium.core.DocumentExtractor
 import CelSuite.HenryJayz.Cellium.core.PreferencesStore
 import CelSuite.HenryJayz.Cellium.core.RegisteredLocalModel
 import CelSuite.HenryJayz.Cellium.core.SecureKaggleStore
 import CelSuite.HenryJayz.Cellium.core.StarredModelEntry
+import CelSuite.HenryJayz.Cellium.core.VideoProcessor
 import CelSuite.HenryJayz.Cellium.data.BuiltInPersonas
 import CelSuite.HenryJayz.Cellium.data.CustomPersona
 import CelSuite.HenryJayz.Cellium.data.PersonaSpec
@@ -98,7 +101,14 @@ data class PendingAgentGuard(
 data class AttachedTextFile(
     val fileName: String,
     val content: String,
+    val mimeType: String = "text/plain",
+    val rawBase64: String = "",
+    val supportsNativeInlineData: Boolean = false,
+    val isArchive: Boolean = false,
+    val localPath: String = "",
 )
+
+private class OfflineDropException(cause: Throwable) : Exception(cause.message ?: "Offline", cause)
 
 data class CelliumUiState(
     val providers: List<ProviderProfileEntity> = emptyList(),
@@ -249,17 +259,87 @@ class CelliumViewModel(application: Application) : AndroidViewModel(application)
     @Volatile private var activeStreamSpeakerName: String = "Cel"
 
     val arenaController = ArenaController(
+        appContext = appContext,
         scope = viewModelScope,
         dao = dao,
         prefsStore = prefsStore,
         preferencesProvider = { preferences.value },
         llmClient = llmClient,
+        webTools = webTools,
+        shizukuBridge = shizukuBridge,
         onDeviceEngine = onDeviceEngine,
         soundEngine = soundEngine,
         providersProvider = { _uiState.value.providers },
         customPersonasProvider = { _uiState.value.customPersonas },
         memoriesProvider = { _uiState.value.memories },
         maxAutoRetriesProvider = { preferences.value.maxAutoRetries },
+        isKaggleConfiguredProvider = { kaggleEngine.isConfigured(preferences.value) },
+        isShizukuConnectedProvider = {
+            val st = _uiState.value.shizukuStatus
+            st == ShizukuStatus.CONNECTED_SHELL || st == ShizukuStatus.CONNECTED_ROOT
+        },
+        saveAttachmentBitmap = { bmp -> saveAttachmentLocally(bmp) },
+        webImagesDirProvider = { webImagesDir() },
+        localWorkspaceDirProvider = { resolveLocalWorkspaceDir() },
+        copyImageToWorkspace = { file -> copyImageToAgentWorkspace(file) },
+        loadLocalImage = { rawPath ->
+            val st = _uiState.value.shizukuStatus
+            val shizukuConnected = st == ShizukuStatus.CONNECTED_SHELL || st == ShizukuStatus.CONNECTED_ROOT
+            loadLocalOrShizukuBitmap(rawPath, shizukuConnected)
+        },
+        generateImageForTurn = { prompt, engine, size, editLast, batch, onStatus ->
+            val prefs = preferences.value
+            val rawEng = engine.trim().lowercase()
+            val resolvedEngine = when {
+                rawEng.contains("kaggle") || rawEng.contains("sdxl") -> "kaggle"
+                rawEng.contains("horde") -> "aihorde"
+                rawEng.contains("pollinations") -> "pollinations"
+                rawEng.contains("hugging") || rawEng == "hf" -> "huggingface"
+                rawEng.contains("openai") || rawEng.contains("dall") || rawEng.contains("gpt-image") -> "openai"
+                rawEng.contains("custom") -> "custom"
+                else -> prefs.imagineProvider
+            }
+            val initPath = if (editLast) {
+                _uiState.value.lastGeneratedImagePath ?: _uiState.value.artworks.firstOrNull()?.localPath
+            } else null
+            val useKaggle = kaggleEngine.isConfigured(prefs) && (resolvedEngine == "kaggle" || editLast)
+            val sizeRaw = size.trim().lowercase()
+            if (useKaggle) {
+                val sizeForCall = when {
+                    sizeRaw.contains("x") -> KaggleImageEngine.SIZE_PRESETS.firstOrNull { it.startsWith(sizeRaw.substringBefore(" ")) } ?: prefs.kaggleSize
+                    sizeRaw == "square" || sizeRaw == "1:1" -> "1024x1024 (1:1)"
+                    sizeRaw == "landscape" || sizeRaw == "16:9" -> "1216x832 (16:9)"
+                    sizeRaw == "portrait" || sizeRaw == "9:16" -> "832x1216 (9:16)"
+                    else -> prefs.kaggleSize
+                }
+                generateKaggleBatch(
+                    prompt = prompt,
+                    stickyPrompt = prefs.kaggleStickyPrompt,
+                    negativePrompt = prefs.kaggleNegativePrompt,
+                    presetLabel = prefs.kagglePreset,
+                    sizeLabel = sizeForCall,
+                    steps = prefs.kaggleSteps,
+                    guidance = prefs.kaggleGuidance,
+                    batch = batch.coerceIn(1, 4),
+                    seed = prefs.kaggleSeed,
+                    initImagePath = initPath,
+                    denoise = 0.75f,
+                    onStatus = onStatus,
+                ).map { it.first().localPath }
+            } else {
+                val ar = when {
+                    sizeRaw == "landscape" || sizeRaw.contains("16:9") || sizeRaw.startsWith("1216x832") -> "16:9"
+                    sizeRaw == "portrait" || sizeRaw.contains("9:16") || sizeRaw.startsWith("832x1216") -> "9:16"
+                    else -> "1:1"
+                }
+                generateArtwork(
+                    prompt = prompt,
+                    negativePrompt = prefs.kaggleNegativePrompt,
+                    aspectRatio = ar,
+                    providerOverride = resolvedEngine,
+                ).map { it.localPath }
+            }
+        },
         onArenaConfigChanged = { scheduleBackgroundCloudSync() },
         onNotifyIfBackground = { sid, title, speaker, text ->
             maybePostReplyNotification(sid, title, speaker, text, isArena = true)
@@ -405,10 +485,18 @@ class CelliumViewModel(application: Application) : AndroidViewModel(application)
         val promptText: String,
         val attachmentBitmaps: List<Bitmap>,
         val attachedFile: AttachedTextFile?,
+        val attachedVideo: VideoProcessor.AttachedVideo? = null,
         val saveAsCompactSummary: Boolean = false,
     )
 
+    private data class PendingOfflineUrlRequest(
+        val sessionId: String,
+        val urls: List<String>,
+        val remainingText: String,
+    )
+
     private val offlineQueue = LinkedHashMap<String, QueuedOfflineRequest>()
+    private val pendingUrlQueue = LinkedHashMap<String, PendingOfflineUrlRequest>()
     private var connectivityManager: ConnectivityManager? = null
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
     @Volatile private var activeAgentTaskId: String? = null
@@ -427,6 +515,16 @@ class CelliumViewModel(application: Application) : AndroidViewModel(application)
         registerConnectivityMonitor()
         viewModelScope.launch(Dispatchers.IO) {
             runCatching { CelSuite.HenryJayz.Cellium.avatar.AvatarLibrary.load(appContext) }
+            runCatching {
+                DocumentExtractor.ensureNomedia(attachmentsDir())
+                DocumentExtractor.ensureNomedia(webImagesDir())
+                DocumentExtractor.ensureNomedia(VideoProcessor.videosDir(appContext))
+                DocumentExtractor.ensureNomedia(imagineClient.galleryDir())
+                val ws = resolveLocalWorkspaceDir()
+                DocumentExtractor.ensureNomedia(ws)
+                DocumentExtractor.ensureNomedia(File(ws, "images"))
+                DocumentExtractor.ensureNomedia(File(ws, "videos"))
+            }
         }
     }
 
@@ -466,14 +564,37 @@ class CelliumViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    private fun currentOfflineQueuedSessionIds(): Set<String> {
+        val chatQueued = synchronized(offlineQueue) { offlineQueue.keys.toSet() }
+        val urlQueued = synchronized(pendingUrlQueue) { pendingUrlQueue.keys.toSet() }
+        return chatQueued + urlQueued
+    }
+
     private fun flushOfflineQueueIfOnline() {
         if (!isDeviceOnlineNow()) return
+        val nextUrl = synchronized(pendingUrlQueue) {
+            val firstKey = pendingUrlQueue.keys.firstOrNull() ?: return@synchronized null
+            pendingUrlQueue.remove(firstKey)
+        }
+        if (nextUrl != null) {
+            _uiState.value = _uiState.value.copy(
+                offlineQueuedSessions = currentOfflineQueuedSessionIds(),
+                retryStatusText = "Back online — reading queued URL(s)...",
+            )
+            processOnlineUrlFetch(
+                sessionId = nextUrl.sessionId,
+                urls = nextUrl.urls,
+                remainingText = nextUrl.remainingText,
+            )
+            return
+        }
+
         val next = synchronized(offlineQueue) {
             val firstKey = offlineQueue.keys.firstOrNull() ?: return@synchronized null
             offlineQueue.remove(firstKey)
         } ?: return
         _uiState.value = _uiState.value.copy(
-            offlineQueuedSessions = synchronized(offlineQueue) { offlineQueue.keys.toSet() },
+            offlineQueuedSessions = currentOfflineQueuedSessionIds(),
             retryStatusText = "Back online — sending queued message...",
         )
         runAssistantGeneration(
@@ -483,6 +604,7 @@ class CelliumViewModel(application: Application) : AndroidViewModel(application)
             promptText = next.promptText,
             attachmentBitmaps = next.attachmentBitmaps,
             attachedFile = next.attachedFile,
+            attachedVideo = next.attachedVideo,
             saveAsCompactSummary = next.saveAsCompactSummary,
         )
     }
@@ -771,12 +893,13 @@ class CelliumViewModel(application: Application) : AndroidViewModel(application)
         _activeSessionId.value = sessionId
         CelliumNotificationManager.clearSessionNotification(appContext, sessionId)
         val sess = _uiState.value.sessions.firstOrNull { it.id == sessionId }
-        val isQueued = synchronized(offlineQueue) { offlineQueue.containsKey(sessionId) }
+        val isQueued = synchronized(offlineQueue) { offlineQueue.containsKey(sessionId) } ||
+            synchronized(pendingUrlQueue) { pendingUrlQueue.containsKey(sessionId) }
         _uiState.value = _uiState.value.copy(
             activeSessionId = sessionId,
             activePersonaId = sess?.personaId ?: preferences.value.defaultPersonaId,
             unreadReplySessions = _uiState.value.unreadReplySessions - sessionId,
-            retryStatusText = if (isQueued) "Offline, sending later" else _uiState.value.retryStatusText,
+            retryStatusText = if (isQueued) "Offline, sending later" else "",
             pendingGuard = null,
             errorMessage = null,
         )
@@ -910,6 +1033,7 @@ class CelliumViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             dao.deleteMessagesForSession(sessionId)
             dao.deleteSession(sessionId)
+            arenaController.clearSessionIfMatches(sessionId)
             if (_activeSessionId.value == sessionId) {
                 _activeSessionId.value = _uiState.value.sessions.firstOrNull {
                     it.id != sessionId && !it.isArena && !it.isLocked
@@ -1037,12 +1161,79 @@ class CelliumViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun deleteMessage(message: MessageEntity) {
+        deleteSingleMessage(message)
+    }
+
+    /**
+     * Deletes ONLY this message while cleanly re-parenting any direct children to its parent,
+     * running inside a Room transaction so branches are never broken or orphaned.
+     */
+    fun deleteSingleMessage(message: MessageEntity) {
         soundEngine.playClick()
         viewModelScope.launch {
-            dao.deleteMessage(message.id)
             val sid = message.sessionId
-            if (message.parentId != null) {
-                _selectedLeafBySession.value = _selectedLeafBySession.value + (sid to message.parentId)
+            val nextLeaf = db.withTransaction {
+                val allMsgs = dao.getMessagesForSessionOnce(sid)
+                val directChildren = allMsgs.filter { it.parentId == message.id }
+                directChildren.forEach { child ->
+                    dao.upsertMessage(child.copy(parentId = message.parentId))
+                }
+                dao.deleteMessage(message.id)
+
+                val remaining = dao.getMessagesForSessionOnce(sid)
+                val remainingIds = remaining.map { it.id }.toSet()
+                val curLeaf = _selectedLeafBySession.value[sid] ?: dao.getSession(sid)?.activeLeafId
+                if (curLeaf != null && curLeaf != message.id && curLeaf in remainingIds) {
+                    curLeaf
+                } else {
+                    directChildren.firstOrNull()?.id?.takeIf { it in remainingIds }
+                        ?: remaining.firstOrNull { it.parentId == message.parentId }?.id
+                        ?: message.parentId?.takeIf { it in remainingIds }
+                        ?: remaining.lastOrNull()?.id
+                        ?: ""
+                }
+            }
+            if (nextLeaf.isNotBlank()) {
+                _selectedLeafBySession.value = _selectedLeafBySession.value + (sid to nextLeaf)
+            } else {
+                _selectedLeafBySession.value = _selectedLeafBySession.value - sid
+            }
+            refreshSessionStats(sid)
+        }
+    }
+
+    /**
+     * Deletes this message AND every descendant branch below it in one atomic transaction.
+     */
+    fun deleteMessageAndBelow(message: MessageEntity) {
+        soundEngine.playClick()
+        viewModelScope.launch {
+            val sid = message.sessionId
+            val nextLeaf = db.withTransaction {
+                val allMsgs = dao.getMessagesForSessionOnce(sid)
+                val childrenByParent = allMsgs.groupBy { it.parentId }
+                val toDelete = LinkedHashSet<String>()
+                val queue = ArrayDeque<String>()
+                queue.add(message.id)
+                while (queue.isNotEmpty()) {
+                    val cur = queue.removeFirst()
+                    if (toDelete.add(cur)) {
+                        childrenByParent[cur].orEmpty().forEach { child ->
+                            queue.add(child.id)
+                        }
+                    }
+                }
+                toDelete.forEach { id -> dao.deleteMessage(id) }
+                val remaining = dao.getMessagesForSessionOnce(sid)
+                val remainingIds = remaining.map { it.id }.toSet()
+                message.parentId?.takeIf { it in remainingIds }
+                    ?: remaining.lastOrNull()?.id
+                    ?: ""
+            }
+            if (nextLeaf.isNotBlank()) {
+                _selectedLeafBySession.value = _selectedLeafBySession.value + (sid to nextLeaf)
+            } else {
+                _selectedLeafBySession.value = _selectedLeafBySession.value - sid
             }
             refreshSessionStats(sid)
         }
@@ -1083,11 +1274,23 @@ class CelliumViewModel(application: Application) : AndroidViewModel(application)
 
     /**
      * Edit ANY message (User OR Cel Assistant) in-place without creating a new branch.
-     * Uses strict buildAncestorPath so the edited user prompt is NEVER double-sent.
+     * Supports editing Thought Process text and adding/removing attachments cleanly.
      */
-    fun editMessageInPlace(original: MessageEntity, editedText: String, regenerateIfUser: Boolean = false) {
+    fun editMessageInPlace(
+        original: MessageEntity,
+        editedText: String,
+        regenerateIfUser: Boolean = false,
+        editedThought: String = original.thought,
+        updatedAttachmentPath: String = original.attachmentPath,
+        keepFile: Boolean = true,
+    ) {
         val clean = editedText.trim()
-        if (clean.isEmpty()) return
+        val cleanThought = editedThought.trim()
+        val cleanAttachPaths = updatedAttachmentPath.trim()
+        val keepFileName = if (keepFile) original.attachmentFileName else ""
+        val keepFileContent = if (keepFile) original.attachmentFileContent else ""
+        if (clean.isEmpty() && cleanThought.isEmpty() && cleanAttachPaths.isEmpty() && keepFileName.isEmpty()) return
+
         soundEngine.playClick()
         val shouldRegenerate = original.role == "user" && regenerateIfUser && !_uiState.value.isStreaming
         if (shouldRegenerate) {
@@ -1097,7 +1300,11 @@ class CelliumViewModel(application: Application) : AndroidViewModel(application)
             dao.upsertMessage(
                 original.copy(
                     content = clean,
-                    tokenEstimate = ProviderPresets.estimateTokens(clean),
+                    thought = cleanThought,
+                    attachmentPath = cleanAttachPaths,
+                    attachmentFileName = keepFileName,
+                    attachmentFileContent = keepFileContent,
+                    tokenEstimate = ProviderPresets.estimateTokens(clean + cleanThought),
                     isError = false,
                 )
             )
@@ -1105,11 +1312,11 @@ class CelliumViewModel(application: Application) : AndroidViewModel(application)
             if (shouldRegenerate) {
                 val all = dao.getMessagesForSessionOnce(original.sessionId)
                 val historyBefore = ChatTreeHelper.buildAncestorPath(all, original.parentId)
-                val file = if (original.attachmentFileName.isNotBlank()) {
-                    AttachedTextFile(original.attachmentFileName, original.attachmentFileContent)
+                val file = if (keepFileName.isNotBlank()) {
+                    AttachedTextFile(keepFileName, keepFileContent)
                 } else null
                 val reloadedBitmaps = withContext(Dispatchers.IO) {
-                    loadBitmapsFromAttachmentPaths(original.attachmentPath)
+                    loadBitmapsFromAttachmentPaths(cleanAttachPaths)
                 }
                 runAssistantGeneration(
                     sessionId = original.sessionId,
@@ -1123,19 +1330,39 @@ class CelliumViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    fun editMessageAsBranch(original: MessageEntity, editedText: String, regenerateIfUser: Boolean = true) {
+    fun editMessageAsBranch(
+        original: MessageEntity,
+        editedText: String,
+        regenerateIfUser: Boolean = true,
+        editedThought: String = original.thought,
+        updatedAttachmentPath: String = original.attachmentPath,
+        keepFile: Boolean = true,
+    ) {
         val clean = editedText.trim()
-        if (clean.isEmpty()) return
+        val cleanThought = editedThought.trim()
+        val cleanAttachPaths = updatedAttachmentPath.trim()
+        val keepFileName = if (keepFile) original.attachmentFileName else ""
+        val keepFileContent = if (keepFile) original.attachmentFileContent else ""
+        if (clean.isEmpty() && cleanThought.isEmpty() && cleanAttachPaths.isEmpty() && keepFileName.isEmpty()) return
+
         soundEngine.playPop()
         if (original.role == "user") {
             if (regenerateIfUser && !_uiState.value.isStreaming) {
-                sendMessageInternal(
-                    prompt = clean,
-                    attachmentBitmaps = emptyList(),
-                    attachedFile = null,
-                    explicitParentId = original.parentId,
-                    sessionIdOverride = original.sessionId,
-                )
+                viewModelScope.launch {
+                    val file = if (keepFileName.isNotBlank()) {
+                        AttachedTextFile(keepFileName, keepFileContent)
+                    } else null
+                    val reloadedBitmaps = withContext(Dispatchers.IO) {
+                        loadBitmapsFromAttachmentPaths(cleanAttachPaths)
+                    }
+                    sendMessageInternal(
+                        prompt = clean,
+                        attachmentBitmaps = reloadedBitmaps,
+                        attachedFile = file,
+                        explicitParentId = original.parentId,
+                        sessionIdOverride = original.sessionId,
+                    )
+                }
             } else {
                 viewModelScope.launch {
                     val newId = UUID.randomUUID().toString()
@@ -1143,7 +1370,11 @@ class CelliumViewModel(application: Application) : AndroidViewModel(application)
                         original.copy(
                             id = newId,
                             content = clean,
-                            tokenEstimate = ProviderPresets.estimateTokens(clean),
+                            thought = cleanThought,
+                            attachmentPath = cleanAttachPaths,
+                            attachmentFileName = keepFileName,
+                            attachmentFileContent = keepFileContent,
+                            tokenEstimate = ProviderPresets.estimateTokens(clean + cleanThought),
                             createdAtMs = System.currentTimeMillis(),
                         )
                     )
@@ -1158,7 +1389,11 @@ class CelliumViewModel(application: Application) : AndroidViewModel(application)
                     original.copy(
                         id = newId,
                         content = clean,
-                        tokenEstimate = ProviderPresets.estimateTokens(clean),
+                        thought = cleanThought,
+                        attachmentPath = cleanAttachPaths,
+                        attachmentFileName = keepFileName,
+                        attachmentFileContent = keepFileContent,
+                        tokenEstimate = ProviderPresets.estimateTokens(clean + cleanThought),
                         isError = false,
                         createdAtMs = System.currentTimeMillis(),
                     )
@@ -1240,6 +1475,8 @@ class CelliumViewModel(application: Application) : AndroidViewModel(application)
             prompt = prompt,
             attachmentBitmaps = if (attachmentBitmap != null) listOf(attachmentBitmap) else emptyList(),
             attachedFile = attachedFile,
+            seeOnceFlags = emptyList(),
+            attachedVideo = null,
         )
     }
 
@@ -1247,9 +1484,11 @@ class CelliumViewModel(application: Application) : AndroidViewModel(application)
         prompt: String,
         attachmentBitmaps: List<Bitmap>,
         attachedFile: AttachedTextFile? = null,
+        seeOnceFlags: List<Boolean> = emptyList(),
+        attachedVideo: VideoProcessor.AttachedVideo? = null,
     ) {
         val trimmed = prompt.trim()
-        if ((trimmed.isEmpty() && attachmentBitmaps.isEmpty() && attachedFile == null) || _uiState.value.isStreaming) return
+        if ((trimmed.isEmpty() && attachmentBitmaps.isEmpty() && attachedFile == null && attachedVideo == null) || _uiState.value.isStreaming) return
 
         // /clear
         if (trimmed.equals("/clear", ignoreCase = true)) {
@@ -1273,11 +1512,14 @@ class CelliumViewModel(application: Application) : AndroidViewModel(application)
             }
         }
 
-        // /url <link>
-        if (trimmed.startsWith("/url ", ignoreCase = true)) {
-            val raw = trimmed.removePrefix("/url ").trim()
+        // /url <link(s)> [optional follow-up prompt]
+        if (trimmed.equals("/url", ignoreCase = true) || trimmed.startsWith("/url ", ignoreCase = true)) {
+            val raw = trimmed.drop(4).trim()
             if (raw.isNotEmpty()) {
                 runUrlReaderInChat(raw)
+                return
+            } else {
+                showBanner("Enter one or more URLs after /url (e.g. /url https://example.com)")
                 return
             }
         }
@@ -1340,14 +1582,26 @@ class CelliumViewModel(application: Application) : AndroidViewModel(application)
                     )
                     _selectedLeafBySession.value = _selectedLeafBySession.value + (sid to userId)
                     val assessment = CommandGuard.assess(cmd)
-                    _uiState.value = _uiState.value.copy(pendingGuard = PendingAgentGuard(sid, userId, assessment))
+                    if (preferences.value.agentAutoApproveSafe && assessment.tier != CommandSafetyTier.BLOCKED) {
+                        executeAgentCommand(sid, userId, assessment.command)
+                    } else {
+                        _uiState.value = _uiState.value.copy(pendingGuard = PendingAgentGuard(sid, userId, assessment))
+                    }
                 }
                 return
             }
         }
 
         val lastId = _uiState.value.activeMessages.lastOrNull()?.id
-        sendMessageInternal(trimmed, attachmentBitmaps, attachedFile, explicitParentId = lastId, sessionIdOverride = null)
+        sendMessageInternal(
+            prompt = trimmed,
+            attachmentBitmaps = attachmentBitmaps,
+            attachedFile = attachedFile,
+            explicitParentId = lastId,
+            sessionIdOverride = null,
+            seeOnceFlags = seeOnceFlags,
+            attachedVideo = attachedVideo,
+        )
     }
 
     private fun runCompactCommand(extraFocus: String) {
@@ -1409,21 +1663,141 @@ class CelliumViewModel(application: Application) : AndroidViewModel(application)
 
     private fun runUrlReaderInChat(rawInput: String) {
         soundEngine.playSend()
-        val parts = rawInput.split(" ", limit = 2)
-        val url = parts[0]
-        val question = parts.getOrNull(1)?.trim().orEmpty().ifBlank { "Summarize this page clearly with key takeaways." }
+        val urlRegex = Regex("""https?://[^\s<>"{}|\\^`\[\]]+""", RegexOption.IGNORE_CASE)
+        val matched = urlRegex.findAll(rawInput).map { it.value.trimEnd('.', ',', ';', ')') }.distinct().toList()
+        val urls: List<String>
+        val remainingText: String
+        if (matched.isNotEmpty()) {
+            urls = matched
+            remainingText = urlRegex.replace(rawInput, " ")
+                .replace(Regex("""\s+"""), " ")
+                .trim()
+        } else {
+            val tokens = rawInput.split(Regex("""\s+"""), limit = 2)
+            val first = tokens.firstOrNull().orEmpty().trim()
+            if (first.isBlank()) {
+                showBanner("Enter one or more URLs after /url.")
+                return
+            }
+            urls = listOf(if (first.startsWith("http", ignoreCase = true)) first else "https://$first")
+            remainingText = tokens.getOrNull(1)?.trim().orEmpty()
+        }
+
         viewModelScope.launch {
-            _uiState.value = _uiState.value.copy(isStreaming = true, streamingContent = "Reading $url...", errorMessage = null)
-            val res = webTools.readUrl(url)
-            _uiState.value = _uiState.value.copy(isStreaming = false, streamingContent = "")
-            val body = res.getOrElse { "Failed reading $url: ${it.localizedMessage}" }
-            val lastId = _uiState.value.activeMessages.lastOrNull()?.id
-            sendMessageInternal(
-                prompt = "$question ($url)",
+            val sid = ensureActiveSession(urls.firstOrNull() ?: "Webpage Extract")
+            if (!isDeviceOnlineNow()) {
+                synchronized(pendingUrlQueue) {
+                    pendingUrlQueue[sid] = PendingOfflineUrlRequest(sid, urls, remainingText)
+                }
+                _uiState.value = _uiState.value.copy(
+                    isOnline = false,
+                    isStreaming = false,
+                    streamingContent = "",
+                    streamingThought = "",
+                    offlineQueuedSessions = currentOfflineQueuedSessionIds(),
+                    retryStatusText = "Offline, reading webpage when back online...",
+                    errorMessage = null,
+                )
+                return@launch
+            }
+            processOnlineUrlFetch(sid, urls, remainingText)
+        }
+    }
+
+    private fun processOnlineUrlFetch(sessionId: String, urls: List<String>, remainingText: String) {
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(
+                isStreaming = true,
+                streamingContent = "Reading ${urls.size} webpage(s)...",
+                retryStatusText = "Reading ${urls.size} webpage(s)...",
+                errorMessage = null,
+            )
+            val combinedBody = StringBuilder()
+            var abortedOffline = false
+            for ((idx, url) in urls.withIndex()) {
+                _uiState.value = _uiState.value.copy(
+                    retryStatusText = "Reading ${idx + 1}/${urls.size}: $url",
+                )
+                val res = webTools.readUrl(url)
+                if (res.isFailure && !isDeviceOnlineNow()) {
+                    abortedOffline = true
+                    break
+                }
+                val text = res.getOrElse { "Failed reading $url: ${it.localizedMessage}" }
+                combinedBody.append("=== Webpage ${idx + 1}: $url ===\n")
+                combinedBody.append(text.trim()).append("\n\n")
+            }
+
+            if (abortedOffline) {
+                synchronized(pendingUrlQueue) {
+                    pendingUrlQueue[sessionId] = PendingOfflineUrlRequest(sessionId, urls, remainingText)
+                }
+                _uiState.value = _uiState.value.copy(
+                    isOnline = false,
+                    isStreaming = false,
+                    streamingContent = "",
+                    offlineQueuedSessions = currentOfflineQueuedSessionIds(),
+                    retryStatusText = "Offline, reading webpage when back online...",
+                )
+                return@launch
+            }
+
+            _uiState.value = _uiState.value.copy(isStreaming = false, streamingContent = "", retryStatusText = "")
+            val webFile = AttachedTextFile(
+                fileName = if (urls.size == 1) "webpage_extract.txt" else "webpages_${urls.size}.txt",
+                content = combinedBody.toString().trim(),
+            )
+            val linksDisplay = urls.joinToString("\n")
+            val allBefore = dao.getMessagesForSessionOnce(sessionId)
+            val baseParentId = allBefore.lastOrNull()?.id
+
+            val linksMsgId = UUID.randomUUID().toString()
+            val linksMsg = MessageEntity(
+                id = linksMsgId,
+                sessionId = sessionId,
+                parentId = baseParentId,
+                role = "user",
+                content = linksDisplay,
+                attachmentFileName = webFile.fileName,
+                attachmentFileContent = webFile.content,
+                tokenEstimate = ProviderPresets.estimateTokens(linksDisplay + webFile.content.take(4000)),
+            )
+            dao.upsertMessage(linksMsg)
+
+            val promptParentId: String
+            val promptTextForAi: String
+            val historyForAi: List<MessageEntity>
+            if (remainingText.isNotBlank()) {
+                val followMsgId = UUID.randomUUID().toString()
+                val followMsg = MessageEntity(
+                    id = followMsgId,
+                    sessionId = sessionId,
+                    parentId = linksMsgId,
+                    role = "user",
+                    content = remainingText,
+                    tokenEstimate = ProviderPresets.estimateTokens(remainingText),
+                )
+                dao.upsertMessage(followMsg)
+                _selectedLeafBySession.value = _selectedLeafBySession.value + (sessionId to followMsgId)
+                refreshSessionStats(sessionId, firstPromptHint = remainingText)
+                promptParentId = followMsgId
+                promptTextForAi = remainingText
+                historyForAi = ChatTreeHelper.buildAncestorPath(dao.getMessagesForSessionOnce(sessionId), linksMsgId)
+            } else {
+                _selectedLeafBySession.value = _selectedLeafBySession.value + (sessionId to linksMsgId)
+                refreshSessionStats(sessionId, firstPromptHint = urls.firstOrNull())
+                promptParentId = linksMsgId
+                promptTextForAi = "Summarize ${if (urls.size == 1) "this webpage" else "these ${urls.size} webpages"} clearly with key takeaways:\n$linksDisplay"
+                historyForAi = ChatTreeHelper.buildAncestorPath(allBefore, baseParentId)
+            }
+
+            runAssistantGeneration(
+                sessionId = sessionId,
+                parentMessageId = promptParentId,
+                historyBeforePrompt = historyForAi,
+                promptText = promptTextForAi,
                 attachmentBitmaps = emptyList(),
-                attachedFile = AttachedTextFile("webpage_extract.txt", body),
-                explicitParentId = lastId,
-                sessionIdOverride = null,
+                attachedFile = webFile,
             )
         }
     }
@@ -1434,17 +1808,32 @@ class CelliumViewModel(application: Application) : AndroidViewModel(application)
         attachedFile: AttachedTextFile?,
         explicitParentId: String?,
         sessionIdOverride: String?,
+        seeOnceFlags: List<Boolean> = emptyList(),
+        attachedVideo: VideoProcessor.AttachedVideo? = null,
     ) {
         soundEngine.playSend()
         viewModelScope.launch {
-            val fallbackTitle = attachedFile?.fileName ?: if (attachmentBitmaps.size > 1) "${attachmentBitmaps.size} Images" else "Image Analysis"
+            val fallbackTitle = attachedVideo?.fileName
+                ?: attachedFile?.fileName
+                ?: if (attachmentBitmaps.size > 1) "${attachmentBitmaps.size} Images" else "Image Analysis"
             val sid = sessionIdOverride ?: ensureActiveSession(prompt.ifBlank { fallbackTitle })
-            val savedPaths = attachmentBitmaps.mapNotNull { bmp ->
-                saveAttachmentLocally(bmp).takeIf { it.isNotBlank() }
+
+            val savedPaths = mutableListOf<String>()
+            val nonSeeOnceSavedPaths = mutableListOf<String>()
+            attachmentBitmaps.forEachIndexed { idx, bmp ->
+                if (seeOnceFlags.getOrNull(idx) == true) {
+                    savedPaths.add("SEE_ONCE_VIEWED")
+                } else {
+                    val p = saveAttachmentLocally(bmp)
+                    if (p.isNotBlank()) {
+                        savedPaths.add(p)
+                        nonSeeOnceSavedPaths.add(p)
+                    }
+                }
             }
             val attachPaths = savedPaths.joinToString("\n")
-            val agentCopiedPaths = if (preferences.value.agentModeEnabled && savedPaths.isNotEmpty()) {
-                savedPaths.mapNotNull { copyImageToAgentWorkspace(File(it)) }
+            val agentCopiedPaths = if (preferences.value.agentModeEnabled && nonSeeOnceSavedPaths.isNotEmpty()) {
+                nonSeeOnceSavedPaths.mapNotNull { copyImageToAgentWorkspace(File(it)) }
             } else emptyList()
 
             val userMsgId = UUID.randomUUID().toString()
@@ -1453,11 +1842,37 @@ class CelliumViewModel(application: Application) : AndroidViewModel(application)
 
             val displayContent = prompt.ifBlank {
                 when {
+                    attachedVideo != null -> "Analyze attached video: ${attachedVideo.fileName} (${attachedVideo.formattedDuration()})"
                     attachedFile != null -> "Analyze attached file: ${attachedFile.fileName}"
                     attachmentBitmaps.size > 1 -> "[Attached ${attachmentBitmaps.size} Images]"
                     else -> "[Attached Image]"
                 }
             }
+
+            val videoContextText = attachedVideo?.let { v ->
+                buildString {
+                    appendLine("[Video Attached: ${v.fileName} | Duration: ${v.formattedDuration()} | Resolution: ${v.width}x${v.height} | Path: ${v.localPath}]")
+                    if (v.transcript.isNotBlank()) {
+                        appendLine("Audio Transcript:")
+                        appendLine(v.transcript)
+                    } else if (v.transcriptNote.isNotBlank()) {
+                        appendLine("Audio Note: ${v.transcriptNote}")
+                    }
+                }.trim()
+            }.orEmpty()
+
+            val mergedFileForModel = when {
+                attachedFile != null && videoContextText.isNotBlank() -> attachedFile.copy(
+                    content = "$videoContextText\n\n${attachedFile.content}".trim(),
+                )
+                attachedFile != null -> attachedFile
+                attachedVideo != null -> AttachedTextFile(
+                    fileName = "video_${attachedVideo.fileName}.txt",
+                    content = videoContextText,
+                )
+                else -> null
+            }
+
             val userMsg = MessageEntity(
                 id = userMsgId,
                 sessionId = sid,
@@ -1465,25 +1880,37 @@ class CelliumViewModel(application: Application) : AndroidViewModel(application)
                 role = "user",
                 content = displayContent,
                 attachmentPath = attachPaths,
-                attachmentFileName = attachedFile?.fileName.orEmpty(),
-                attachmentFileContent = attachedFile?.content.orEmpty(),
+                attachmentFileName = attachedFile?.fileName ?: attachedVideo?.let { "Video: ${it.fileName} (${it.formattedDuration()})" }.orEmpty(),
+                attachmentFileContent = attachedFile?.content ?: videoContextText,
                 tokenEstimate = ProviderPresets.estimateTokens(displayContent),
             )
             dao.upsertMessage(userMsg)
             _selectedLeafBySession.value = _selectedLeafBySession.value + (sid to userMsgId)
             refreshSessionStats(sid, firstPromptHint = displayContent)
 
-            val promptForModel = if (agentCopiedPaths.isNotEmpty()) {
-                "$displayContent\n\n[Agent Mode Note: The attached image(s) have been copied to your project workspace for inspection anytime: ${agentCopiedPaths.joinToString(", ")}]"
-            } else displayContent
+            val bitmapsForModel = buildList {
+                if (attachedVideo != null) addAll(attachedVideo.overviewFrames)
+                addAll(attachmentBitmaps)
+            }
+
+            val promptForModel = buildString {
+                append(displayContent)
+                if (agentCopiedPaths.isNotEmpty()) {
+                    append("\n\n[Agent Mode Note: The attached image(s) have been copied to your project workspace for inspection anytime: ${agentCopiedPaths.joinToString(", ")}]")
+                }
+                if (seeOnceFlags.any { it }) {
+                    append("\n\n[Privacy Note: One or more attached photos are See-Once ephemeral images visible only on this turn.]")
+                }
+            }
 
             runAssistantGeneration(
                 sessionId = sid,
                 parentMessageId = userMsgId,
                 historyBeforePrompt = historyBefore,
                 promptText = promptForModel,
-                attachmentBitmaps = attachmentBitmaps,
-                attachedFile = attachedFile,
+                attachmentBitmaps = bitmapsForModel,
+                attachedFile = mergedFileForModel,
+                attachedVideo = attachedVideo,
             )
         }
     }
@@ -1500,6 +1927,7 @@ class CelliumViewModel(application: Application) : AndroidViewModel(application)
         promptText: String,
         attachmentBitmaps: List<Bitmap>,
         attachedFile: AttachedTextFile?,
+        attachedVideo: VideoProcessor.AttachedVideo? = null,
         saveAsCompactSummary: Boolean = false,
     ) {
         val prov = _uiState.value.activeProvider ?: ProviderPresets.defaultProfiles().first()
@@ -1531,19 +1959,18 @@ class CelliumViewModel(application: Application) : AndroidViewModel(application)
                     promptText = promptText,
                     attachmentBitmaps = attachmentBitmaps,
                     attachedFile = attachedFile,
+                    attachedVideo = attachedVideo,
                     saveAsCompactSummary = saveAsCompactSummary,
                 )
             }
-            _streamingParentId.value = parentMessageId
-            activeStreamSessionId = sessionId
-            activeStreamParentId = parentMessageId
+            _streamingParentId.value = null
             _uiState.value = _uiState.value.copy(
                 isOnline = false,
-                isStreaming = true,
+                isStreaming = false,
                 streamingContent = "",
                 streamingThought = "",
-                streamingParentMessageId = parentMessageId,
-                offlineQueuedSessions = synchronized(offlineQueue) { offlineQueue.keys.toSet() },
+                streamingParentMessageId = null,
+                offlineQueuedSessions = currentOfflineQueuedSessionIds(),
                 retryStatusText = "Offline, sending later",
                 errorMessage = null,
             )
@@ -1568,6 +1995,7 @@ class CelliumViewModel(application: Application) : AndroidViewModel(application)
             includeChatNameTag = wantsInlineChatName,
             imagineAskEngineInChat = prefs.imagineAskEngineInChat && !saveAsCompactSummary,
             defaultImagineProvider = prefs.imagineProvider,
+            hasVideoAttached = attachedVideo != null && !saveAsCompactSummary,
         )
 
         activeStreamSessionId = sessionId
@@ -1692,18 +2120,25 @@ class CelliumViewModel(application: Application) : AndroidViewModel(application)
                 }
             }
 
+            val videoNativePair: Pair<String, String>? = if (attachedVideo != null && prov.protocol != "on_device") {
+                withContext(Dispatchers.IO) { VideoProcessor.readNativeVideoBase64IfSmall(attachedVideo.localPath) }
+            } else null
+
             suspend fun streamSinglePass(
                 passHistory: List<MessageEntity>,
                 passPrompt: String,
                 passBitmaps: List<Bitmap>,
                 passFile: AttachedTextFile?,
                 resetDisplay: Boolean,
+                passVideoNative: Pair<String, String>? = videoNativePair,
             ) {
-                val maxRetries = if (prov.protocol == "on_device") 0 else prefs.maxAutoRetries.coerceIn(0, 15)
+                val isUnlimitedRetries = prov.protocol != "on_device" && prefs.maxAutoRetries < 0
+                val maxRetries = if (prov.protocol == "on_device") 0 else if (isUnlimitedRetries) Int.MAX_VALUE else prefs.maxAutoRetries.coerceIn(0, 999)
+                val retryMaxLabel = if (isUnlimitedRetries) "unlimited" else maxRetries.toString()
                 var attempt = 0
                 var lastErr: Exception? = null
 
-                while (attempt <= maxRetries) {
+                while (isUnlimitedRetries || attempt <= maxRetries) {
                     rawContent.clear()
                     rawThought.clear()
                     if (resetDisplay) {
@@ -1729,6 +2164,11 @@ class CelliumViewModel(application: Application) : AndroidViewModel(application)
                                 imageBitmaps = passBitmaps,
                                 attachedFileName = passFile?.fileName.orEmpty(),
                                 attachedFileContent = passFile?.content.orEmpty(),
+                                attachedFileMimeType = passFile?.mimeType.orEmpty(),
+                                attachedFileRawBase64 = passFile?.rawBase64.orEmpty(),
+                                attachedFileSupportsNativeInlineData = passFile?.supportsNativeInlineData == true,
+                                attachedVideoMimeType = passVideoNative?.first.orEmpty(),
+                                attachedVideoNativeBase64 = passVideoNative?.second.orEmpty(),
                                 historyLimit = ctxCfg.historyLimit,
                                 onRouteStatus = { routeNote ->
                                     _uiState.value = _uiState.value.copy(retryStatusText = routeNote)
@@ -1791,8 +2231,12 @@ class CelliumViewModel(application: Application) : AndroidViewModel(application)
                         throw e
                     } catch (e: Exception) {
                         lastErr = e
+                        if (!isLocalEndpoint && !isDeviceOnlineNow()) {
+                            revealJob?.cancel()
+                            throw OfflineDropException(e)
+                        }
                         val retryable = prov.protocol != "on_device" && UniversalLlmClient.isRetryableError(e)
-                        if (!retryable || attempt >= maxRetries) {
+                        if (!retryable || (!isUnlimitedRetries && attempt >= maxRetries)) {
                             revealJob?.cancel()
                             throw e
                         }
@@ -1801,9 +2245,18 @@ class CelliumViewModel(application: Application) : AndroidViewModel(application)
                         _uiState.value = _uiState.value.copy(
                             streamingContent = "",
                             streamingThought = "",
-                            retryStatusText = "Rate limited / busy — retrying ($attempt/$maxRetries)...",
+                            retryStatusText = "Rate limited / busy — retrying ($attempt/$retryMaxLabel)...",
                         )
-                        delay(backoffMs)
+                        var slept = 0L
+                        while (slept < backoffMs) {
+                            val step = minOf(200L, backoffMs - slept)
+                            delay(step)
+                            slept += step
+                            if (!isLocalEndpoint && !isDeviceOnlineNow()) {
+                                revealJob?.cancel()
+                                throw OfflineDropException(e)
+                            }
+                        }
                     }
                 }
                 if (lastErr != null) {
@@ -1975,6 +2428,59 @@ class CelliumViewModel(application: Application) : AndroidViewModel(application)
                     }
                     finalBody = UniversalLlmClient.extractViewImagePaths(finalBody, maxCount = 5).second
 
+                    // Autonomous video frame chopping loop ([CHOP_VIDEO_FRAMES], up to 2 rounds)
+                    var chopRound = 0
+                    while (chopRound < 2 && prov.protocol != "on_device") {
+                        val (chopCall, bodyWithoutChop) = UniversalLlmClient.extractChopVideoFramesCall(finalBody)
+                        if (chopCall == null) break
+                        chopRound++
+                        if (bodyWithoutChop.isNotBlank()) {
+                            preToolParts.add(bodyWithoutChop.trim())
+                        }
+                        val resolvedVideoPath = chopCall.videoPath.ifBlank { attachedVideo?.localPath.orEmpty() }
+                        val chopPillIdx = toolPillLabels.size
+                        toolPillLabels.add("Chopping video frames (${chopCall.startSec.toInt()}s-${chopCall.endSec.toInt()}s)")
+                        publishLiveToolMeta()
+                        _uiState.value = _uiState.value.copy(
+                            retryStatusText = "Extracting video frames (${chopCall.startSec.toInt()}s - ${chopCall.endSec.toInt()}s)...",
+                        )
+                        val choppedFrames = VideoProcessor.extractFramesInRange(
+                            videoPath = resolvedVideoPath,
+                            startSec = chopCall.startSec,
+                            endSec = chopCall.endSec,
+                            count = chopCall.count,
+                        )
+                        if (choppedFrames.isEmpty()) {
+                            finalBody = bodyWithoutChop
+                            break
+                        }
+                        if (chopPillIdx < toolPillLabels.size) {
+                            toolPillLabels[chopPillIdx] = "Chopped ${choppedFrames.size} video frames"
+                            publishLiveToolMeta()
+                        }
+                        val chopPrompt = buildString {
+                            append(promptText)
+                            append("\n\n[Video Frame Inspection Result]\n")
+                            append("Attached are ${choppedFrames.size} sequential frames from ${chopCall.startSec}s to ${chopCall.endSec}s of $resolvedVideoPath.\n")
+                            append("Inspect these detailed frames and answer the user accurately. Do NOT emit [CHOP_VIDEO_FRAMES] again for this exact range.")
+                        }
+                        streamSinglePass(
+                            passHistory = effectiveHistory,
+                            passPrompt = chopPrompt,
+                            passBitmaps = choppedFrames,
+                            passFile = attachedFile,
+                            resetDisplay = true,
+                            passVideoNative = null,
+                        )
+                        parsedThoughtAndBody = ProviderPresets.parseThoughts(rawContent.toString())
+                        parsedMoodAndBody = MoodDetector.extractInlineMoodTag(parsedThoughtAndBody.second)
+                        mergedThought = listOf(rawThought.toString().trim(), parsedThoughtAndBody.first)
+                            .filter { it.isNotEmpty() }.joinToString("\n\n")
+                        inlineMood = parsedMoodAndBody.first
+                        finalBody = parsedMoodAndBody.second.ifBlank { parsedThoughtAndBody.second.ifBlank { rawContent.toString().trim() } }
+                    }
+                    finalBody = UniversalLlmClient.extractChopVideoFramesCall(finalBody).second
+
                     // Native Android SDK [DEVICE_ACTION] execution loop (up to 3 rounds, no Shizuku required)
                     var actionRound = 0
                     val accumulatedActionBlocks = StringBuilder()
@@ -1994,7 +2500,7 @@ class CelliumViewModel(application: Application) : AndroidViewModel(application)
                         )
                         val actionSummaryNames = mutableListOf<String>()
                         for (payload in actionPayloads.take(3)) {
-                            val res = AndroidDeviceActions.executePayload(appContext, payload, webTools)
+                            val res = AndroidDeviceActions.executePayload(appContext, payload, webTools, shizukuBridge)
                             actionSummaryNames.add(res.action)
                             accumulatedActionBlocks.append("[Device Action Result (${res.action}): ${if (res.success) "OK" else "FAILED"}] ${res.output}\n")
                         }
@@ -2290,7 +2796,7 @@ class CelliumViewModel(application: Application) : AndroidViewModel(application)
 
                 if (!extractedAgentCmd.isNullOrBlank()) {
                     val assessment = CommandGuard.assess(extractedAgentCmd)
-                    if (assessment.tier == CommandSafetyTier.SAFE && prefs.agentAutoApproveSafe) {
+                    if (prefs.agentAutoApproveSafe && assessment.tier != CommandSafetyTier.BLOCKED) {
                         if (currentAgentTaskId != null) {
                             CelliumAgentTaskService.startOrUpdateTask(
                                 context = appContext,
@@ -2337,8 +2843,8 @@ class CelliumViewModel(application: Application) : AndroidViewModel(application)
                 )
                 throw e
             } catch (e: Exception) {
-                // If connection dropped mid-flight, hold seamlessly in offline queue instead of failing!
-                if (!isLocalEndpoint && !isDeviceOnlineNow()) {
+                // If connection dropped mid-flight or mid-retry, hold seamlessly in offline queue instead of failing!
+                if (e is OfflineDropException || (!isLocalEndpoint && !isDeviceOnlineNow())) {
                     synchronized(offlineQueue) {
                         offlineQueue[sessionId] = QueuedOfflineRequest(
                             sessionId = sessionId,
@@ -2347,14 +2853,19 @@ class CelliumViewModel(application: Application) : AndroidViewModel(application)
                             promptText = promptText,
                             attachmentBitmaps = attachmentBitmaps,
                             attachedFile = attachedFile,
+                            attachedVideo = attachedVideo,
                             saveAsCompactSummary = saveAsCompactSummary,
                         )
                     }
+                    _streamingParentId.value = null
                     _uiState.value = _uiState.value.copy(
                         isOnline = false,
-                        isStreaming = true,
+                        isStreaming = false,
+                        streamingContent = "",
+                        streamingThought = "",
+                        streamingParentMessageId = null,
                         sendingSessions = _uiState.value.sendingSessions - sessionId,
-                        offlineQueuedSessions = synchronized(offlineQueue) { offlineQueue.keys.toSet() },
+                        offlineQueuedSessions = currentOfflineQueuedSessionIds(),
                         retryStatusText = "Offline, sending later",
                         errorMessage = null,
                     )
@@ -2396,6 +2907,9 @@ class CelliumViewModel(application: Application) : AndroidViewModel(application)
             } finally {
                 activeStreamSessionId = null
                 activeStreamParentId = null
+                if ((offlineQueue.isNotEmpty() || pendingUrlQueue.isNotEmpty()) && isDeviceOnlineNow()) {
+                    flushOfflineQueueIfOnline()
+                }
             }
         }
     }
@@ -2419,6 +2933,7 @@ class CelliumViewModel(application: Application) : AndroidViewModel(application)
 
         if (!sid.isNullOrBlank()) {
             synchronized(offlineQueue) { offlineQueue.remove(sid) }
+            synchronized(pendingUrlQueue) { pendingUrlQueue.remove(sid) }
         }
         activeAgentTaskId?.let { tid ->
             CelliumAgentTaskService.finishTask(appContext, tid, status = "failed", finalNote = "Stopped by user")
@@ -2433,7 +2948,7 @@ class CelliumViewModel(application: Application) : AndroidViewModel(application)
         _uiState.value = _uiState.value.copy(
             isStreaming = false,
             sendingSessions = if (!sid.isNullOrBlank()) _uiState.value.sendingSessions - sid else emptySet(),
-            offlineQueuedSessions = synchronized(offlineQueue) { offlineQueue.keys.toSet() },
+            offlineQueuedSessions = currentOfflineQueuedSessionIds(),
             streamingContent = "",
             streamingThought = "",
             streamingParentMessageId = null,
@@ -2722,7 +3237,9 @@ class CelliumViewModel(application: Application) : AndroidViewModel(application)
                 }
 
                 dao.incrementProviderUsage(prov.id)
-                val maxRetries = if (prov.protocol == "on_device") 0 else prefs.maxAutoRetries.coerceIn(0, 4)
+                val isUnlimitedLiveRetries = prov.protocol != "on_device" && prefs.maxAutoRetries < 0
+                val maxRetries = if (prov.protocol == "on_device") 0 else if (isUnlimitedLiveRetries) Int.MAX_VALUE else prefs.maxAutoRetries.coerceIn(0, 999)
+                val liveRetryMaxLabel = if (isUnlimitedLiveRetries) "unlimited" else maxRetries.toString()
 
                 suspend fun runLivePass(passPrompt: String, passBmp: Bitmap?): String {
                     var attempt = 0
@@ -2760,9 +3277,9 @@ class CelliumViewModel(application: Application) : AndroidViewModel(application)
                             throw e
                         } catch (e: Exception) {
                             val retryable = prov.protocol != "on_device" && UniversalLlmClient.isRetryableError(e)
-                            if (!retryable || attempt >= maxRetries) throw e
+                            if (!retryable || (!isUnlimitedLiveRetries && attempt >= maxRetries)) throw e
                             attempt++
-                            onStageChanged("Busy — retrying ($attempt/$maxRetries)...")
+                            onStageChanged("Busy — retrying ($attempt/$liveRetryMaxLabel)...")
                             delay((1300L * attempt).coerceAtMost(5000L))
                         }
                     }
@@ -3069,24 +3586,110 @@ class CelliumViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch { dao.deletePromptTemplate(id) }
     }
 
-    fun readAttachedTextFile(uri: Uri, onLoaded: (AttachedTextFile) -> Unit) {
+    fun readAttachedTextFile(
+        uri: Uri,
+        onLoaded: (AttachedTextFile) -> Unit,
+        onArchiveNeedsAgentMode: ((AttachedTextFile) -> Unit)? = null,
+    ) {
         viewModelScope.launch(Dispatchers.IO) {
             val result = runCatching {
-                val name = resolveUriDisplayName(uri).ifBlank { "document.txt" }
-                val text = appContext.contentResolver.openInputStream(uri)?.bufferedReader()?.use { reader ->
-                    val buf = CharArray(16_384)
-                    val read = reader.read(buf)
-                    if (read > 0) String(buf, 0, read) else ""
-                }.orEmpty()
-                require(text.isNotBlank()) { "Selected file appears empty or unreadable." }
-                AttachedTextFile(name, text)
+                val wsDir = if (preferences.value.agentModeEnabled) resolveLocalWorkspaceDir() else null
+                val doc = DocumentExtractor.inspectAndExtract(appContext, uri, wsDir)
+                require(doc.extractedText.isNotBlank() || doc.rawBase64.isNotBlank()) {
+                    "Selected file appears empty or unreadable."
+                }
+                AttachedTextFile(
+                    fileName = doc.fileName,
+                    content = doc.extractedText,
+                    mimeType = doc.mimeType,
+                    rawBase64 = doc.rawBase64,
+                    supportsNativeInlineData = doc.supportsNativeInlineData,
+                    isArchive = doc.isArchive,
+                    localPath = doc.savedLocalPath,
+                )
             }
             withContext(Dispatchers.Main) {
-                result.onSuccess {
+                result.onSuccess { file ->
                     soundEngine.playPop()
-                    onLoaded(it)
+                    if (file.isArchive && !preferences.value.agentModeEnabled && onArchiveNeedsAgentMode != null) {
+                        onArchiveNeedsAgentMode(file)
+                    } else {
+                        onLoaded(file)
+                    }
                 }.onFailure { err ->
                     _uiState.value = _uiState.value.copy(errorMessage = err.localizedMessage)
+                }
+            }
+        }
+    }
+
+    fun enableAgentModeAndAttachArchive(
+        archiveFile: AttachedTextFile,
+        onAttached: (AttachedTextFile) -> Unit,
+    ) {
+        soundEngine.playToggle(true)
+        viewModelScope.launch {
+            prefsStore.updateAgentMode(true)
+            withContext(Dispatchers.IO) {
+                val src = archiveFile.localPath.takeIf { it.isNotBlank() }?.let { File(it) }
+                if (src != null && src.exists()) {
+                    runCatching {
+                        val wsFiles = File(resolveLocalWorkspaceDir(), "files").apply { mkdirs() }
+                        src.copyTo(File(wsFiles, src.name), overwrite = true)
+                    }
+                }
+            }
+            onAttached(archiveFile)
+            showBanner("Agent Mode enabled — ${archiveFile.fileName} is ready for autonomous extraction.")
+        }
+    }
+
+    fun importVideoAttachment(
+        uri: Uri,
+        onLoaded: (VideoProcessor.AttachedVideo) -> Unit,
+        onUpdated: (VideoProcessor.AttachedVideo) -> Unit,
+    ) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val wsDir = if (preferences.value.agentModeEnabled) resolveLocalWorkspaceDir() else null
+            val res = VideoProcessor.importAndAnalyzeVideo(appContext, uri, wsDir)
+            withContext(Dispatchers.Main) {
+                res.onSuccess { video ->
+                    soundEngine.playPop()
+                    val initial = video.copy(transcriptNote = "Transcribing video audio track...")
+                    onLoaded(initial)
+                    viewModelScope.launch(Dispatchers.IO) {
+                        val wavBytes = VideoProcessor.extractAudioWav16k(video.localPath)
+                        val updatedVideo = if (wavBytes == null || wavBytes.isEmpty()) {
+                            video.copy(transcriptNote = "No spoken audio track found; visual frames extracted.")
+                        } else {
+                            val prefs = preferences.value
+                            val sttRes = sttEngine.transcribeWavExternal(
+                                engineId = prefs.sttEngine,
+                                apiKey = resolveSttApiKey(prefs.sttEngine),
+                                modelOverride = prefs.sttModel,
+                                wavBytes = wavBytes,
+                            )
+                            sttRes.fold(
+                                onSuccess = { txt ->
+                                    if (txt.isNotBlank()) {
+                                        video.copy(transcript = txt, transcriptNote = "Audio transcribed")
+                                    } else {
+                                        video.copy(transcriptNote = "No clear speech detected; keyframes extracted.")
+                                    }
+                                },
+                                onFailure = { err ->
+                                    video.copy(transcriptNote = err.localizedMessage ?: "Audio transcription skipped; keyframes ready.")
+                                },
+                            )
+                        }
+                        withContext(Dispatchers.Main) {
+                            onUpdated(updatedVideo)
+                        }
+                    }
+                }.onFailure { err ->
+                    _uiState.value = _uiState.value.copy(
+                        errorMessage = err.localizedMessage ?: "Failed importing video.",
+                    )
                 }
             }
         }
@@ -3958,29 +4561,30 @@ class CelliumViewModel(application: Application) : AndroidViewModel(application)
 
     private fun attachmentsDir(): File {
         val dir = appContext.getExternalFilesDir("attachments") ?: File(appContext.filesDir, "attachments")
-        if (!dir.exists()) dir.mkdirs()
+        DocumentExtractor.ensureNomedia(dir)
         return dir
     }
 
     private fun webImagesDir(): File {
         val dir = appContext.getExternalFilesDir("web_images") ?: File(appContext.filesDir, "web_images")
-        if (!dir.exists()) dir.mkdirs()
+        DocumentExtractor.ensureNomedia(dir)
         return dir
     }
 
     private fun resolveLocalWorkspaceDir(): File {
         val preferred = File(preferences.value.agentWorkspacePath.trim().ifBlank { "/sdcard/Documents/CelliumProjects" })
         if (runCatching { preferred.mkdirs(); preferred.exists() && preferred.canWrite() }.getOrDefault(false)) {
+            DocumentExtractor.ensureNomedia(preferred)
             return preferred
         }
         val fallback = appContext.getExternalFilesDir("agent_workspace") ?: File(appContext.filesDir, "agent_workspace")
-        if (!fallback.exists()) fallback.mkdirs()
+        DocumentExtractor.ensureNomedia(fallback)
         return fallback
     }
 
     private fun copyImageToAgentWorkspace(sourceFile: File): String? = runCatching {
         if (!sourceFile.exists()) return@runCatching null
-        val wsImages = File(resolveLocalWorkspaceDir(), "images").apply { mkdirs() }
+        val wsImages = DocumentExtractor.ensureNomedia(File(resolveLocalWorkspaceDir(), "images"))
         val dest = File(wsImages, sourceFile.name)
         sourceFile.copyTo(dest, overwrite = true)
         dest.absolutePath
@@ -3989,11 +4593,11 @@ class CelliumViewModel(application: Application) : AndroidViewModel(application)
     private fun saveAttachmentLocally(bitmap: Bitmap): String = runCatching {
         val dir = attachmentsDir()
         val f = File(dir, "att_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(6)}.jpg")
-        FileOutputStream(f).use { bitmap.compress(Bitmap.CompressFormat.JPEG, 80, it) }
+        FileOutputStream(f).use { bitmap.compress(Bitmap.CompressFormat.JPEG, 90, it) }
         f.absolutePath
     }.getOrDefault("")
 
-    private fun decodeScaledBitmapFromFile(file: File, maxDim: Int = 1280): Bitmap? = runCatching {
+    private fun decodeScaledBitmapFromFile(file: File, maxDim: Int = 1920): Bitmap? = runCatching {
         if (!file.exists() || !file.canRead() || file.length() <= 0L) return@runCatching null
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeFile(file.absolutePath, bounds)
@@ -4010,7 +4614,7 @@ class CelliumViewModel(application: Application) : AndroidViewModel(application)
         if (attachmentPath.isBlank()) return emptyList()
         return attachmentPath.lines()
             .map { it.trim() }
-            .filter { it.isNotBlank() }
+            .filter { it.isNotBlank() && it != "SEE_ONCE_VIEWED" }
             .take(5)
             .mapNotNull { decodeScaledBitmapFromFile(File(it)) }
     }

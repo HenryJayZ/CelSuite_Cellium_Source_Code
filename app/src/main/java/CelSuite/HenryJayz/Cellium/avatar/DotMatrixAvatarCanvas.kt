@@ -69,6 +69,8 @@ private class DotParticle(
     var kind: AvatarKind,
     var left: Boolean,
     val idx: Int,
+    var jx: Float = 0f,
+    var jy: Float = 0f,
 )
 
 private fun sampleBout(curve: FloatArray, tSec: Float, cycleS: Float): Float {
@@ -94,6 +96,7 @@ fun DotMatrixAvatarCanvas(
     highFps: Boolean = true,
     blinkTrigger: Int = 0,
     mouthOpenness: Float = 0f,
+    softMicroShake: Boolean = true,
     onPetted: (() -> Unit)? = null,
     onTapped: (() -> Unit)? = null,
 ) {
@@ -169,7 +172,7 @@ fun DotMatrixAvatarCanvas(
     }
 
     // Smooth physics simulation loop (zero per-frame heap allocations, zero Choreographer 120Hz spin)
-    LaunchedEffect(expression, highFps, isResumed) {
+    LaunchedEffect(expression, highFps, isResumed, softMicroShake) {
         if (!isResumed) return@LaunchedEffect
         val expr = expression ?: return@LaunchedEffect
         val bl = expr.baseName.lowercase()
@@ -337,6 +340,17 @@ fun DotMatrixAvatarCanvas(
                     if (shakeAmp > 0f) {
                         tx += sin(tSec * 26f + seed) * shakeAmp
                         ty += cos(tSec * 23f + seed * 1.31f) * shakeAmp
+                        p.jx = 0f
+                        p.jy = 0f
+                    } else if (softMicroShake) {
+                        val pxPhase = p.idx * 1.37f
+                        val targetJx = sin(tSec * 7.6f + pxPhase) * 1.35f + (rng.nextFloat() - 0.5f) * 1.35f
+                        val targetJy = cos(tSec * 6.9f + pxPhase * 1.43f) * 1.35f + (rng.nextFloat() - 0.5f) * 1.35f
+                        p.jx += (targetJx - p.jx) * 0.44f
+                        p.jy += (targetJy - p.jy) * 0.44f
+                    } else {
+                        p.jx = 0f
+                        p.jy = 0f
                     }
 
                     val stepX = ((tx - p.cx) * morphLerp).coerceIn(-22f, 22f)
@@ -411,8 +425,8 @@ fun DotMatrixAvatarCanvas(
         for (p in particles) {
             val a = ((p.alpha / 255f) * globalAlpha).coerceIn(0f, 1f)
             if (a <= 0.01f) continue
-            val cx = p.cx.coerceIn(18f, 582f)
-            val cy = p.cy.coerceIn(14f, 386f)
+            val cx = (p.cx + p.jx).coerceIn(18f, 582f)
+            val cy = (p.cy + p.jy).coerceIn(14f, 386f)
             val px = ox + cx * s
             val py = oy + cy * s
             val sz = (p.size * s).coerceAtLeast(2.4f)

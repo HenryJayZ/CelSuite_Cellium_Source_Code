@@ -73,6 +73,7 @@ import androidx.compose.material.icons.rounded.CallEnd
 import androidx.compose.material.icons.rounded.Cameraswitch
 import androidx.compose.material.icons.rounded.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Keyboard
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Loop
@@ -176,6 +177,7 @@ private enum class LivePhase {
     PREPARING_MIC,
     LISTENING,
     TRANSCRIBING,
+    PENDING_SEND,
     THINKING,
     RUNNING_ACTION,
     PREPARING_VOICE,
@@ -468,29 +470,47 @@ fun LiveModeScreen(
     var recognizer by remember { mutableStateOf<SpeechRecognizer?>(null) }
     var cloudSttJob by remember { mutableStateOf<Job?>(null) }
     val deviceSpeechBuffer = remember { StringBuilder() }
+    var deviceLatestPartial by remember { mutableStateOf("") }
+    var deviceManualFinishRequested by remember { mutableStateOf(false) }
+    var deviceStopGraceJob by remember { mutableStateOf<Job?>(null) }
+    var ambientNoiseRmsDb by remember { mutableFloatStateOf(2.5f) }
     var deviceSilenceFlushJob by remember { mutableStateOf<Job?>(null) }
     var deviceRearmJob by remember { mutableStateOf<Job?>(null) }
     var deviceHasDetectedSpeech by remember { mutableStateOf(false) }
+    var pendingAutoSendText by remember { mutableStateOf("") }
+    var pendingSendProgress by remember { mutableFloatStateOf(1f) }
+    var pendingSendJob by remember { mutableStateOf<Job?>(null) }
+    var appendVoicePrefix by remember { mutableStateOf("") }
 
     fun clearDeviceSpeechAccumulator() {
         deviceSilenceFlushJob?.cancel()
         deviceSilenceFlushJob = null
         deviceRearmJob?.cancel()
         deviceRearmJob = null
+        deviceStopGraceJob?.cancel()
+        deviceStopGraceJob = null
         deviceSpeechBuffer.setLength(0)
+        deviceLatestPartial = ""
         deviceHasDetectedSpeech = false
+        deviceManualFinishRequested = false
     }
 
-    fun cancelAllListeningWithoutSending() {
+    fun cancelAllListeningWithoutSending(clearPendingDraft: Boolean = true) {
         userStoppedDeviceStt = true
         clearDeviceSpeechAccumulator()
         cloudSttJob?.cancel()
         cloudSttJob = null
+        if (clearPendingDraft) {
+            pendingSendJob?.cancel()
+            pendingSendJob = null
+            pendingAutoSendText = ""
+            pendingSendProgress = 1f
+        }
         viewModel.sttEngine.cancelRecording()
         runCatching { recognizer?.cancel() }
         WakeWordService.markMicHolderActive(false)
         WakeWordService.setPaused(context.applicationContext, false)
-        if (phase == LivePhase.PREPARING_MIC || phase == LivePhase.LISTENING || phase == LivePhase.TRANSCRIBING) {
+        if (phase == LivePhase.PREPARING_MIC || phase == LivePhase.LISTENING || phase == LivePhase.TRANSCRIBING || (clearPendingDraft && phase == LivePhase.PENDING_SEND)) {
             phase = LivePhase.IDLE
             stageLabel = ""
             mouthOpenness = 0.05f
@@ -539,8 +559,8 @@ fun LiveModeScreen(
         putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
         putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
         putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault())
-        putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 2_000L)
-        putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1_800L)
+        putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 2_500L)
+        putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 2_500L)
         putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 60_000L)
     }
 
@@ -695,10 +715,77 @@ fun LiveModeScreen(
         )
     }
 
+    fun enterPendingAutoSend(spokenText: String) {
+        if (isExiting) return
+        val cleanText = spokenText.trim()
+        if (cleanText.isBlank()) {
+            phase = LivePhase.IDLE
+            stageLabel = ""
+            mouthOpenness = 0.05f
+            return
+        }
+        cancelAllListeningWithoutSending(clearPendingDraft = true)
+        pendingAutoSendText = cleanText
+        pendingSendProgress = 1f
+        userTranscript = cleanText
+        phase = LivePhase.PENDING_SEND
+        stageLabel = "Sending shortly · tap ✕ to edit"
+        mood = "idle"
+        mouthOpenness = 0.05f
+
+        pendingSendJob = scope.launch(Dispatchers.Main) {
+            val totalMs = 1_600L
+            val stepMs = 40L
+            var elapsed = 0L
+            while (elapsed < totalMs && !isExiting && phase == LivePhase.PENDING_SEND) {
+                pendingSendProgress = (1f - elapsed.toFloat() / totalMs.toFloat()).coerceIn(0f, 1f)
+                delay(stepMs)
+                elapsed += stepMs
+            }
+            if (!isExiting && phase == LivePhase.PENDING_SEND) {
+                val finalPrompt = pendingAutoSendText.trim()
+                pendingAutoSendText = ""
+                pendingSendProgress = 0f
+                pendingSendJob = null
+                appendVoicePrefix = ""
+                if (finalPrompt.isNotBlank()) {
+                    sendLivePrompt(finalPrompt)
+                } else {
+                    phase = LivePhase.IDLE
+                    stageLabel = ""
+                }
+            }
+        }
+    }
+
+    fun cancelPendingAutoSendToEdit() {
+        pendingSendJob?.cancel()
+        pendingSendJob = null
+        val kept = pendingAutoSendText.trim().ifBlank { userTranscript.trim() }
+        pendingAutoSendText = ""
+        pendingSendProgress = 1f
+        appendVoicePrefix = kept
+        typedInput = kept
+        userTranscript = kept
+        phase = LivePhase.IDLE
+        stageLabel = "Paused · tap Keyboard to edit or Mic to talk more"
+        mood = "idle"
+        mouthOpenness = 0.05f
+    }
+
     fun handleSttTranscript(rawSpoken: String) {
         if (isExiting) return
         val cleaned = CelliumSttEngine.sanitizeTranscript(rawSpoken)
         if (cleaned.isBlank()) {
+            val carried = appendVoicePrefix.trim()
+            if (carried.isNotBlank()) {
+                typedInput = carried
+                userTranscript = carried
+                phase = LivePhase.IDLE
+                stageLabel = "Edit or tap Mic to talk more"
+                mouthOpenness = 0.05f
+                return
+            }
             // Ignore empty / "." noise bursts and seamlessly re-listen if Auto Mode is ON (#4k, #4q)
             phase = LivePhase.IDLE
             stageLabel = ""
@@ -713,7 +800,9 @@ fun LiveModeScreen(
             }
             return
         }
-        sendLivePrompt(cleaned)
+        val combined = listOf(appendVoicePrefix.trim(), cleaned).filter { it.isNotBlank() }.joinToString(" ").trim()
+        appendVoicePrefix = ""
+        enterPendingAutoSend(combined)
     }
 
     fun flushDeviceSpeechAccumulator() {
@@ -721,19 +810,28 @@ fun LiveModeScreen(
         deviceSilenceFlushJob = null
         deviceRearmJob?.cancel()
         deviceRearmJob = null
-        val combined = deviceSpeechBuffer.toString().trim()
+        deviceStopGraceJob?.cancel()
+        deviceStopGraceJob = null
+        val combined = listOf(deviceSpeechBuffer.toString().trim(), deviceLatestPartial.trim())
+            .filter { it.isNotBlank() }
+            .joinToString(" ")
+            .trim()
         deviceSpeechBuffer.setLength(0)
+        deviceLatestPartial = ""
         deviceHasDetectedSpeech = false
+        deviceManualFinishRequested = false
         userStoppedDeviceStt = true
+        WakeWordService.markMicHolderActive(false)
+        WakeWordService.setPaused(context.applicationContext, false)
         runCatching { recognizer?.cancel() }
         handleSttTranscript(combined)
     }
 
-    fun scheduleDeviceSilenceFlush(delayMs: Long = 2_200L) {
+    fun scheduleDeviceSilenceFlush(delayMs: Long = 2_500L) {
         deviceSilenceFlushJob?.cancel()
         deviceSilenceFlushJob = scope.launch(Dispatchers.Main) {
             delay(delayMs)
-            if (!isExiting && !userStoppedDeviceStt && deviceSpeechBuffer.isNotEmpty()) {
+            if (!isExiting && !userStoppedDeviceStt && (deviceSpeechBuffer.isNotEmpty() || deviceLatestPartial.isNotBlank())) {
                 flushDeviceSpeechAccumulator()
             }
         }
@@ -789,7 +887,7 @@ fun LiveModeScreen(
                             modelOverride = viewModel.preferences.value.sttModel,
                             maxDurationMs = 180_000L,
                             preSpeechTimeoutMs = 60_000L,
-                            silenceAutoStopMs = 2_000L,
+                            silenceAutoStopMs = 2_500L,
                             manualStopOnly = false,
                             keepListeningOnBlank = true,
                             onReadyForSpeech = {
@@ -886,26 +984,35 @@ fun LiveModeScreen(
                 override fun onRmsChanged(rmsdB: Float) {
                     if (phase == LivePhase.LISTENING) {
                         mouthOpenness = ((rmsdB + 2f) / 14f).coerceIn(0.08f, 0.75f)
-                        if (deviceSpeechBuffer.isNotEmpty() && rmsdB > 4.5f) {
-                            // User is continuing to speak — reset the 2.0s breath grace timer
-                            scheduleDeviceSilenceFlush(2_000L)
+                        val isModulatedVoice = (rmsdB - ambientNoiseRmsDb) > 2.4f && rmsdB > 2.2f
+                        if (isModulatedVoice) {
+                            if (deviceSpeechBuffer.isNotEmpty() || deviceLatestPartial.isNotBlank()) {
+                                // Only reset the 2.5s flush timer on upward speech surges, NOT steady fan/crowd noise
+                                scheduleDeviceSilenceFlush(2_500L)
+                            }
+                        } else {
+                            ambientNoiseRmsDb = ambientNoiseRmsDb * 0.88f + rmsdB.coerceIn(-2f, 18f) * 0.12f
                         }
                     }
                 }
                 override fun onBufferReceived(buffer: ByteArray?) {}
                 override fun onEndOfSpeech() {
-                    // Stay in LISTENING during the 2.2s breath grace window instead of jarring to Transcribing
-                    if (!userStoppedDeviceStt && deviceSpeechBuffer.isEmpty()) {
+                    // Stay in LISTENING during the 2.5s stationary grace window unless user tapped Mic to finish
+                    if (!userStoppedDeviceStt && !deviceManualFinishRequested && deviceSpeechBuffer.isEmpty()) {
                         stageLabel = "Listening..."
                     }
                 }
                 override fun onError(error: Int) {
                     if (isExiting || userStoppedDeviceStt) return
+                    if (deviceManualFinishRequested) {
+                        flushDeviceSpeechAccumulator()
+                        return
+                    }
                     val retryable = error == SpeechRecognizer.ERROR_NO_MATCH ||
                         error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT ||
                         error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY
-                    // If we already captured speech in the buffer, NEVER drop it — let the 2.2s grace timer finish!
-                    if (deviceSpeechBuffer.isNotEmpty()) {
+                    // If we already captured speech in the buffer or partial, NEVER drop it — let the 2.5s grace timer finish!
+                    if (deviceSpeechBuffer.isNotEmpty() || deviceLatestPartial.isNotBlank()) {
                         if (error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY) {
                             deviceRearmJob?.cancel()
                             deviceRearmJob = scope.launch(Dispatchers.Main) {
@@ -915,7 +1022,7 @@ fun LiveModeScreen(
                                 }
                             }
                         } else if (deviceSilenceFlushJob?.isActive != true) {
-                            scheduleDeviceSilenceFlush(650L)
+                            scheduleDeviceSilenceFlush(500L)
                         }
                         return
                     }
@@ -940,33 +1047,48 @@ fun LiveModeScreen(
                     val txt = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
                     val cleaned = CelliumSttEngine.sanitizeTranscript(txt.orEmpty())
                     if (cleaned.isNotBlank()) {
+                        val partialChanged = cleaned != deviceLatestPartial
                         deviceHasDetectedSpeech = true
-                        deviceSilenceFlushJob?.cancel()
-                        deviceSilenceFlushJob = null
-                        val prefix = deviceSpeechBuffer.toString().trim()
+                        deviceLatestPartial = cleaned
+                        val prefix = listOf(appendVoicePrefix.trim(), deviceSpeechBuffer.toString().trim())
+                            .filter { it.isNotBlank() }
+                            .joinToString(" ")
                         userTranscript = if (prefix.isBlank()) cleaned else "$prefix $cleaned"
+                        if (partialChanged && !deviceManualFinishRequested) {
+                            scheduleDeviceSilenceFlush(2_500L)
+                        }
                     }
                 }
                 override fun onResults(results: Bundle?) {
                     if (isExiting || userStoppedDeviceStt) return
                     val raw = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
                     val segment = CelliumSttEngine.sanitizeTranscript(raw)
+                    deviceLatestPartial = ""
                     if (segment.isNotBlank()) {
                         deviceHasDetectedSpeech = true
                         if (deviceSpeechBuffer.isNotEmpty()) deviceSpeechBuffer.append(' ')
                         deviceSpeechBuffer.append(segment)
-                        userTranscript = deviceSpeechBuffer.toString()
+                        val fullSoFar = listOf(appendVoicePrefix.trim(), deviceSpeechBuffer.toString().trim())
+                            .filter { it.isNotBlank() }
+                            .joinToString(" ")
+                        userTranscript = fullSoFar
+                        if (deviceManualFinishRequested) {
+                            flushDeviceSpeechAccumulator()
+                            return
+                        }
                         phase = LivePhase.LISTENING
                         stageLabel = "Listening..."
-                        // Hold for 2.0s of stationary background/silence before flushing speech
-                        scheduleDeviceSilenceFlush(2_000L)
+                        // Hold for 2.5s of stationary background/silence before auto-sending speech
+                        scheduleDeviceSilenceFlush(2_500L)
                         deviceRearmJob?.cancel()
                         deviceRearmJob = scope.launch(Dispatchers.Main) {
                             delay(90L)
-                            if (!isExiting && !userStoppedDeviceStt && typedInput.isBlank() && deviceSpeechBuffer.isNotEmpty()) {
+                            if (!isExiting && !userStoppedDeviceStt && !deviceManualFinishRequested && typedInput.isBlank() && deviceSpeechBuffer.isNotEmpty()) {
                                 runCatching { recognizer?.startListening(buildDeviceSpeechIntent()) }
                             }
                         }
+                    } else if (deviceManualFinishRequested) {
+                        flushDeviceSpeechAccumulator()
                     } else if (deviceSpeechBuffer.isNotEmpty()) {
                         if (deviceSilenceFlushJob?.isActive != true) {
                             scheduleDeviceSilenceFlush(1_200L)
@@ -1079,6 +1201,7 @@ fun LiveModeScreen(
             phase == LivePhase.PREPARING_MIC -> "Starting mic..."
             phase == LivePhase.LISTENING -> if (cameraEnabled) "Listening · Cam ON" else "Listening..."
             phase == LivePhase.TRANSCRIBING -> "Transcribing..."
+            phase == LivePhase.PENDING_SEND -> "Sending shortly · tap ✕ to edit"
             phase == LivePhase.THINKING -> "Thinking..."
             phase == LivePhase.RUNNING_ACTION -> "Running action..."
             phase == LivePhase.PREPARING_VOICE -> "Preparing voice..."
@@ -1087,6 +1210,7 @@ fun LiveModeScreen(
         }
         val statusDotColor = when (phase) {
             LivePhase.PREPARING_MIC, LivePhase.TRANSCRIBING, LivePhase.PREPARING_VOICE -> CelAmber
+            LivePhase.PENDING_SEND -> CelDangerRed
             LivePhase.LISTENING -> CelEmeraldThought
             LivePhase.SPEAKING -> visuals.secondary
             LivePhase.THINKING, LivePhase.RUNNING_ACTION -> visuals.primary
@@ -1351,12 +1475,15 @@ fun LiveModeScreen(
                             if (next.isNotEmpty() && (phase == LivePhase.LISTENING || phase == LivePhase.PREPARING_MIC)) {
                                 cancelAllListeningWithoutSending()
                             }
+                            if (next.isEmpty()) appendVoicePrefix = ""
                             typedInput = next
                         },
                         onSend = {
                             val toSend = typedInput.trim()
                             if (toSend.isNotEmpty()) {
                                 typedInput = ""
+                                appendVoicePrefix = ""
+                                pendingAutoSendText = ""
                                 if (oneShotImmersiveKeyboard) {
                                     oneShotImmersiveKeyboard = false
                                     keyboardController?.hide()
@@ -1409,12 +1536,15 @@ fun LiveModeScreen(
                                 if (next.isNotEmpty() && (phase == LivePhase.LISTENING || phase == LivePhase.PREPARING_MIC)) {
                                     cancelAllListeningWithoutSending()
                                 }
+                                if (next.isEmpty()) appendVoicePrefix = ""
                                 typedInput = next
                             },
                             onSend = {
                                 val toSend = typedInput.trim()
                                 if (toSend.isNotEmpty()) {
                                     typedInput = ""
+                                    appendVoicePrefix = ""
+                                    pendingAutoSendText = ""
                                     cancelAllListeningWithoutSending()
                                     sendLivePrompt(toSend)
                                 }
@@ -1451,45 +1581,96 @@ fun LiveModeScreen(
                             modifier = Modifier.testTag("live_camera_button"),
                         )
 
-                        // Primary Mic Button (Liquid Glass)
+                        // Primary Mic / Cancel-AutoSend Button (Liquid Glass)
                         val micTint = when (phase) {
+                            LivePhase.PENDING_SEND -> CelDangerRed
                             LivePhase.LISTENING -> CelEmeraldThought
                             LivePhase.PREPARING_MIC, LivePhase.TRANSCRIBING, LivePhase.PREPARING_VOICE -> CelAmber
                             else -> visuals.primary
                         }
-                        LiquidGlassCircleButton(
-                            onClick = {
-                                viewModel.soundEngine.playClick()
-                                if (!hasAudioPerm) {
-                                    audioPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                                } else if (phase == LivePhase.LISTENING || phase == LivePhase.PREPARING_MIC) {
-                                    if (prefs.sttEngine == CelliumSttEngine.ENGINE_DEVICE) {
-                                        if (deviceSpeechBuffer.isNotEmpty()) {
-                                            // User tapped mic to finish early — submit accumulated utterance immediately!
-                                            flushDeviceSpeechAccumulator()
+                        Box(contentAlignment = Alignment.Center) {
+                            LiquidGlassCircleButton(
+                                onClick = {
+                                    viewModel.soundEngine.playClick()
+                                    if (phase == LivePhase.PENDING_SEND) {
+                                        cancelPendingAutoSendToEdit()
+                                    } else if (!hasAudioPerm) {
+                                        audioPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                    } else if (phase == LivePhase.LISTENING || phase == LivePhase.PREPARING_MIC) {
+                                        if (prefs.sttEngine == CelliumSttEngine.ENGINE_DEVICE) {
+                                            val accumulated = listOf(
+                                                deviceSpeechBuffer.toString().trim(),
+                                                deviceLatestPartial.trim(),
+                                            ).filter { it.isNotBlank() }.joinToString(" ").trim()
+                                            if (accumulated.isNotBlank()) {
+                                                flushDeviceSpeechAccumulator()
+                                            } else {
+                                                deviceManualFinishRequested = true
+                                                stageLabel = "Finishing..."
+                                                runCatching { recognizer?.stopListening() }
+                                                deviceStopGraceJob?.cancel()
+                                                deviceStopGraceJob = scope.launch(Dispatchers.Main) {
+                                                    delay(750L)
+                                                    if (deviceManualFinishRequested) {
+                                                        val fallback = listOf(
+                                                            deviceSpeechBuffer.toString().trim(),
+                                                            deviceLatestPartial.trim(),
+                                                        ).filter { it.isNotBlank() }.joinToString(" ").trim()
+                                                        if (fallback.isNotBlank()) {
+                                                            flushDeviceSpeechAccumulator()
+                                                        } else {
+                                                            userStoppedDeviceStt = true
+                                                            clearDeviceSpeechAccumulator()
+                                                            runCatching { recognizer?.cancel() }
+                                                            WakeWordService.markMicHolderActive(false)
+                                                            WakeWordService.setPaused(context.applicationContext, false)
+                                                            phase = LivePhase.IDLE
+                                                            stageLabel = ""
+                                                            mouthOpenness = 0.05f
+                                                        }
+                                                    }
+                                                }
+                                            }
                                         } else {
-                                            userStoppedDeviceStt = true
-                                            clearDeviceSpeechAccumulator()
-                                            runCatching { recognizer?.cancel() }
-                                            phase = LivePhase.IDLE
-                                            stageLabel = ""
-                                            mouthOpenness = 0.05f
+                                            stageLabel = "Transcribing..."
+                                            viewModel.sttEngine.requestStopRecording()
                                         }
                                     } else {
-                                        viewModel.sttEngine.requestStopRecording()
+                                        if (phase == LivePhase.SPEAKING) {
+                                            viewModel.ttsEngine.stop()
+                                        }
+                                        val existingDraft = typedInput.trim()
+                                        if (existingDraft.isNotEmpty()) {
+                                            appendVoicePrefix = existingDraft
+                                            typedInput = ""
+                                        }
+                                        startListening()
                                     }
-                                } else {
-                                    startListening()
+                                },
+                                icon = when (phase) {
+                                    LivePhase.PENDING_SEND -> Icons.Rounded.Close
+                                    LivePhase.LISTENING, LivePhase.PREPARING_MIC -> Icons.Rounded.MicOff
+                                    else -> Icons.Rounded.Mic
+                                },
+                                contentDescription = if (phase == LivePhase.PENDING_SEND) "Cancel auto-send" else "Toggle microphone",
+                                tint = micTint,
+                                active = true,
+                                size = 66.dp,
+                                iconSize = 30.dp,
+                                modifier = Modifier.testTag("live_mic_button"),
+                            )
+                            if (phase == LivePhase.PENDING_SEND) {
+                                Canvas(modifier = Modifier.size(66.dp)) {
+                                    drawArc(
+                                        color = CelDangerRed,
+                                        startAngle = -90f,
+                                        sweepAngle = 360f * pendingSendProgress.coerceIn(0f, 1f),
+                                        useCenter = false,
+                                        style = Stroke(width = 3.dp.toPx()),
+                                    )
                                 }
-                            },
-                            icon = if (phase == LivePhase.LISTENING || phase == LivePhase.PREPARING_MIC) Icons.Rounded.MicOff else Icons.Rounded.Mic,
-                            contentDescription = "Toggle microphone",
-                            tint = micTint,
-                            active = true,
-                            size = 66.dp,
-                            iconSize = 30.dp,
-                            modifier = Modifier.testTag("live_mic_button"),
-                        )
+                            }
+                        }
 
                         // Keyboard / Type Bar Toggle (Liquid Glass — now toggles & pops up IME reliably!)
                         LiquidGlassCircleButton(

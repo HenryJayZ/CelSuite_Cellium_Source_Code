@@ -14,8 +14,8 @@ android {
         applicationId = "CelSuite.HenryJayz.Cellium"
         minSdk = 26
         targetSdk = 36
-        versionCode = 14
-        versionName = "v2612.3.0"
+        versionCode = 16
+        versionName = "v2612.15.1"
 
         ndk {
             abiFilters += listOf("arm64-v8a")

@@ -9,6 +9,7 @@ import android.os.Environment
 import android.provider.MediaStore
 import android.util.Base64
 import CelSuite.HenryJayz.Cellium.core.DevLogBuffer
+import CelSuite.HenryJayz.Cellium.core.DocumentExtractor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -71,7 +72,7 @@ class MultiImagineClient(private val context: Context) {
 
     fun galleryDir(): File {
         val dir = appContext.getExternalFilesDir("artworks") ?: File(appContext.filesDir, "gallery")
-        if (!dir.exists()) dir.mkdirs()
+        DocumentExtractor.ensureNomedia(dir)
         return dir
     }
 
@@ -89,7 +90,7 @@ class MultiImagineClient(private val context: Context) {
         runCatching {
             val req = Request.Builder()
                 .url("https://aihorde.net/api/v2/status/models?type=image&model_state=known")
-                .header("Client-Agent", "CelCellium:2611.23.0:android")
+                .header("Client-Agent", "CelCellium:2612.15.1:android")
                 .get()
                 .build()
             client.newCall(req).execute().use { resp ->
@@ -119,7 +120,7 @@ class MultiImagineClient(private val context: Context) {
         runCatching {
             val req = Request.Builder()
                 .url("https://image.pollinations.ai/models")
-                .header("User-Agent", "Cel.Cellium-Android/2611.23.0")
+                .header("User-Agent", "Cel.Cellium-Android/2612.15.1")
                 .get()
                 .build()
             client.newCall(req).execute().use { resp ->
@@ -315,7 +316,7 @@ class MultiImagineClient(private val context: Context) {
         val submitReq = Request.Builder()
             .url("https://aihorde.net/api/v2/generate/async")
             .header("apikey", hordeKey)
-            .header("Client-Agent", "CelCellium:2611.23.0:android")
+            .header("Client-Agent", "CelCellium:2612.15.1:android")
             .post(payload.toRequestBody(jsonMedia))
             .build()
 
@@ -335,7 +336,7 @@ class MultiImagineClient(private val context: Context) {
             val statusReq = Request.Builder()
                 .url("https://aihorde.net/api/v2/generate/status/$jobId")
                 .header("apikey", hordeKey)
-                .header("Client-Agent", "CelCellium:2611.23.0:android")
+                .header("Client-Agent", "CelCellium:2612.15.1:android")
                 .get()
                 .build()
             client.newCall(statusReq).execute().use { resp ->
@@ -522,7 +523,7 @@ print("CELLIUM_DONE")
             val url = "$baseHost/$encoded?model=$candidateModel&width=$width&height=$height&seed=$seed&nologo=true"
             val rb = Request.Builder()
                 .url(url)
-                .header("User-Agent", "Cel.Cellium-Android/2611.22.0")
+                .header("User-Agent", "Cel.Cellium-Android/2612.15.1")
                 .get()
             if (cleanKey.isNotBlank()) {
                 rb.header("Authorization", "Bearer $cleanKey")

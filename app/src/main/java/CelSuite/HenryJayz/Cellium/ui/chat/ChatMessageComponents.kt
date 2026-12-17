@@ -1,6 +1,8 @@
 package CelSuite.HenryJayz.Cellium.ui.chat
 
+import android.graphics.Bitmap
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -17,9 +19,12 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -43,6 +48,7 @@ import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.ImageSearch
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PhoneAndroid
@@ -52,6 +58,7 @@ import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.SelectAll
 import androidx.compose.material.icons.rounded.StopCircle
 import androidx.compose.material.icons.rounded.Terminal
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -78,6 +85,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -108,6 +116,8 @@ import CelSuite.HenryJayz.Cellium.ui.theme.CelTextSecondary
 import CelSuite.HenryJayz.Cellium.ui.theme.JetBrainsMono
 import CelSuite.HenryJayz.Cellium.ui.theme.LocalCelliumVisuals
 import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -116,17 +126,19 @@ fun ChatMessageBubble(
     message: MessageEntity,
     personaName: String,
     branchInfo: BranchSlotInfo?,
+    messagesBelowCount: Int = 0,
     codeWordWrap: Boolean = true,
     agentModeEnabled: Boolean = false,
     speakingMessageId: String? = null,
     ttsLoadingMessageId: String? = null,
     onSwitchBranch: (String) -> Unit,
-    onEditInPlace: (MessageEntity, String, Boolean) -> Unit,
-    onEditAsBranch: (MessageEntity, String, Boolean) -> Unit,
+    onEditInPlace: (MessageEntity, String, Boolean, String, String, Boolean) -> Unit,
+    onEditAsBranch: (MessageEntity, String, Boolean, String, String, Boolean) -> Unit,
     onRegenerate: (MessageEntity) -> Unit,
     onForkSession: (MessageEntity) -> Unit,
     onSpeak: (String) -> Unit,
     onDelete: (MessageEntity) -> Unit,
+    onDeleteAndBelow: (MessageEntity) -> Unit = onDelete,
     onImageClick: (String) -> Unit = {},
     onSubmitCelQuestion: (String) -> Unit = {},
 ) {
@@ -138,6 +150,9 @@ fun ChatMessageBubble(
     val isAgentCanvas = !isUser && agentModeEnabled && !isError && !message.isCompactSummary
     var showEditDialog by remember(message.id) { mutableStateOf(false) }
     var showSelectTextDialog by remember(message.id) { mutableStateOf(false) }
+    var showDetailsDialog by remember(message.id) { mutableStateOf(false) }
+    var showFilePreviewDialog by remember(message.id) { mutableStateOf(false) }
+    var showDeleteCascadeDialog by remember(message.id) { mutableStateOf(false) }
     var copiedJustNow by remember(message.id) { mutableStateOf(false) }
     var agentWorkExpanded by remember(message.id) { mutableStateOf(false) }
 
@@ -152,13 +167,13 @@ fun ChatMessageBubble(
         EditMessageBranchDialog(
             message = message,
             onDismiss = { showEditDialog = false },
-            onEditInPlace = { edited, regen ->
+            onEditInPlace = { edited, regen, thought, paths, keepFile ->
                 showEditDialog = false
-                onEditInPlace(message, edited, regen)
+                onEditInPlace(message, edited, regen, thought, paths, keepFile)
             },
-            onEditAsBranch = { edited, regen ->
+            onEditAsBranch = { edited, regen, thought, paths, keepFile ->
                 showEditDialog = false
-                onEditAsBranch(message, edited, regen)
+                onEditAsBranch(message, edited, regen, thought, paths, keepFile)
             },
         )
     }
@@ -175,9 +190,72 @@ fun ChatMessageBubble(
         )
     }
 
+    if (showDetailsDialog) {
+        MessageDetailsDialog(
+            message = message,
+            personaName = personaName,
+            onDismiss = { showDetailsDialog = false },
+        )
+    }
+
+    if (showFilePreviewDialog && message.attachmentFileName.isNotBlank()) {
+        DocumentPreviewDialog(
+            fileName = message.attachmentFileName,
+            content = message.attachmentFileContent,
+            onDismiss = { showFilePreviewDialog = false },
+        )
+    }
+
+    if (showDeleteCascadeDialog) {
+        AlertDialog(
+            onDismissRequest = { showDeleteCascadeDialog = false },
+            containerColor = Color(0xFF140D26),
+            icon = { Icon(Icons.Rounded.DeleteOutline, contentDescription = null, tint = CelRedError) },
+            title = { Text("Delete Message", color = CelTextPrimary) },
+            text = {
+                Text(
+                    text = "There are $messagesBelowCount message(s) below this one. Delete just this message (keeping later messages connected), or delete this and everything below it?",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = CelTextSecondary,
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showDeleteCascadeDialog = false
+                        onDeleteAndBelow(message)
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = CelRedError),
+                ) {
+                    Text("Delete all (${messagesBelowCount + 1})", maxLines = 1, softWrap = false)
+                }
+            },
+            dismissButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    TextButton(onClick = { showDeleteCascadeDialog = false }) {
+                        Text("Cancel", maxLines = 1, softWrap = false)
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            showDeleteCascadeDialog = false
+                            onDelete(message)
+                        },
+                    ) {
+                        Text("Just this one", maxLines = 1, softWrap = false)
+                    }
+                }
+            },
+        )
+    }
+
     if (isTool) {
         ToolExecutionCard(message)
         return
+    }
+
+    val seeOnceCount = remember(message.attachmentPath) {
+        if (message.attachmentPath.isBlank()) 0
+        else message.attachmentPath.split("\n").count { it.trim() == "SEE_ONCE_VIEWED" }
     }
 
     val attachedImageFiles = remember(message.attachmentPath) {
@@ -187,7 +265,7 @@ fun ChatMessageBubble(
             message.attachmentPath
                 .split("\n")
                 .map { it.trim() }
-                .filter { it.isNotBlank() }
+                .filter { it.isNotBlank() && it != "SEE_ONCE_VIEWED" }
                 .map { File(it) }
         }
     }
@@ -258,9 +336,13 @@ fun ChatMessageBubble(
                 .padding(horizontal = if (isAgentCanvas) 4.dp else 13.dp, vertical = if (isAgentCanvas) 6.dp else 11.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            // Single-line header row
+            // Single-line header row (tap to inspect untruncated model/provider/tokens/cost details)
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable { showDetailsDialog = true }
+                    .padding(vertical = 2.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
@@ -319,6 +401,7 @@ fun ChatMessageBubble(
                     shape = RoundedCornerShape(10.dp),
                     color = visuals.primary.copy(alpha = 0.14f),
                     border = androidx.compose.foundation.BorderStroke(1.dp, visuals.subtleBorder),
+                    modifier = Modifier.clickable { showFilePreviewDialog = true },
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
@@ -327,7 +410,7 @@ fun ChatMessageBubble(
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Description,
-                            contentDescription = "Attached file",
+                            contentDescription = "Preview attached file",
                             tint = CelLavender,
                             modifier = Modifier.size(15.dp),
                         )
@@ -337,6 +420,42 @@ fun ChatMessageBubble(
                             color = CelTextPrimary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                        Text(
+                            text = "Tap to view",
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                            color = CelLavender,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    }
+                }
+            }
+
+            if (seeOnceCount > 0) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = Color(0xFF2B184B),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFA855F7).copy(alpha = 0.65f)),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.VisibilityOff,
+                            contentDescription = null,
+                            tint = Color(0xFFD8B4FE),
+                            modifier = Modifier.size(15.dp),
+                        )
+                        Text(
+                            text = if (seeOnceCount == 1) "1 · See-once photo (Viewed)" else "$seeOnceCount · See-once photos (Viewed)",
+                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMono),
+                            color = Color(0xFFE9D5FF),
+                            maxLines = 1,
+                            softWrap = false,
                         )
                     }
                 }
@@ -607,7 +726,13 @@ fun ChatMessageBubble(
                         Icon(Icons.Rounded.AccountTree, contentDescription = "Fork into new chat", tint = CelTextMuted, modifier = Modifier.size(17.dp))
                     }
                     IconButton(
-                        onClick = { onDelete(message) },
+                        onClick = {
+                            if (messagesBelowCount > 2) {
+                                showDeleteCascadeDialog = true
+                            } else {
+                                onDelete(message)
+                            }
+                        },
                         modifier = Modifier.size(36.dp),
                     ) {
                         Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete", tint = CelTextMuted, modifier = Modifier.size(17.dp))
@@ -803,15 +928,173 @@ private fun SelectMessageTextDialog(
 }
 
 @Composable
+fun DocumentPreviewDialog(
+    fileName: String,
+    content: String,
+    onDismiss: () -> Unit,
+) {
+    val context = LocalContext.current
+    val isMarkdown = fileName.endsWith(".md", ignoreCase = true) ||
+        fileName.endsWith(".markdown", ignoreCase = true)
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = Color(0xFF140D26),
+        icon = { Icon(Icons.Rounded.Description, contentDescription = null, tint = CelLavender) },
+        title = {
+            Text(
+                text = fileName,
+                color = CelTextPrimary,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 420.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (content.isBlank()) {
+                    Text(
+                        text = "(Binary/native file — sent directly to capable models)",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = CelTextSecondary,
+                    )
+                } else if (isMarkdown) {
+                    MarkdownMessageContent(text = content, defaultWordWrap = true)
+                } else {
+                    SelectionContainer {
+                        Text(
+                            text = content,
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                fontFamily = JetBrainsMono,
+                                lineHeight = 18.sp,
+                            ),
+                            color = CelTextPrimary,
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            if (content.isNotBlank()) {
+                Button(
+                    onClick = {
+                        copyTextToClipboard(context, content)
+                        onDismiss()
+                    },
+                ) {
+                    Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(15.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Copy", maxLines = 1, softWrap = false)
+                }
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Close", maxLines = 1, softWrap = false) }
+        },
+    )
+}
+
+@Composable
+fun MessageDetailsDialog(
+    message: MessageEntity,
+    personaName: String,
+    onDismiss: () -> Unit,
+) {
+    val context = LocalContext.current
+    val isUser = message.role == "user"
+    val formattedTime = remember(message.createdAtMs) {
+        SimpleDateFormat("MMM d, yyyy · HH:mm:ss", Locale.getDefault()).format(Date(message.createdAtMs))
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = Color(0xFF140D26),
+        icon = { Icon(Icons.Rounded.Info, contentDescription = null, tint = CelLavender) },
+        title = { Text("Message Details", color = CelTextPrimary) },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                DetailRow("Role", if (isUser) "You" else message.speakerLabel.ifBlank { personaName })
+                if (!isUser) {
+                    DetailRow("Provider", message.providerName.ifBlank { "Cel" })
+                    DetailRow("Full Model ID", message.modelName.removePrefix("models/").ifBlank { "Default" })
+                }
+                DetailRow("Timestamp", formattedTime)
+                DetailRow("Tokens (est.)", "~${message.tokenEstimate}")
+                if (!isUser && message.latencyMs > 0L) {
+                    DetailRow(
+                        "Latency",
+                        "${message.latencyMs} ms (${String.format(Locale.US, "%.2fs", message.latencyMs / 1000.0)})",
+                    )
+                    DetailRow("Speed", "${String.format(Locale.US, "%.1f", message.tokensPerSec)} tokens/s")
+                    DetailRow("Est. Cost", "$${String.format(Locale.US, "%.6f", message.estimatedCostUsd)}")
+                }
+            }
+        },
+        confirmButton = {
+            if (!isUser && message.modelName.isNotBlank()) {
+                Button(
+                    onClick = {
+                        copyTextToClipboard(context, message.modelName.removePrefix("models/"))
+                        onDismiss()
+                    },
+                ) {
+                    Text("Copy Model ID", maxLines = 1, softWrap = false)
+                }
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Close", maxLines = 1, softWrap = false) }
+        },
+    )
+}
+
+@Composable
+private fun DetailRow(label: String, value: String) {
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMono),
+            color = CelTextMuted,
+        )
+        SelectionContainer {
+            Text(
+                text = value,
+                style = MaterialTheme.typography.bodySmall,
+                color = CelTextPrimary,
+            )
+        }
+    }
+}
+
+@Composable
 private fun EditMessageBranchDialog(
     message: MessageEntity,
     onDismiss: () -> Unit,
-    onEditInPlace: (String, Boolean) -> Unit,
-    onEditAsBranch: (String, Boolean) -> Unit,
+    onEditInPlace: (String, Boolean, String, String, Boolean) -> Unit,
+    onEditAsBranch: (String, Boolean, String, String, Boolean) -> Unit,
 ) {
     val isUser = message.role == "user"
     var draft by remember(message.id) { mutableStateOf(message.content) }
+    var draftThought by remember(message.id) { mutableStateOf(message.thought) }
+    var imagePaths by remember(message.id) {
+        mutableStateOf(
+            message.attachmentPath
+                .split("\n")
+                .map { it.trim() }
+                .filter { it.isNotBlank() && it != "SEE_ONCE_VIEWED" }
+        )
+    }
+    var keepFile by remember(message.id) { mutableStateOf(message.attachmentFileName.isNotBlank()) }
     var regenerateReply by remember(message.id) { mutableStateOf(isUser) }
+    val canSave = draft.isNotBlank() || draftThought.isNotBlank() || imagePaths.isNotEmpty() || keepFile
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -823,11 +1106,97 @@ private fun EditMessageBranchDialog(
             )
         },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 420.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                if (imagePaths.isNotEmpty() || keepFile) {
+                    Text(
+                        text = "Attachments (tap X to remove)",
+                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMono),
+                        color = CelLavender,
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        imagePaths.forEachIndexed { idx, path ->
+                            Box(modifier = Modifier.size(64.dp)) {
+                                AsyncImage(
+                                    model = File(path),
+                                    contentDescription = "Attached image",
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .padding(4.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .border(1.dp, CelLavender.copy(alpha = 0.55f), RoundedCornerShape(10.dp)),
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .size(20.dp)
+                                        .align(Alignment.TopEnd)
+                                        .clip(CircleShape)
+                                        .background(CelRedError)
+                                        .clickable {
+                                            imagePaths = imagePaths.filterIndexed { i, _ -> i != idx }
+                                        },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(Icons.Rounded.Close, contentDescription = "Remove", tint = Color.White, modifier = Modifier.size(12.dp))
+                                }
+                            }
+                        }
+                        if (keepFile && message.attachmentFileName.isNotBlank()) {
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = Color(0xFF241642),
+                                border = androidx.compose.foundation.BorderStroke(1.dp, CelLavender.copy(alpha = 0.5f)),
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Icon(Icons.Rounded.Description, contentDescription = null, tint = CelLavender, modifier = Modifier.size(14.dp))
+                                    Text(
+                                        text = message.attachmentFileName,
+                                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMono),
+                                        color = CelTextPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    IconButton(
+                                        onClick = { keepFile = false },
+                                        modifier = Modifier.size(20.dp),
+                                    ) {
+                                        Icon(Icons.Rounded.Close, contentDescription = "Remove file", tint = CelRedError, modifier = Modifier.size(13.dp))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (!isUser || message.thought.isNotBlank()) {
+                    OutlinedTextField(
+                        value = draftThought,
+                        onValueChange = { draftThought = it },
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 70.dp, max = 160.dp),
+                        label = { Text("Thought Process (optional)") },
+                    )
+                }
+
                 OutlinedTextField(
                     value = draft,
                     onValueChange = { draft = it },
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 100.dp, max = 240.dp),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 100.dp, max = 220.dp),
                     label = { Text("Message content") },
                 )
                 if (isUser) {
@@ -853,17 +1222,18 @@ private fun EditMessageBranchDialog(
             }
         },
         confirmButton = {
+            val joinedPaths = imagePaths.joinToString("\n")
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 OutlinedButton(
-                    onClick = { onEditInPlace(draft, regenerateReply) },
-                    enabled = draft.isNotBlank(),
+                    onClick = { onEditInPlace(draft, regenerateReply, draftThought, joinedPaths, keepFile) },
+                    enabled = canSave,
                     modifier = Modifier.testTag("edit_in_place_button"),
                 ) {
                     Text("Edit", maxLines = 1, softWrap = false)
                 }
                 Button(
-                    onClick = { onEditAsBranch(draft, regenerateReply) },
-                    enabled = draft.isNotBlank(),
+                    onClick = { onEditAsBranch(draft, regenerateReply, draftThought, joinedPaths, keepFile) },
+                    enabled = canSave,
                     modifier = Modifier.testTag("edit_as_branch_button"),
                 ) {
                     Text("Branch", maxLines = 1, softWrap = false)
@@ -877,7 +1247,7 @@ private fun EditMessageBranchDialog(
 }
 
 @Composable
-private fun ToolExecutionCard(message: MessageEntity) {
+fun ToolExecutionCard(message: MessageEntity) {
     val context = LocalContext.current
     val badgeColor = when (message.toolStatus) {
         "approved" -> CelEmeraldThought
@@ -1219,6 +1589,120 @@ fun FullscreenImageViewerDialog(
                         .testTag("viewer_close_btn"),
                 ) {
                     Icon(Icons.Rounded.Close, contentDescription = "Close fullscreen viewer", tint = Color.White)
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Fullscreen preview for pending in-RAM Bitmap attachments (supports zoom, pan & 1 · See once toggle).
+ */
+@Composable
+fun FullscreenBitmapViewerDialog(
+    bitmap: Bitmap,
+    isSeeOnce: Boolean,
+    onToggleSeeOnce: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var scale by remember(bitmap) { mutableFloatStateOf(1f) }
+    var offset by remember(bitmap) { mutableStateOf(Offset.Zero) }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnClickOutside = true),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black),
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .pointerInput(bitmap) {
+                        detectTapGestures(
+                            onDoubleTap = {
+                                if (scale > 1.2f) {
+                                    scale = 1f
+                                    offset = Offset.Zero
+                                } else {
+                                    scale = 2.5f
+                                }
+                            },
+                        )
+                    }
+                    .pointerInput(bitmap) {
+                        detectTransformGestures { _, pan, zoom, _ ->
+                            val nextScale = (scale * zoom).coerceIn(1f, 5f)
+                            scale = nextScale
+                            offset = if (nextScale <= 1.02f) Offset.Zero else offset + pan
+                        }
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                Image(
+                    bitmap = bitmap.asImageBitmap(),
+                    contentDescription = "Fullscreen attachment preview",
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer(
+                            scaleX = scale,
+                            scaleY = scale,
+                            translationX = offset.x,
+                            translationY = offset.y,
+                        ),
+                )
+            }
+
+            IconButton(
+                onClick = onDismiss,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .statusBarsPadding()
+                    .padding(16.dp)
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .background(Color(0x66000000)),
+            ) {
+                Icon(Icons.Rounded.Close, contentDescription = "Close preview", tint = Color.White)
+            }
+
+            Surface(
+                shape = RoundedCornerShape(99.dp),
+                color = if (isSeeOnce) Color(0xFF7C3AED) else Color(0xAA18102C),
+                border = androidx.compose.foundation.BorderStroke(
+                    width = 1.5.dp,
+                    color = if (isSeeOnce) Color(0xFFE9D5FF) else Color(0x88A855F7),
+                ),
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .navigationBarsPadding()
+                    .padding(end = 18.dp, bottom = 22.dp)
+                    .clickable(onClick = onToggleSeeOnce),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.VisibilityOff,
+                        contentDescription = "See once toggle",
+                        tint = Color.White,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Text(
+                        text = if (isSeeOnce) "1 · See once ON" else "1 · See once",
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            fontFamily = JetBrainsMono,
+                            fontWeight = FontWeight.Bold,
+                        ),
+                        color = Color.White,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
                 }
             }
         }

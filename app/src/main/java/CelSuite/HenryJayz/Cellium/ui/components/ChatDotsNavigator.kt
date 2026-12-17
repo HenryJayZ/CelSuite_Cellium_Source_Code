@@ -154,13 +154,10 @@ fun ChatDotsNavigator(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        // Vertical dot rail
-        Column(
+        // Vertical dot rail with generous 44.dp touch target for effortless tapping & scrubbing
+        Box(
             modifier = Modifier
-                .clip(RoundedCornerShape(99.dp))
-                .background(Color(0xB8110B1F))
-                .border(1.dp, visuals.subtleBorder, RoundedCornerShape(99.dp))
-                .padding(horizontal = 6.dp, vertical = 10.dp)
+                .widthIn(min = 44.dp)
                 .onSizeChanged { railHeightPx = it.height.coerceAtLeast(1) }
                 .pointerInput(displayedTurns) {
                     awaitEachGesture {
@@ -189,27 +186,37 @@ fun ChatDotsNavigator(
                             change.consume()
                         }
                     }
-                },
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            displayedTurns.forEachIndexed { slot, item ->
-                val isScrubbing = scrubbingTurnIdx == slot
-                val isCurrent = scrubbingTurnIdx == null && item.turnIndex == activeTurnIdx
-                val dotColor = when {
-                    isScrubbing -> visuals.primary
-                    isCurrent -> CelLavender
-                    else -> CelTextMuted.copy(alpha = 0.55f)
                 }
-                Box(
-                    modifier = Modifier
-                        .size(
-                            width = if (isScrubbing) 8.dp else if (isCurrent) 7.dp else 5.dp,
-                            height = if (isScrubbing) 14.dp else if (isCurrent) 10.dp else 5.dp,
-                        )
-                        .clip(CircleShape)
-                        .background(dotColor),
-                )
+                .padding(start = 2.dp, end = 16.dp, top = 6.dp, bottom = 6.dp),
+            contentAlignment = Alignment.CenterStart,
+        ) {
+            Column(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(99.dp))
+                    .background(Color(0xC4110B1F))
+                    .border(1.dp, visuals.subtleBorder, RoundedCornerShape(99.dp))
+                    .padding(horizontal = 7.dp, vertical = 10.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(7.dp),
+            ) {
+                displayedTurns.forEachIndexed { slot, item ->
+                    val isScrubbing = scrubbingTurnIdx == slot
+                    val isCurrent = scrubbingTurnIdx == null && item.turnIndex == activeTurnIdx
+                    val dotColor = when {
+                        isScrubbing -> visuals.primary
+                        isCurrent -> CelLavender
+                        else -> CelTextMuted.copy(alpha = 0.6f)
+                    }
+                    Box(
+                        modifier = Modifier
+                            .size(
+                                width = if (isScrubbing) 9.dp else if (isCurrent) 8.dp else 5.dp,
+                                height = if (isScrubbing) 14.dp else if (isCurrent) 10.dp else 5.dp,
+                            )
+                            .clip(CircleShape)
+                            .background(dotColor),
+                    )
+                }
             }
         }
 

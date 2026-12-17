@@ -125,13 +125,13 @@ data class CelliumPreferences(
     val hapticsEnabled: Boolean = true,
     val sfxVolume: Float = 0.80f,
     // Normal Chat Voice (Speaker button / Auto-read in Chat)
-    val ttsEngine: String = "synth", // "synth", "edge", "polly", "tiktok", "google", "system"
-    val ttsVoiceName: String = "synth:groove_synth",
+    val ttsEngine: String = "edge", // "synth", "edge", "polly", "tiktok", "google", "system"
+    val ttsVoiceName: String = "en-US-AvaMultilingualNeural",
     val ttsPitch: Float = 1.0f, // 0.25f..2.50f
     val ttsSpeechRate: Float = 1.04f, // 0.50f..2.20f
     // Live Mode, Floating Cel & Assistant Pop-up Voice
-    val liveTtsEngine: String = "synth",
-    val liveTtsVoiceName: String = "synth:groove_synth",
+    val liveTtsEngine: String = "edge",
+    val liveTtsVoiceName: String = "en-US-AvaMultilingualNeural",
     val liveTtsPitch: Float = 1.0f, // 0.25f..2.50f
     val liveTtsSpeechRate: Float = 1.04f, // 0.50f..2.20f
     // Customizable Assistant Start-up Sound (22 presets + custom audio + Shuffle ON/OFF + Exclude pool)
@@ -419,7 +419,7 @@ class PreferencesStore(context: Context) {
             ownerUnlimitedStorage = p[Keys.OWNER_UNLIMITED_STORAGE] ?: false,
             excludedSyncSessionIds = p[Keys.EXCLUDED_SYNC_SESSION_IDS] ?: emptySet(),
             moodMethod = p[Keys.MOOD_METHOD] ?: "inline_tag",
-            maxAutoRetries = (p[Keys.MAX_AUTO_RETRIES] ?: 10).coerceIn(0, 15),
+            maxAutoRetries = (p[Keys.MAX_AUTO_RETRIES] ?: 10).let { if (it < 0) -1 else it.coerceIn(0, 999) },
             hiddenProviderIds = p[Keys.HIDDEN_PROVIDER_IDS] ?: emptySet(),
             starredModelsJson = p[Keys.STARRED_MODELS_JSON] ?: "[]",
             soundsEnabled = p[Keys.SOUNDS_ENABLED] ?: true,
@@ -430,12 +430,12 @@ class PreferencesStore(context: Context) {
             typingSpeed = p[Keys.TYPING_SPEED] ?: "medium",
             hapticsEnabled = p[Keys.HAPTICS_ENABLED] ?: true,
             sfxVolume = p[Keys.SFX_VOLUME] ?: 0.80f,
-            ttsEngine = p[Keys.TTS_ENGINE] ?: "synth",
-            ttsVoiceName = p[Keys.TTS_VOICE] ?: "synth:groove_synth",
+            ttsEngine = p[Keys.TTS_ENGINE] ?: "edge",
+            ttsVoiceName = p[Keys.TTS_VOICE] ?: "en-US-AvaMultilingualNeural",
             ttsPitch = (p[Keys.TTS_PITCH] ?: 1.0f).coerceIn(0.25f, 2.50f),
             ttsSpeechRate = (p[Keys.TTS_RATE] ?: 1.04f).coerceIn(0.50f, 2.20f),
-            liveTtsEngine = p[Keys.LIVE_TTS_ENGINE] ?: (p[Keys.TTS_ENGINE] ?: "synth"),
-            liveTtsVoiceName = p[Keys.LIVE_TTS_VOICE] ?: (p[Keys.TTS_VOICE] ?: "synth:groove_synth"),
+            liveTtsEngine = p[Keys.LIVE_TTS_ENGINE] ?: (p[Keys.TTS_ENGINE] ?: "edge"),
+            liveTtsVoiceName = p[Keys.LIVE_TTS_VOICE] ?: (p[Keys.TTS_VOICE] ?: "en-US-AvaMultilingualNeural"),
             liveTtsPitch = (p[Keys.LIVE_TTS_PITCH] ?: (p[Keys.TTS_PITCH] ?: 1.0f)).coerceIn(0.25f, 2.50f),
             liveTtsSpeechRate = (p[Keys.LIVE_TTS_RATE] ?: (p[Keys.TTS_RATE] ?: 1.04f)).coerceIn(0.50f, 2.20f),
             startupSoundId = p[Keys.STARTUP_SOUND_ID] ?: "soft_celesta",
@@ -656,7 +656,7 @@ class PreferencesStore(context: Context) {
     }
     suspend fun updateMaxAutoRetries(count: Int) {
         dataStore.edit {
-            it[Keys.MAX_AUTO_RETRIES] = count.coerceIn(0, 15)
+            it[Keys.MAX_AUTO_RETRIES] = if (count < 0) -1 else count.coerceIn(0, 999)
             it[Keys.PREFS_UPDATED_AT_MS] = System.currentTimeMillis()
         }
     }
@@ -942,6 +942,7 @@ class PreferencesStore(context: Context) {
         imagineModel: String?,
         imagineApiKey: String?,
         imagineCustomUrl: String?,
+        imagineAskEngineInChat: Boolean? = null,
         kaggleUsername: String?,
         kaggleKey: String?,
         kaggleKernelSlug: String?,
@@ -1001,6 +1002,7 @@ class PreferencesStore(context: Context) {
             if (!imagineModel.isNullOrBlank()) p[Keys.IMAGINE_MODEL] = imagineModel
             if (!imagineApiKey.isNullOrBlank()) p[Keys.IMAGINE_API_KEY] = imagineApiKey
             if (!imagineCustomUrl.isNullOrBlank()) p[Keys.IMAGINE_CUSTOM_URL] = imagineCustomUrl
+            if (imagineAskEngineInChat != null) p[Keys.IMAGINE_ASK_ENGINE_IN_CHAT] = imagineAskEngineInChat
             if (!kaggleUsername.isNullOrBlank()) p[Keys.KAGGLE_USERNAME] = kaggleUsername
             if (!kaggleKey.isNullOrBlank()) p[Keys.KAGGLE_KEY] = kaggleKey
             if (!kaggleKernelSlug.isNullOrBlank()) p[Keys.KAGGLE_SLUG] = kaggleKernelSlug
@@ -1027,7 +1029,7 @@ class PreferencesStore(context: Context) {
             if (!arenaProviderB.isNullOrBlank()) p[Keys.ARENA_PROVIDER_B] = arenaProviderB
             if (!arenaModelB.isNullOrBlank()) p[Keys.ARENA_MODEL_B] = arenaModelB
             if (!arenaPersonaB.isNullOrBlank()) p[Keys.ARENA_PERSONA_B] = arenaPersonaB
-            if (maxAutoRetries != null) p[Keys.MAX_AUTO_RETRIES] = maxAutoRetries.coerceIn(0, 15)
+            if (maxAutoRetries != null) p[Keys.MAX_AUTO_RETRIES] = if (maxAutoRetries < 0) -1 else maxAutoRetries.coerceIn(0, 999)
             if (codeWordWrap != null) p[Keys.CODE_WORD_WRAP] = codeWordWrap
             if (assistantAutoAttachScreenshot != null) p[Keys.ASSISTANT_AUTO_SCREENSHOT] = assistantAutoAttachScreenshot
             if (!cloudStorageTier.isNullOrBlank()) p[Keys.CLOUD_STORAGE_TIER] = cloudStorageTier

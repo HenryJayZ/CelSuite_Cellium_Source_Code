@@ -23,6 +23,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
@@ -68,6 +69,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import CelSuite.HenryJayz.Cellium.ai.ProviderCatalog
@@ -260,23 +262,47 @@ fun ProvidersHubCard(
         HorizontalDivider(color = visuals.subtleBorder)
         Spacer(Modifier.height(10.dp))
 
+        val retryStatusSummary = when {
+            prefs.maxAutoRetries < 0 -> "Unlimited (-1)"
+            prefs.maxAutoRetries == 0 -> "Disabled (0)"
+            else -> "${prefs.maxAutoRetries}x"
+        }
         Text(
-            text = "Auto-Retry on Rate Limit / Busy: ${prefs.maxAutoRetries}x",
+            text = "Auto-Retry on Rate Limit / Busy: $retryStatusSummary",
             style = MaterialTheme.typography.labelMedium,
             color = CelTextPrimary,
         )
+        Spacer(Modifier.height(6.dp))
+        var retryTextDraft by remember(prefs.maxAutoRetries) { mutableStateOf(prefs.maxAutoRetries.toString()) }
+        OutlinedTextField(
+            value = retryTextDraft,
+            onValueChange = { raw ->
+                val filtered = buildString {
+                    raw.forEachIndexed { idx, ch ->
+                        if (ch.isDigit() || (ch == '-' && idx == 0 && length == 0)) {
+                            append(ch)
+                        }
+                    }
+                }.take(4)
+                retryTextDraft = filtered
+                val parsed = filtered.toIntOrNull()
+                if (parsed != null) {
+                    val clamped = parsed.coerceIn(-1, 999)
+                    scope.launch { viewModel.prefsStore.updateMaxAutoRetries(clamped) }
+                }
+            },
+            label = { Text("Max Auto-Retries") },
+            placeholder = { Text("-1") },
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier.fillMaxWidth().testTag("settings_max_retries_input"),
+        )
+        Spacer(Modifier.height(4.dp))
         Text(
-            text = if (prefs.maxAutoRetries == 0) "Disabled — fail immediately on 429/503" else "Automatically retries HTTP 429 / 503 with smart backoff (default 10x)",
+            text = "Enter \"-1\" for unlimited auto-retries on HTTP 429/503, \"0\" to fail immediately, or any positive count (e.g. 10).",
             style = MaterialTheme.typography.labelSmall,
             color = CelTextSecondary,
-        )
-        Slider(
-            value = prefs.maxAutoRetries.toFloat(),
-            onValueChange = { v ->
-                scope.launch { viewModel.prefsStore.updateMaxAutoRetries(v.toInt()) }
-            },
-            valueRange = 0f..15f,
-            steps = 14,
         )
     }
 

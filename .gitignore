@@ -1,14 +1,29 @@
-# Firebase & Emulator logs
+# Firebase, Gradle & Emulator logs
+*.log
 *-debug.log
 firestore-debug.log
 firebase-debug.log
 
-# Android / Gradle
+# Android / Gradle build outputs & caches
 .gradle/
+.kotlin/
 build/
 app/build/
+*/build/
+.build-outputs/
+.cxx/
+captures/
+*.ap_
+*.aab
+*.hprof
 local.properties
+
+# Android Studio / IntelliJ / OS
 *.iml
 .idea/
-captures/
-.cxx/
+.DS_Store
+Thumbs.db
+
+# Node release hub & AI Studio internal workspace artifacts
+node_modules/
+.aistudio/

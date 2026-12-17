@@ -77,15 +77,46 @@ object CelQuestionParser {
         """(?:```[a-zA-Z]*\s*)?\[CelQuestion]\s*([\s\S]*?)\s*\[/CelQuestion](?:\s*```)?""",
         RegexOption.IGNORE_CASE,
     )
+    private val UNCLOSED_BLOCK_REGEX = Regex(
+        """(?:```[a-zA-Z]*\s*)?\[CelQuestion]\s*(\{[\s\S]*\})\s*(?:```)?\s*$""",
+        RegexOption.IGNORE_CASE,
+    )
 
-    fun containsQuestionBlock(raw: String): Boolean = BLOCK_REGEX.containsMatchIn(raw)
+    fun containsQuestionBlock(raw: String): Boolean =
+        BLOCK_REGEX.containsMatchIn(raw) || UNCLOSED_BLOCK_REGEX.containsMatchIn(raw)
 
     fun extract(raw: String): Pair<CelQuestionBlock?, String> {
-        val match = BLOCK_REGEX.find(raw) ?: return null to raw
-        val payload = match.groupValues[1].trim()
-        val cleaned = raw.replace(BLOCK_REGEX, "").trim()
-        val parsed = parsePayload(payload)
-        return parsed to cleaned
+        val closedMatch = BLOCK_REGEX.find(raw)
+        if (closedMatch != null) {
+            val payload = stripCodeFences(closedMatch.groupValues[1])
+            val cleaned = raw.replace(BLOCK_REGEX, "").trim()
+            val parsed = parsePayload(payload)
+            return parsed to cleaned
+        }
+        val unclosedMatch = UNCLOSED_BLOCK_REGEX.find(raw)
+        if (unclosedMatch != null) {
+            val payload = stripCodeFences(unclosedMatch.groupValues[1])
+            val cleaned = raw.replace(UNCLOSED_BLOCK_REGEX, "").trim()
+            val parsed = parsePayload(payload)
+            if (parsed != null) return parsed to cleaned
+        }
+        return null to raw
+    }
+
+    private fun stripCodeFences(raw: String): String {
+        var s = raw.trim()
+        if (s.startsWith("```")) {
+            s = s.substringAfter('\n', s.removePrefix("```"))
+        }
+        if (s.endsWith("```")) {
+            s = s.removeSuffix("```")
+        }
+        val braceStart = s.indexOf('{')
+        val braceEnd = s.lastIndexOf('}')
+        if (braceStart >= 0 && braceEnd > braceStart) {
+            return s.substring(braceStart, braceEnd + 1).trim()
+        }
+        return s.trim()
     }
 
     private fun parsePayload(payload: String): CelQuestionBlock? {
@@ -166,7 +197,7 @@ object CelQuestionParser {
 }
 
 /**
- * Interactive OpenCode / Antigravity-style [CelQuestion] card.
+ * Interactive Antigravity / Cel [CelQuestion] card.
  * Capped cleanly at half the screen height (`screenHeightDp * 0.5f`) with smooth internal scrolling
  * so unlimited questions or checklist items never overwhelm the chat screen.
  */

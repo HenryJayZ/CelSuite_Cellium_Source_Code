@@ -190,6 +190,7 @@ fun ImagineStudioScreen(
                                     viewModel.prefsStore.updateKaggleFullSettings(
                                         dialogMode = if (kaggleAdvanced) "advanced" else "simple",
                                     )
+                                    viewModel.notifyPrefsChangedForSync()
                                 }
                             },
                             label = {
@@ -225,6 +226,7 @@ fun ImagineStudioScreen(
                                 selectedModel = if (opt.id == "kaggle") kagglePreset else opt.defaultModels.first()
                                 scope.launch {
                                     viewModel.prefsStore.updateImagineConfig(selectedProvider, selectedModel, apiKey, customUrl)
+                                    viewModel.notifyPrefsChangedForSync()
                                 }
                             },
                             label = { Text(opt.label, maxLines = 1, softWrap = false) },
@@ -258,7 +260,10 @@ fun ImagineStudioScreen(
                     Switch(
                         checked = prefs.imagineAskEngineInChat,
                         onCheckedChange = { ask ->
-                            scope.launch { viewModel.prefsStore.updateImagineAskEngineInChat(ask) }
+                            scope.launch {
+                                viewModel.prefsStore.updateImagineAskEngineInChat(ask)
+                                viewModel.notifyPrefsChangedForSync()
+                            }
                         },
                     )
                 }
@@ -941,6 +946,7 @@ fun ImagineStudioScreen(
                                     selectedModel = m
                                     scope.launch {
                                         viewModel.prefsStore.updateImagineConfig(selectedProvider, selectedModel, apiKey, customUrl)
+                                        viewModel.notifyPrefsChangedForSync()
                                     }
                                 },
                                 label = { Text(m.substringAfterLast('/'), maxLines = 1, softWrap = false) },
@@ -954,7 +960,10 @@ fun ImagineStudioScreen(
                             value = apiKey,
                             onValueChange = {
                                 apiKey = it
-                                scope.launch { viewModel.prefsStore.updateImagineConfig(selectedProvider, selectedModel, it, customUrl) }
+                                scope.launch {
+                                    viewModel.prefsStore.updateImagineConfig(selectedProvider, selectedModel, it, customUrl)
+                                    viewModel.notifyPrefsChangedForSync()
+                                }
                             },
                             label = {
                                 Text(
@@ -972,7 +981,10 @@ fun ImagineStudioScreen(
                                 value = customUrl,
                                 onValueChange = {
                                     customUrl = it
-                                    scope.launch { viewModel.prefsStore.updateImagineConfig(selectedProvider, selectedModel, apiKey, it) }
+                                    scope.launch {
+                                        viewModel.prefsStore.updateImagineConfig(selectedProvider, selectedModel, apiKey, it)
+                                        viewModel.notifyPrefsChangedForSync()
+                                    }
                                 },
                                 label = { Text("Custom /images/generations Base URL") },
                                 singleLine = true,

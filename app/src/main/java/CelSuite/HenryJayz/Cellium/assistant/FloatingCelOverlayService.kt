@@ -409,6 +409,7 @@ class FloatingCelOverlayService : Service() {
     private var cloudSttJob: Job? = null
     private var rearmAutoListenRunnable: Runnable? = null
     private val deviceSpeechBuffer = StringBuilder()
+    private var deviceLatestPartial: String = ""
     private var deviceSilenceFlushRunnable: Runnable? = null
     private var deviceRearmRunnable: Runnable? = null
 
@@ -2143,18 +2144,27 @@ class FloatingCelOverlayService : Service() {
         deviceRearmRunnable?.let { mainHandler.removeCallbacks(it) }
         deviceRearmRunnable = null
         deviceSpeechBuffer.setLength(0)
+        deviceLatestPartial = ""
     }
 
     private fun buildDeviceSpeechIntent(): Intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
         putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
         putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-        putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 2800L)
-        putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 2800L)
+        putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 2200L)
+        putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 2200L)
         putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 45000L)
     }
 
     private fun flushDeviceSpeechAccumulator() {
-        val combined = deviceSpeechBuffer.toString().trim()
+        val combined = buildString {
+            val base = deviceSpeechBuffer.toString().trim()
+            if (base.isNotEmpty()) append(base)
+            val tail = deviceLatestPartial.trim()
+            if (tail.isNotEmpty() && !base.endsWith(tail, ignoreCase = true)) {
+                if (isNotEmpty()) append(' ')
+                append(tail)
+            }
+        }.trim()
         clearDeviceSpeechAccumulator()
         isListening = false
         runCatching { speechRecognizer?.cancel() }
@@ -2170,10 +2180,10 @@ class FloatingCelOverlayService : Service() {
         }
     }
 
-    private fun scheduleDeviceSilenceFlush(delayMs: Long = 2_200L) {
+    private fun scheduleDeviceSilenceFlush(delayMs: Long = 2_000L) {
         deviceSilenceFlushRunnable?.let { mainHandler.removeCallbacks(it) }
         val r = Runnable {
-            if (isListening && deviceSpeechBuffer.isNotEmpty()) {
+            if (isListening && (deviceSpeechBuffer.isNotEmpty() || deviceLatestPartial.isNotBlank())) {
                 flushDeviceSpeechAccumulator()
             }
         }
@@ -2191,11 +2201,12 @@ class FloatingCelOverlayService : Service() {
                     ?: error("No system speech recognizer available")
                 speechRecognizer = sr
                 sr.setRecognitionListener(object : RecognitionListener {
+                    private var ambientRmsDb = 2.5f
                     override fun onReadyForSpeech(params: Bundle?) {
                         mainHandler.post {
                             if (isListening) {
                                 faceView?.updateState(newMood = "listening", isListening = true, isMicReady = true)
-                                if (deviceSpeechBuffer.isEmpty()) showListeningPill("Listening...")
+                                if (deviceSpeechBuffer.isEmpty() && deviceLatestPartial.isBlank()) showListeningPill("Listening...")
                             }
                         }
                     }
@@ -2204,19 +2215,25 @@ class FloatingCelOverlayService : Service() {
                         deviceSilenceFlushRunnable = null
                     }
                     override fun onRmsChanged(rmsdB: Float) {
-                        if (isListening && deviceSpeechBuffer.isNotEmpty() && rmsdB > 4.5f) {
-                            scheduleDeviceSilenceFlush(2_200L)
+                        if (!isListening) return
+                        val isModulated = (rmsdB - ambientRmsDb) > 2.4f && rmsdB > 2.2f
+                        if (isModulated) {
+                            if (deviceSilenceFlushRunnable != null && (deviceSpeechBuffer.isNotEmpty() || deviceLatestPartial.isNotBlank())) {
+                                scheduleDeviceSilenceFlush(2_000L)
+                            }
+                        } else {
+                            ambientRmsDb = ambientRmsDb * 0.88f + rmsdB.coerceIn(-2f, 18f) * 0.12f
                         }
                     }
                     override fun onBufferReceived(buffer: ByteArray?) = Unit
                     override fun onEndOfSpeech() {
-                        if (isListening && deviceSpeechBuffer.isEmpty()) {
+                        if (isListening && deviceSpeechBuffer.isEmpty() && deviceLatestPartial.isBlank()) {
                             showListeningPill("Listening...")
                         }
                     }
                     override fun onError(error: Int) {
                         if (!isListening) return
-                        if (deviceSpeechBuffer.isNotEmpty()) {
+                        if (deviceSpeechBuffer.isNotEmpty() || deviceLatestPartial.isNotBlank()) {
                             if (error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY) {
                                 deviceRearmRunnable?.let { mainHandler.removeCallbacks(it) }
                                 val r = Runnable {
@@ -2240,13 +2257,13 @@ class FloatingCelOverlayService : Service() {
                     override fun onResults(results: Bundle?) {
                         if (!isListening) return
                         val raw = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
-                        val segment = CelliumSttEngine.sanitizeTranscript(raw)
+                        val segment = CelliumSttEngine.sanitizeTranscript(raw).ifBlank { deviceLatestPartial }
+                        deviceLatestPartial = ""
                         if (segment.isNotEmpty()) {
                             if (deviceSpeechBuffer.isNotEmpty()) deviceSpeechBuffer.append(' ')
                             deviceSpeechBuffer.append(segment)
                             showListeningPill("\"${deviceSpeechBuffer}\"")
-                            // Wait 2.2s of true silence so breathing never cuts off the user!
-                            scheduleDeviceSilenceFlush(2_200L)
+                            scheduleDeviceSilenceFlush(2_000L)
                             deviceRearmRunnable?.let { mainHandler.removeCallbacks(it) }
                             val r = Runnable {
                                 if (isListening && deviceSpeechBuffer.isNotEmpty()) {
@@ -2268,9 +2285,9 @@ class FloatingCelOverlayService : Service() {
                         val partial = CelliumSttEngine.sanitizeTranscript(
                             partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
                         )
-                        if (partial.isNotBlank()) {
-                            deviceSilenceFlushRunnable?.let { mainHandler.removeCallbacks(it) }
-                            deviceSilenceFlushRunnable = null
+                        if (partial.isNotBlank() && partial != deviceLatestPartial) {
+                            deviceLatestPartial = partial
+                            scheduleDeviceSilenceFlush(2_000L)
                             val prefix = deviceSpeechBuffer.toString().trim()
                             val combined = if (prefix.isBlank()) partial else "$prefix $partial"
                             showListeningPill("\"$combined\"")
@@ -2317,7 +2334,7 @@ class FloatingCelOverlayService : Service() {
 
     /** Stops recording intentionally to transcribe & send what user just spoke. */
     private fun stopListeningForSubmit() {
-        if (deviceSpeechBuffer.isNotEmpty()) {
+        if (deviceSpeechBuffer.isNotEmpty() || deviceLatestPartial.isNotBlank()) {
             mainHandler.post { flushDeviceSpeechAccumulator() }
             return
         }
@@ -2610,7 +2627,9 @@ class FloatingCelOverlayService : Service() {
 
                 for (step in 0..2) {
                     val sb = StringBuilder()
-                    val maxRetries = prefs.maxAutoRetries.coerceIn(0, 4)
+                    val isUnlimitedRetries = prefs.maxAutoRetries < 0
+                    val maxRetries = if (isUnlimitedRetries) Int.MAX_VALUE else prefs.maxAutoRetries.coerceIn(0, 999)
+                    val retryMaxLabel = if (isUnlimitedRetries) "unlimited" else maxRetries.toString()
                     var attempt = 0
                     while (true) {
                         sb.clear()
@@ -2636,7 +2655,7 @@ class FloatingCelOverlayService : Service() {
                         } catch (ce: CancellationException) {
                             throw ce
                         } catch (e: Exception) {
-                            if (!UniversalLlmClient.isRetryableError(e) || attempt >= maxRetries) throw e
+                            if (!UniversalLlmClient.isRetryableError(e) || (!isUnlimitedRetries && attempt >= maxRetries)) throw e
                             attempt++
                             // #12b: Progressive emotional escalation during retries (Red velocity ring!)
                             val retryExpr = when (attempt) {
@@ -2651,8 +2670,8 @@ class FloatingCelOverlayService : Service() {
                                 expressionOverride = retryExpr,
                                 newRingMode = AssistantDotFaceView.RingMode.RETRYING_RED,
                             )
-                            showSpeechBubble("Busy — retrying ($attempt/$maxRetries)...")
-                            delay(1200L * attempt)
+                            showSpeechBubble("Busy — retrying ($attempt/$retryMaxLabel)...")
+                            delay((1200L * attempt).coerceAtMost(6000L))
                         }
                     }
 

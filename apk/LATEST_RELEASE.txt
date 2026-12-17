@@ -1,4 +1,4 @@
 App: Cel.Cellium
-Version: v2612.3.0 (versionCode 14)
+Version: v2612.15.0 (versionCode 15)
 Package: CelSuite.HenryJayz.Cellium
-APK: Cel.Cellium-v2612.3.0-release.apk
+APK: Cel.Cellium-v2612.15.0-release.apk

@@ -236,6 +236,26 @@ class CelliumSttEngine(context: Context) {
         manualStopRequested = true
     }
 
+    suspend fun transcribeWavExternal(
+        engineId: String,
+        apiKey: String,
+        modelOverride: String = "",
+        wavBytes: ByteArray,
+    ): Result<String> = withContext(Dispatchers.IO) {
+        if (engineId == ENGINE_DEVICE) {
+            return@withContext Result.failure(
+                IllegalStateException("Android System speech recognizer requires live mic input; select Groq, Pollinations, OpenAI, or HuggingFace in Settings -> Voice to transcribe video audio tracks automatically.")
+            )
+        }
+        transcribeWav(
+            engineId = engineId,
+            apiKey = apiKey.trim(),
+            modelOverride = modelOverride.trim(),
+            wavBytes = wavBytes,
+            onModelAutoSelected = {},
+        ).map { raw -> sanitizeTranscript(raw, 2_500L) }
+    }
+
     /**
      * Pings the selected STT provider's live `/models` endpoint with the user's API key
      * and returns the available speech-to-text / Whisper model IDs sorted by speed & quality.
@@ -569,7 +589,7 @@ class CelliumSttEngine(context: Context) {
         modelOverride: String = "",
         maxDurationMs: Long = 180_000L,
         preSpeechTimeoutMs: Long = 60_000L,
-        silenceAutoStopMs: Long = 2_000L,
+        silenceAutoStopMs: Long = 2_500L,
         manualStopOnly: Boolean = false,
         keepListeningOnBlank: Boolean = false,
         onReadyForSpeech: () -> Unit = {},
@@ -624,15 +644,15 @@ class CelliumSttEngine(context: Context) {
         val overallStartMs = System.currentTimeMillis()
         var attemptRound = 0
         val maxBlankRounds = if (keepListeningOnBlank && !manualStopOnly) 6 else 1
-        // Clamp stationary background stop window cleanly around 2.0s (1.6s..2.4s) so fans/crowds never stall mic
-        val effectiveSilenceMs = silenceAutoStopMs.coerceIn(1_600L, 2_400L)
+        // Auto-stop ~2.5s after user stops speaking / background frequency stays stationary
+        val effectiveSilenceMs = silenceAutoStopMs.coerceIn(2_000L, 3_000L)
 
         while (attemptRound < maxBlankRounds && currentCoroutineContext().isActive && !cancelRequested) {
             attemptRound++
             endpointer.reset()
             val pcmOut = ByteArrayOutputStream(64 * 1024)
-            // Keep ~450ms (7 frames of 1024 shorts @ 16kHz) rolling pre-roll so the first syllable is never clipped
-            val preRollFrames = ArrayDeque<ByteArray>(8)
+            // Keep up to ~4 seconds (64 frames of 1024 shorts @ 16kHz) rolling pre-roll so first syllables or soft early-stopped speech are preserved
+            val preRollFrames = ArrayDeque<ByteArray>(64)
             val buf = ShortArray(1024)
             val byteScratch = ByteArray(buf.size * 2)
             var speechDetected = false
@@ -674,7 +694,7 @@ class CelliumSttEngine(context: Context) {
                         } else {
                             if (!speechDetected) {
                                 val frameCopy = byteScratch.copyOf(read * 2)
-                                if (preRollFrames.size >= 7) preRollFrames.removeFirst()
+                                if (preRollFrames.size >= 64) preRollFrames.removeFirst()
                                 preRollFrames.addLast(frameCopy)
 
                                 if (decision.isCalibrated && decision.isStrongOnset) {
@@ -729,8 +749,15 @@ class CelliumSttEngine(context: Context) {
                 return@withContext Result.success("")
             }
 
+            if (!speechDetected && manualStopRequested && !manualStopOnly && preRollFrames.isNotEmpty()) {
+                preRollFrames.forEach { pcmOut.write(it) }
+                preRollFrames.clear()
+                speechStartMs = startMs
+                lastSpeechMs = System.currentTimeMillis()
+            }
+
             val pcmBytes = pcmOut.toByteArray()
-            if (pcmBytes.size < 4000 || (!manualStopOnly && !speechDetected && !manualStopRequested)) {
+            if (pcmBytes.size < 2400 || (!manualStopOnly && !speechDetected && !manualStopRequested)) {
                 if (keepListeningOnBlank && !manualStopOnly && !manualStopRequested && (System.currentTimeMillis() - overallStartMs) < preSpeechTimeoutMs) {
                     continue
                 }

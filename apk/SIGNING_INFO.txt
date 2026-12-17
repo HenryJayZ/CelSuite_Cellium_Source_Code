@@ -1,0 +1,17 @@
+Cellium signing key used for this APK build
+==========================================
+This is a standard Android DEBUG keystore (not a private production key).
+
+keystore:     debug.keystore
+alias:        androiddebugkey
+storePass:    android
+keyPass:      android
+keyalg:       RSA 2048
+validity:     10000 days
+DN:           CN=Android Debug,O=Android,C=US
+
+app/build.gradle.kts uses this keystore for both debug and release builds
+(as debugConfig), so the generated APK is debug-signed and installable.
+A copy is kept at /apk/debug.keystore and /debug.keystore in the repo.
+
+DO NOT put real production/API/GitHub secrets in this public repository.

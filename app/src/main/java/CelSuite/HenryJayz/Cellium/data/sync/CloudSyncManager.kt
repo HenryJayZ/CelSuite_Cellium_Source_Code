@@ -53,6 +53,8 @@ private data class ArchivedMessagePayload(
     val speakerLabel: String = "",
     val content: String = "",
     val thought: String = "",
+    val preToolContent: String = "",
+    val toolPillsJson: String = "",
     val mood: String = "idle",
     val providerName: String = "",
     val modelName: String = "",
@@ -80,6 +82,7 @@ private data class ArchivedSessionPayload(
     val arenaProviderB: String = "preset_pollinations_free",
     val arenaModelB: String = "openai-fast",
     val arenaPersonaB: String = "celeste",
+    val arenaParticipantsJson: String = "",
     val activeLeafId: String = "",
     val messageCount: Int = 0,
     val tokenCount: Long = 0L,
@@ -165,8 +168,8 @@ class CloudSyncManager(
     companion object {
         const val OWNER_EMAIL = "hnryjyz@gmail.com"
         const val FIREBASE_SPARK_TOTAL_BYTES: Long = 1_073_741_824L
-        const val USER_QUOTA_BYTES: Long = 107_374L // Free tier: ~104.9 KB compressed (~650 KB raw)
-        const val CELLIUM_PLUS_QUOTA_BYTES: Long = 1_048_576L // Cellium+ tier: 1.0 MB compressed (~6.5 MB raw)
+        const val USER_QUOTA_BYTES: Long = 1_163_919L // Free tier: 1.11 MB compressed
+        const val CELLIUM_PLUS_QUOTA_BYTES: Long = 5_242_880L // Cellium+ tier: 5.0 MB compressed
         private const val ARCHIVE_FORMAT_V1 = "zip_deflate9_v1"
         private const val ARCHIVE_CHUNK_MAX_CHARS = 480_000
 
@@ -701,6 +704,7 @@ class CloudSyncManager(
                     imagineModel = remoteAccount.getString("imagineModel"),
                     imagineApiKey = currentPrefs.imagineApiKey.ifBlank { remoteAccount.getString("imagineApiKey").orEmpty() },
                     imagineCustomUrl = currentPrefs.imagineCustomUrl.ifBlank { remoteAccount.getString("imagineCustomUrl").orEmpty() },
+                    imagineAskEngineInChat = remoteAccount.getBoolean("imagineAskEngineInChat"),
                     kaggleUsername = currentPrefs.kaggleUsername.ifBlank { remoteAccount.getString("kaggleUsername").orEmpty() },
                     kaggleKey = currentPrefs.kaggleKey.ifBlank { remoteAccount.getString("kaggleKey").orEmpty() },
                     kaggleKernelSlug = remoteAccount.getString("kaggleKernelSlug"),
@@ -773,6 +777,7 @@ class CloudSyncManager(
                     "imagineModel" to currentPrefs.imagineModel,
                     "imagineApiKey" to currentPrefs.imagineApiKey,
                     "imagineCustomUrl" to currentPrefs.imagineCustomUrl,
+                    "imagineAskEngineInChat" to currentPrefs.imagineAskEngineInChat,
                     "kaggleUsername" to currentPrefs.kaggleUsername,
                     "kaggleKey" to currentPrefs.kaggleKey,
                     "kaggleKernelSlug" to currentPrefs.kaggleKernelSlug,
@@ -986,6 +991,7 @@ class CloudSyncManager(
                                     arenaProviderB = rs.arenaProviderB,
                                     arenaModelB = rs.arenaModelB,
                                     arenaPersonaB = rs.arenaPersonaB,
+                                    arenaParticipantsJson = rs.arenaParticipantsJson,
                                     activeLeafId = rs.activeLeafId,
                                     messageCount = maxOf(rs.messageCount, rs.messages.size),
                                     tokenCount = rs.tokenCount,
@@ -1005,6 +1011,8 @@ class CloudSyncManager(
                                             speakerLabel = rm.speakerLabel,
                                             content = rm.content,
                                             thought = rm.thought,
+                                            preToolContent = rm.preToolContent,
+                                            toolPillsJson = rm.toolPillsJson,
                                             mood = rm.mood,
                                             providerName = rm.providerName,
                                             modelName = rm.modelName,
@@ -1052,6 +1060,7 @@ class CloudSyncManager(
                                     arenaProviderB = doc.getString("arenaProviderB") ?: local?.arenaProviderB ?: "preset_pollinations_free",
                                     arenaModelB = doc.getString("arenaModelB") ?: local?.arenaModelB ?: "openai-fast",
                                     arenaPersonaB = doc.getString("arenaPersonaB") ?: local?.arenaPersonaB ?: "celeste",
+                                    arenaParticipantsJson = doc.getString("arenaParticipantsJson") ?: local?.arenaParticipantsJson ?: "",
                                     activeLeafId = doc.getString("activeLeafId").orEmpty(),
                                     messageCount = maxOf((doc.getLong("messageCount") ?: 0L).toInt(), remoteMsgs.size()),
                                     tokenCount = doc.getLong("tokenCount") ?: 0L,
@@ -1071,6 +1080,8 @@ class CloudSyncManager(
                                             speakerLabel = mdoc.getString("speakerLabel").orEmpty(),
                                             content = mdoc.getString("content").orEmpty(),
                                             thought = mdoc.getString("thought").orEmpty(),
+                                            preToolContent = mdoc.getString("preToolContent").orEmpty(),
+                                            toolPillsJson = mdoc.getString("toolPillsJson").orEmpty(),
                                             mood = mdoc.getString("mood") ?: "idle",
                                             providerName = mdoc.getString("providerName").orEmpty(),
                                             modelName = mdoc.getString("modelName").orEmpty(),
@@ -1116,6 +1127,7 @@ class CloudSyncManager(
                             arenaProviderB = ls.arenaProviderB,
                             arenaModelB = ls.arenaModelB,
                             arenaPersonaB = ls.arenaPersonaB,
+                            arenaParticipantsJson = ls.arenaParticipantsJson,
                             activeLeafId = ls.activeLeafId,
                             messageCount = msgs.size,
                             tokenCount = ls.tokenCount,
@@ -1131,6 +1143,8 @@ class CloudSyncManager(
                                     speakerLabel = m.speakerLabel,
                                     content = m.content,
                                     thought = m.thought,
+                                    preToolContent = m.preToolContent,
+                                    toolPillsJson = m.toolPillsJson,
                                     mood = m.mood,
                                     providerName = m.providerName,
                                     modelName = m.modelName,

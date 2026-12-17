@@ -522,6 +522,42 @@ fun SettingsScreen(
                                             viewModel.notifyPrefsChangedForSync()
                                         }
                                     }
+                                    SettingSwitchRow("Ask Which Image Engine in Chat", prefs.imagineAskEngineInChat) { ask ->
+                                        scope.launch {
+                                            viewModel.prefsStore.updateImagineAskEngineInChat(ask)
+                                            viewModel.notifyPrefsChangedForSync()
+                                        }
+                                    }
+                                    Text(
+                                        text = "Default Chat Image Engine",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = CelLavender,
+                                        modifier = Modifier.padding(top = 4.dp, bottom = 4.dp),
+                                    )
+                                    FlowRow(
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                                        modifier = Modifier.padding(bottom = 6.dp),
+                                    ) {
+                                        CelSuite.HenryJayz.Cellium.ai.MultiImagineClient.PROVIDERS.forEach { opt ->
+                                            FilterChip(
+                                                selected = prefs.imagineProvider == opt.id,
+                                                onClick = {
+                                                    val defaultModel = if (opt.id == "kaggle") prefs.kagglePreset else opt.defaultModels.first()
+                                                    scope.launch {
+                                                        viewModel.prefsStore.updateImagineConfig(
+                                                            provider = opt.id,
+                                                            model = defaultModel,
+                                                            apiKey = prefs.imagineApiKey,
+                                                            customUrl = prefs.imagineCustomUrl,
+                                                        )
+                                                        viewModel.notifyPrefsChangedForSync()
+                                                    }
+                                                },
+                                                label = { Text(opt.label.substringBefore(" ("), maxLines = 1, softWrap = false) },
+                                            )
+                                        }
+                                    }
                                     SettingSwitchRow("Stealth Auto-Wipe Notebook After Render", prefs.kaggleAutoClean) { clean ->
                                         scope.launch {
                                             viewModel.prefsStore.updateKaggleFullSettings(autoClean = clean)
@@ -892,22 +928,39 @@ fun SettingsScreen(
                                         Text("Context & GGUF Modify", style = MaterialTheme.typography.titleMedium, color = CelTextPrimary)
                                         Text("Controls both API & Offline system injections + llama.cpp params", style = MaterialTheme.typography.labelSmall, color = CelTextSecondary)
                                     }
-                                    OutlinedButton(onClick = { scope.launch { viewModel.prefsStore.updateContextModify(ContextModifyConfig()) } }) {
+                                    OutlinedButton(onClick = {
+                                        scope.launch {
+                                            viewModel.prefsStore.updateContextModify(ContextModifyConfig())
+                                            viewModel.notifyPrefsChangedForSync()
+                                        }
+                                    }) {
                                         Text("Reset", maxLines = 1, softWrap = false)
                                     }
                                 }
                                 Spacer(Modifier.height(8.dp))
                                 SettingSwitchRow("Include Active Persona Prompt", cfg.includePersona) {
-                                    scope.launch { viewModel.prefsStore.updateContextModify(cfg.copy(includePersona = it)) }
+                                    scope.launch {
+                                        viewModel.prefsStore.updateContextModify(cfg.copy(includePersona = it))
+                                        viewModel.notifyPrefsChangedForSync()
+                                    }
                                 }
                                 SettingSwitchRow("Include Persistent Memories", cfg.includeMemories) {
-                                    scope.launch { viewModel.prefsStore.updateContextModify(cfg.copy(includeMemories = it)) }
+                                    scope.launch {
+                                        viewModel.prefsStore.updateContextModify(cfg.copy(includeMemories = it))
+                                        viewModel.notifyPrefsChangedForSync()
+                                    }
                                 }
                                 SettingSwitchRow("Include Illume Auto-Art Instructions", cfg.includeIllumeInstructions) {
-                                    scope.launch { viewModel.prefsStore.updateContextModify(cfg.copy(includeIllumeInstructions = it)) }
+                                    scope.launch {
+                                        viewModel.prefsStore.updateContextModify(cfg.copy(includeIllumeInstructions = it))
+                                        viewModel.notifyPrefsChangedForSync()
+                                    }
                                 }
                                 SettingSwitchRow("Ask Which Image Engine in Chat", prefs.imagineAskEngineInChat) {
-                                    scope.launch { viewModel.prefsStore.updateImagineAskEngineInChat(it) }
+                                    scope.launch {
+                                        viewModel.prefsStore.updateImagineAskEngineInChat(it)
+                                        viewModel.notifyPrefsChangedForSync()
+                                    }
                                 }
                                 Text(
                                     text = "Default Image Generation Engine",
@@ -932,6 +985,7 @@ fun SettingsScreen(
                                                         apiKey = prefs.imagineApiKey,
                                                         customUrl = prefs.imagineCustomUrl,
                                                     )
+                                                    viewModel.notifyPrefsChangedForSync()
                                                 }
                                             },
                                             label = { Text(opt.label.substringBefore(" ("), maxLines = 1, softWrap = false) },
@@ -939,10 +993,16 @@ fun SettingsScreen(
                                     }
                                 }
                                 SettingSwitchRow("Include Agent / Shizuku Instructions", cfg.includeAgentInstructions) {
-                                    scope.launch { viewModel.prefsStore.updateContextModify(cfg.copy(includeAgentInstructions = it)) }
+                                    scope.launch {
+                                        viewModel.prefsStore.updateContextModify(cfg.copy(includeAgentInstructions = it))
+                                        viewModel.notifyPrefsChangedForSync()
+                                    }
                                 }
                                 SettingSwitchRow("Include Inline Mood Tag Instructions", cfg.includeMoodInstructions) {
-                                    scope.launch { viewModel.prefsStore.updateContextModify(cfg.copy(includeMoodInstructions = it)) }
+                                    scope.launch {
+                                        viewModel.prefsStore.updateContextModify(cfg.copy(includeMoodInstructions = it))
+                                        viewModel.notifyPrefsChangedForSync()
+                                    }
                                 }
 
                                 var histDraft by remember(cfg.historyLimit) { mutableFloatStateOf(cfg.historyLimit.toFloat()) }
@@ -1113,6 +1173,7 @@ fun SettingsScreen(
                                     onClick = {
                                         scope.launch {
                                             viewModel.prefsStore.updateAgentWorkspace(workspaceDraft, prompted = true)
+                                            viewModel.notifyPrefsChangedForSync()
                                             viewModel.showSettingsFeedback("Agent workspace path saved.")
                                         }
                                     },
@@ -1123,7 +1184,10 @@ fun SettingsScreen(
 
                                 Spacer(Modifier.height(10.dp))
                                 SettingSwitchRow("Auto-Protect When RAM Crosses Threshold", prefs.shizukuAutoGuard) {
-                                    scope.launch { viewModel.prefsStore.updateShizukuSettings(it, prefs.ramGuardThresholdMb, prefs.agentAutoApproveSafe) }
+                                    scope.launch {
+                                        viewModel.prefsStore.updateShizukuSettings(it, prefs.ramGuardThresholdMb, prefs.agentAutoApproveSafe)
+                                        viewModel.notifyPrefsChangedForSync()
+                                    }
                                 }
                                 var ramGuardDraft by remember(prefs.ramGuardThresholdMb) { mutableFloatStateOf(prefs.ramGuardThresholdMb.toFloat()) }
                                 Text(
@@ -1135,16 +1199,30 @@ fun SettingsScreen(
                                     value = ramGuardDraft,
                                     onValueChange = { ramGuardDraft = it },
                                     onValueChangeFinished = {
-                                        scope.launch { viewModel.prefsStore.updateShizukuSettings(prefs.shizukuAutoGuard, ramGuardDraft.toInt(), prefs.agentAutoApproveSafe) }
+                                        scope.launch {
+                                            viewModel.prefsStore.updateShizukuSettings(prefs.shizukuAutoGuard, ramGuardDraft.toInt(), prefs.agentAutoApproveSafe)
+                                            viewModel.notifyPrefsChangedForSync()
+                                        }
                                     },
                                     valueRange = 512f..16384f,
                                 )
                                 SettingSwitchRow("Enable AI Agent Mode (Shizuku Shell Calls)", prefs.agentModeEnabled) {
-                                    scope.launch { viewModel.prefsStore.updateAgentMode(it) }
+                                    scope.launch {
+                                        viewModel.prefsStore.updateAgentMode(it)
+                                        viewModel.notifyPrefsChangedForSync()
+                                    }
                                 }
-                                SettingSwitchRow("Auto-Run SAFE Read-Only Agent Commands", prefs.agentAutoApproveSafe) {
-                                    scope.launch { viewModel.prefsStore.updateShizukuSettings(prefs.shizukuAutoGuard, prefs.ramGuardThresholdMb, it) }
+                                SettingSwitchRow("Auto-Run Shizuku & Shell Commands", prefs.agentAutoApproveSafe) {
+                                    scope.launch {
+                                        viewModel.prefsStore.updateShizukuSettings(prefs.shizukuAutoGuard, prefs.ramGuardThresholdMb, it)
+                                        viewModel.notifyPrefsChangedForSync()
+                                    }
                                 }
+                                Text(
+                                    text = "Automatically executes agent shell & file commands without per-step confirmation (catastrophic wipes remain guarded).",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = CelTextMuted,
+                                )
                             }
                         }
                     }
@@ -1245,10 +1323,20 @@ fun SettingsScreen(
                                                         )
                                                     }
                                                 }
-                                                val usageLine = if (isUnlimited) {
-                                                    "${String.format(Locale.US, "%.1f", usedBytes / 1024.0)} KB ZIP · No Limit"
+                                                val usedFormatted = if (usedBytes >= 1024L * 1024L) {
+                                                    "${String.format(Locale.US, "%.2f", usedBytes / (1024.0 * 1024.0))} MB"
                                                 } else {
-                                                    "${String.format(Locale.US, "%.1f", usedBytes / 1024.0)} KB / ${String.format(Locale.US, "%.1f", quotaBytes / 1024.0)} KB (${String.format(Locale.US, "%.1f", pct * 100f)}%)"
+                                                    "${String.format(Locale.US, "%.1f", usedBytes / 1024.0)} KB"
+                                                }
+                                                val quotaFormatted = if (quotaBytes >= 1024L * 1024L) {
+                                                    "${String.format(Locale.US, "%.2f", quotaBytes / (1024.0 * 1024.0))} MB"
+                                                } else {
+                                                    "${String.format(Locale.US, "%.1f", quotaBytes / 1024.0)} KB"
+                                                }
+                                                val usageLine = if (isUnlimited) {
+                                                    "$usedFormatted ZIP · No Limit"
+                                                } else {
+                                                    "$usedFormatted / $quotaFormatted (${String.format(Locale.US, "%.1f", pct * 100f)}%)"
                                                 }
                                                 Text(
                                                     text = usageLine,
@@ -1623,7 +1711,7 @@ fun SettingsScreen(
                                 Spacer(Modifier.height(8.dp))
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     Button(
-                                        onClick = { exportBackupLauncher.launch("cellium_backup_v2611.json") },
+                                        onClick = { exportBackupLauncher.launch("cellium_backup_v2612.json") },
                                         colors = ButtonDefaults.buttonColors(containerColor = visuals.primary),
                                         shape = RoundedCornerShape(12.dp),
                                         modifier = Modifier.weight(1f).testTag("settings_export_backup_btn"),

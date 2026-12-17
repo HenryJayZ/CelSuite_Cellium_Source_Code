@@ -39,6 +39,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -112,6 +113,8 @@ import CelSuite.HenryJayz.Cellium.assistant.CelliumAgentTaskService
 import CelSuite.HenryJayz.Cellium.avatar.AvatarLibrary
 import CelSuite.HenryJayz.Cellium.avatar.DotMatrixAvatarCanvas
 import CelSuite.HenryJayz.Cellium.core.CelliumSttEngine
+import CelSuite.HenryJayz.Cellium.core.DocumentExtractor
+import CelSuite.HenryJayz.Cellium.core.VideoProcessor
 import CelSuite.HenryJayz.Cellium.data.local.ProviderProfileEntity
 import CelSuite.HenryJayz.Cellium.data.local.SessionEntity
 import CelSuite.HenryJayz.Cellium.ai.UniversalLlmClient
@@ -142,6 +145,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.Locale
+import java.util.UUID
 
 @Composable
 fun ChatScreen(
@@ -158,8 +162,12 @@ fun ChatScreen(
     // Read initial draft once on mount; do NOT collect chatDraftText as Compose state or every keystroke recomposes the whole ChatScreen!
     val initialChatDraft = remember { viewModel.chatDraftText.value }
 
-    var pendingImages by remember { mutableStateOf<List<Bitmap>>(emptyList()) }
+    var pendingImages by remember { mutableStateOf<List<PendingImageAttachment>>(emptyList()) }
     var pendingFile by remember { mutableStateOf<AttachedTextFile?>(null) }
+    var pendingVideo by remember { mutableStateOf<VideoProcessor.AttachedVideo?>(null) }
+    var pendingArchiveConfirmFile by remember { mutableStateOf<AttachedTextFile?>(null) }
+    var previewPendingFile by remember { mutableStateOf<AttachedTextFile?>(null) }
+    var previewPendingImageIdx by remember { mutableStateOf<Int?>(null) }
     var injectedComposerText by remember { mutableStateOf<String?>(null) }
     var showSessionsSheet by remember { mutableStateOf(false) }
     var showProviderSheet by remember { mutableStateOf(false) }
@@ -214,12 +222,18 @@ fun ChatScreen(
     var deviceCapturedChunks by remember { mutableStateOf("") }
     var deviceLivePartial by remember { mutableStateOf("") }
     var deviceManualActive by remember { mutableStateOf(false) }
+    var deviceStopConsumed by remember { mutableStateOf(false) }
 
     DisposableEffect(Unit) {
         onDispose {
+            deviceStopConsumed = true
             deviceManualActive = false
             deviceTimerJob?.cancel()
-            runCatching { deviceRecognizer?.destroy() }
+            runCatching {
+                deviceRecognizer?.setRecognitionListener(null)
+                deviceRecognizer?.cancel()
+                deviceRecognizer?.destroy()
+            }
             deviceRecognizer = null
         }
     }
@@ -229,11 +243,19 @@ fun ChatScreen(
             viewModel.showBanner("Device speech recognition service not available on this phone.")
             return
         }
-        runCatching { deviceRecognizer?.destroy() }
-        val sr = SpeechRecognizer.createSpeechRecognizer(context)
+        runCatching {
+            deviceRecognizer?.setRecognitionListener(null)
+            deviceRecognizer?.cancel()
+            deviceRecognizer?.destroy()
+        }
+        val sr = CelliumSttEngine.createBestDeviceSpeechRecognizer(context) ?: run {
+            viewModel.showBanner("No speech recognition service available on this phone.")
+            return
+        }
         deviceRecognizer = sr
         deviceCapturedChunks = ""
         deviceLivePartial = ""
+        deviceStopConsumed = false
         deviceManualActive = true
         isRecordingVoice = true
         isTranscribingVoice = false
@@ -265,10 +287,12 @@ fun ChatScreen(
             override fun onBufferReceived(buffer: ByteArray?) {}
             override fun onEndOfSpeech() {}
             override fun onPartialResults(partialResults: Bundle?) {
+                if (deviceStopConsumed) return
                 val p = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
                 if (p.isNotBlank()) deviceLivePartial = p
             }
             override fun onResults(results: Bundle?) {
+                if (deviceStopConsumed) return
                 val best = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty().trim()
                 if (best.isNotBlank()) {
                     deviceCapturedChunks = listOf(deviceCapturedChunks, best).filter { it.isNotBlank() }.joinToString(" ")
@@ -278,22 +302,33 @@ fun ChatScreen(
                     // User hasn't tapped Stop yet — keep listening seamlessly!
                     launchSingleDeviceListen()
                 } else {
+                    deviceStopConsumed = true
                     val finalTxt = deviceCapturedChunks.trim()
-                    if (finalTxt.isNotBlank()) injectedComposerText = finalTxt
+                    if (finalTxt.isNotBlank()) {
+                        injectedComposerText = finalTxt
+                    } else {
+                        autoSendAfterVoice = false
+                    }
                     isRecordingVoice = false
                     isTranscribingVoice = false
                 }
             }
             override fun onError(error: Int) {
+                if (deviceStopConsumed) return
                 if (deviceManualActive && (error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT)) {
                     launchSingleDeviceListen()
                 } else {
+                    deviceStopConsumed = true
                     val finalTxt = listOf(deviceCapturedChunks, deviceLivePartial).filter { it.isNotBlank() }.joinToString(" ").trim()
                     deviceManualActive = false
                     deviceTimerJob?.cancel()
                     isRecordingVoice = false
                     isTranscribingVoice = false
-                    if (finalTxt.isNotBlank()) injectedComposerText = finalTxt
+                    if (finalTxt.isNotBlank()) {
+                        injectedComposerText = finalTxt
+                    } else {
+                        autoSendAfterVoice = false
+                    }
                 }
             }
             override fun onEvent(eventType: Int, params: Bundle?) {}
@@ -334,8 +369,13 @@ fun ChatScreen(
                     isRecordingVoice = false
                     isTranscribingVoice = false
                     res.onSuccess { txt ->
-                        if (txt.isNotBlank()) injectedComposerText = txt
+                        if (txt.isNotBlank()) {
+                            injectedComposerText = txt
+                        } else {
+                            autoSendAfterVoice = false
+                        }
                     }.onFailure { err ->
+                        autoSendAfterVoice = false
                         val msg = err.localizedMessage.orEmpty()
                         if (!msg.contains("cancelled", ignoreCase = true)) {
                             viewModel.showBanner("STT error: ${msg.ifBlank { "Failed" }}")
@@ -348,15 +388,19 @@ fun ChatScreen(
 
     val stopVoiceRecording: () -> Unit = {
         if (prefs.sttEngine == CelliumSttEngine.ENGINE_DEVICE && deviceManualActive) {
+            deviceStopConsumed = true
             deviceManualActive = false
             deviceTimerJob?.cancel()
-            runCatching { deviceRecognizer?.stopListening() }
+            runCatching {
+                deviceRecognizer?.setRecognitionListener(null)
+                deviceRecognizer?.stopListening()
+            }
             val combined = listOf(deviceCapturedChunks, deviceLivePartial).filter { it.isNotBlank() }.joinToString(" ").trim()
             if (combined.isNotBlank()) {
                 injectedComposerText = combined
                 deviceCapturedChunks = ""
                 deviceLivePartial = ""
-            } else if (autoSendAfterVoice) {
+            } else {
                 autoSendAfterVoice = false
             }
             isRecordingVoice = false
@@ -374,11 +418,15 @@ fun ChatScreen(
     val cancelVoiceRecording: () -> Unit = {
         autoSendAfterVoice = false
         if (prefs.sttEngine == CelliumSttEngine.ENGINE_DEVICE) {
+            deviceStopConsumed = true
             deviceManualActive = false
             deviceTimerJob?.cancel()
             deviceCapturedChunks = ""
             deviceLivePartial = ""
-            runCatching { deviceRecognizer?.cancel() }
+            runCatching {
+                deviceRecognizer?.setRecognitionListener(null)
+                deviceRecognizer?.cancel()
+            }
             isRecordingVoice = false
             isTranscribingVoice = false
         } else {
@@ -393,36 +441,35 @@ fun ChatScreen(
         else viewModel.showBanner("Microphone permission required for voice input.")
     }
 
+    fun enqueueCompressedUris(uris: List<Uri>) {
+        val availableSlots = (5 - pendingImages.size).coerceAtLeast(0)
+        val targets = uris.take(availableSlots)
+        if (targets.isEmpty()) return
+        targets.forEach { uri ->
+            val slotId = UUID.randomUUID().toString()
+            pendingImages = pendingImages + PendingImageAttachment(id = slotId, bitmap = null, isCompressing = true)
+            scope.launch {
+                val compressed = withContext(Dispatchers.IO) {
+                    DocumentExtractor.compressUriToFullHd(context, uri)
+                }
+                if (compressed != null) {
+                    viewModel.soundEngine.playPop()
+                    pendingImages = pendingImages.map { item ->
+                        if (item.id == slotId) item.copy(bitmap = compressed, isCompressing = false) else item
+                    }
+                } else {
+                    pendingImages = pendingImages.filterNot { it.id == slotId }
+                    viewModel.showBanner("Could not decode image.")
+                }
+            }
+        }
+    }
+
     val takePhotoLauncher = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { success ->
         val uri = pendingCameraUri
         pendingCameraUri = null
         if (success && uri != null) {
-            scope.launch {
-                val bmp = withContext(Dispatchers.IO) {
-                    runCatching {
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                            ImageDecoder.decodeBitmap(ImageDecoder.createSource(context.contentResolver, uri)) { decoder, info, _ ->
-                                decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
-                                val maxDim = maxOf(info.size.width, info.size.height)
-                                if (maxDim > 1280) {
-                                    val scale = 1280f / maxDim.toFloat()
-                                    decoder.setTargetSize(
-                                        (info.size.width * scale).toInt().coerceAtLeast(1),
-                                        (info.size.height * scale).toInt().coerceAtLeast(1),
-                                    )
-                                }
-                            }
-                        } else {
-                            @Suppress("DEPRECATION")
-                            MediaStore.Images.Media.getBitmap(context.contentResolver, uri)
-                        }
-                    }.getOrNull()
-                }
-                if (bmp != null) {
-                    viewModel.soundEngine.playPop()
-                    pendingImages = (pendingImages + bmp).take(5)
-                }
-            }
+            enqueueCompressedUris(listOf(uri))
         }
     }
 
@@ -455,48 +502,48 @@ fun ChatScreen(
         ActivityResultContracts.PickMultipleVisualMedia(maxItems = 5)
     ) { uris ->
         if (uris.isNotEmpty()) {
-            scope.launch {
-                val decoded = withContext(Dispatchers.IO) {
-                    uris.mapNotNull { uri ->
-                        runCatching {
-                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                                ImageDecoder.decodeBitmap(ImageDecoder.createSource(context.contentResolver, uri)) { decoder, info, _ ->
-                                    decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
-                                    val maxDim = maxOf(info.size.width, info.size.height)
-                                    if (maxDim > 1280) {
-                                        val scale = 1280f / maxDim.toFloat()
-                                        decoder.setTargetSize(
-                                            (info.size.width * scale).toInt().coerceAtLeast(1),
-                                            (info.size.height * scale).toInt().coerceAtLeast(1),
-                                        )
-                                    }
-                                }
-                            } else {
-                                @Suppress("DEPRECATION")
-                                MediaStore.Images.Media.getBitmap(context.contentResolver, uri)
-                            }
-                        }.getOrNull()
+            enqueueCompressedUris(uris)
+        }
+    }
+
+    val videoPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            viewModel.importVideoAttachment(
+                uri = uri,
+                onLoaded = { loaded -> pendingVideo = loaded },
+                onUpdated = { updated ->
+                    if (pendingVideo?.id == updated.id) {
+                        pendingVideo = updated
                     }
-                }
-                if (decoded.isNotEmpty()) {
-                    pendingImages = (pendingImages + decoded).take(5)
-                }
-            }
+                },
+            )
         }
     }
 
     val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
-            viewModel.readAttachedTextFile(uri) { loaded ->
-                pendingFile = loaded
-            }
+            viewModel.readAttachedTextFile(
+                uri = uri,
+                onLoaded = { loaded -> pendingFile = loaded },
+                onArchiveNeedsAgentMode = { archive -> pendingArchiveConfirmFile = archive },
+            )
         }
     }
 
-    LaunchedEffect(ui.activeMessages.size, ui.isStreaming, ui.isGeneratingImage, ui.streamingContent.length) {
-        val count = ui.activeMessages.size + (if (ui.isStreaming) 1 else 0) + (if (ui.isGeneratingImage) 1 else 0)
-        if (count > 0 && !userPausedAutoScroll) {
-            listState.scrollToItem(count - 1)
+    LaunchedEffect(
+        ui.activeMessages.size,
+        ui.isStreaming,
+        ui.isGeneratingImage,
+        ui.streamingContent.length,
+        ui.streamingThought.length,
+    ) {
+        if (!userPausedAutoScroll) {
+            val total = listState.layoutInfo.totalItemsCount
+            if (total > 0) {
+                listState.scrollToItem(total - 1)
+            }
         }
     }
 
@@ -902,11 +949,20 @@ fun ChatScreen(
                 )
             } else {
                 val onSwitchBranchStable = remember(viewModel) { { id: String -> viewModel.switchBranch(id) } }
-                val onEditInPlaceStable = remember(viewModel) { { m: CelSuite.HenryJayz.Cellium.data.local.MessageEntity, edited: String, regen: Boolean -> viewModel.editMessageInPlace(m, edited, regen) } }
-                val onEditAsBranchStable = remember(viewModel) { { m: CelSuite.HenryJayz.Cellium.data.local.MessageEntity, edited: String, regen: Boolean -> viewModel.editMessageAsBranch(m, edited, regen) } }
+                val onEditInPlaceStable = remember(viewModel) {
+                    { m: CelSuite.HenryJayz.Cellium.data.local.MessageEntity, edited: String, regen: Boolean, thought: String, paths: String, keepFile: Boolean ->
+                        viewModel.editMessageInPlace(m, edited, regen, thought, paths, keepFile)
+                    }
+                }
+                val onEditAsBranchStable = remember(viewModel) {
+                    { m: CelSuite.HenryJayz.Cellium.data.local.MessageEntity, edited: String, regen: Boolean, thought: String, paths: String, keepFile: Boolean ->
+                        viewModel.editMessageAsBranch(m, edited, regen, thought, paths, keepFile)
+                    }
+                }
                 val onRegenStable = remember(viewModel) { { m: CelSuite.HenryJayz.Cellium.data.local.MessageEntity -> viewModel.regenerateAssistantMessage(m) } }
                 val onForkStable = remember(viewModel) { { m: CelSuite.HenryJayz.Cellium.data.local.MessageEntity -> viewModel.forkSessionFromMessage(m) } }
                 val onDeleteStable = remember(viewModel) { { m: CelSuite.HenryJayz.Cellium.data.local.MessageEntity -> viewModel.deleteMessage(m) } }
+                val onDeleteAndBelowStable = remember(viewModel) { { m: CelSuite.HenryJayz.Cellium.data.local.MessageEntity -> viewModel.deleteMessageAndBelow(m) } }
                 val onImageClickStable = remember { { path: String -> viewingImagePath = path } }
                 val onSubmitCelQuestionStable = remember(viewModel) { { answer: String -> viewModel.sendMessage(answer) } }
                 LazyColumn(
@@ -920,11 +976,12 @@ fun ChatScreen(
                     ),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    items(ui.activeMessages, key = { it.id }) { msg ->
+                    itemsIndexed(ui.activeMessages, key = { _, m -> m.id }) { idx, msg ->
                         ChatMessageBubble(
                             message = msg,
                             personaName = persona.name,
                             branchInfo = ui.branchInfoById[msg.id],
+                            messagesBelowCount = (ui.activeMessages.lastIndex - idx).coerceAtLeast(0),
                             codeWordWrap = prefs.codeWordWrap,
                             agentModeEnabled = prefs.agentModeEnabled,
                             speakingMessageId = ui.speakingMessageId,
@@ -936,6 +993,7 @@ fun ChatScreen(
                             onForkSession = onForkStable,
                             onSpeak = { txt -> viewModel.toggleSpeakMessage(msg.id, txt) },
                             onDelete = onDeleteStable,
+                            onDeleteAndBelow = onDeleteAndBelowStable,
                             onImageClick = onImageClickStable,
                             onSubmitCelQuestion = onSubmitCelQuestionStable,
                         )
@@ -975,6 +1033,9 @@ fun ChatScreen(
                                 }
                             }
                         }
+                    }
+                    item(key = "chat_bottom_anchor") {
+                        Spacer(Modifier.height(2.dp))
                     }
                 }
 
@@ -1093,18 +1154,54 @@ fun ChatScreen(
                 promptTemplates = ui.promptTemplates,
                 pendingImages = pendingImages,
                 pendingFile = pendingFile,
+                pendingVideo = pendingVideo,
                 injectedText = injectedComposerText,
                 onClearInjectedText = { injectedComposerText = null },
                 onPastedBitmap = { bmp ->
-                    viewModel.soundEngine.playPop()
-                    pendingImages = (pendingImages + bmp).take(5)
+                    if (pendingImages.size < 5) {
+                        val slotId = UUID.randomUUID().toString()
+                        pendingImages = pendingImages + PendingImageAttachment(id = slotId, bitmap = null, isCompressing = true)
+                        scope.launch {
+                            val compressed = withContext(Dispatchers.IO) {
+                                DocumentExtractor.compressBitmapToFullHd(bmp)
+                            }
+                            viewModel.soundEngine.playPop()
+                            pendingImages = pendingImages.map { item ->
+                                if (item.id == slotId) item.copy(bitmap = compressed, isCompressing = false) else item
+                            }
+                        }
+                    }
                 },
                 onRemoveImageAt = { idx ->
                     pendingImages = pendingImages.filterIndexed { i, _ -> i != idx }
+                    previewPendingImageIdx?.let { openIdx ->
+                        previewPendingImageIdx = when {
+                            openIdx == idx -> null
+                            openIdx > idx -> openIdx - 1
+                            else -> openIdx
+                        }
+                    }
+                },
+                onToggleSeeOnceAt = { idx ->
+                    pendingImages = pendingImages.mapIndexed { i, item ->
+                        if (i == idx) item.copy(isSeeOnce = !item.isSeeOnce) else item
+                    }
+                },
+                onPreviewPendingImageAt = { idx ->
+                    if (pendingImages.getOrNull(idx)?.bitmap != null) {
+                        previewPendingImageIdx = idx
+                    }
                 },
                 onClearFile = { pendingFile = null },
+                onPreviewPendingFile = {
+                    if (pendingFile != null) previewPendingFile = pendingFile
+                },
+                onClearVideo = { pendingVideo = null },
                 onPickImage = {
                     multiPhotoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                },
+                onPickVideo = {
+                    videoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
                 },
                 onTakePhoto = {
                     val camOk = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
@@ -1134,11 +1231,20 @@ fun ChatScreen(
                 onStopStreaming = { viewModel.stopStreaming() },
                 onSend = { text ->
                     userPausedAutoScroll = false
-                    val imgs = pendingImages
+                    val readyItems = pendingImages.filter { !it.isCompressing && it.bitmap != null }
                     val file = pendingFile
+                    val vid = pendingVideo
                     pendingImages = emptyList()
                     pendingFile = null
-                    viewModel.sendMessage(text, imgs, file)
+                    pendingVideo = null
+                    previewPendingImageIdx = null
+                    viewModel.sendMessage(
+                        prompt = text,
+                        attachmentBitmaps = readyItems.mapNotNull { it.bitmap },
+                        attachedFile = file,
+                        seeOnceFlags = readyItems.map { it.isSeeOnce },
+                        attachedVideo = vid,
+                    )
                 },
             )
         }
@@ -1234,11 +1340,11 @@ fun ChatScreen(
             },
             containerColor = Color(0xFF140D26),
             icon = { Icon(Icons.Rounded.Terminal, contentDescription = null, tint = CelEmeraldThought) },
-            title = { Text("OpenCode Agent Mode", color = CelTextPrimary) },
+            title = { Text("Cel Autonomous Agent Mode", color = CelTextPrimary) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        text = "Agent Mode empowers Cel with an autonomous OpenCode-style Read-Reason-Act execution loop.",
+                        text = "Agent Mode empowers Cel with an autonomous Antigravity-style Read-Reason-Act execution loop.",
                         style = MaterialTheme.typography.bodySmall,
                         color = CelTextPrimary,
                     )
@@ -1419,6 +1525,70 @@ fun ChatScreen(
                 saveAsLauncher.launch("Cellium_${System.currentTimeMillis()}.$ext")
             },
         )
+    }
+
+    pendingArchiveConfirmFile?.let { archive ->
+        AlertDialog(
+            onDismissRequest = { pendingArchiveConfirmFile = null },
+            containerColor = Color(0xFF140D26),
+            icon = { Icon(Icons.Rounded.Terminal, contentDescription = null, tint = CelAmber) },
+            title = { Text("Archive Requires Agent Mode", color = CelTextPrimary) },
+            text = {
+                Text(
+                    text = "\"${archive.fileName}\" is a compressed archive. Turning on Agent Mode lets Cel unpack and inspect its files in your project workspace.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = CelTextSecondary,
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        pendingArchiveConfirmFile = null
+                        viewModel.enableAgentModeAndAttachArchive(archive) { updated ->
+                            pendingFile = updated
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = visuals.primary),
+                ) {
+                    Text("Turn ON Agent Mode", maxLines = 1, softWrap = false)
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        pendingArchiveConfirmFile = null
+                        pendingFile = archive
+                    },
+                ) {
+                    Text("Attach Listing Only", color = CelTextSecondary, maxLines = 1, softWrap = false)
+                }
+            },
+        )
+    }
+
+    previewPendingFile?.let { fileItem ->
+        DocumentPreviewDialog(
+            fileName = fileItem.fileName,
+            content = fileItem.content,
+            onDismiss = { previewPendingFile = null },
+        )
+    }
+
+    previewPendingImageIdx?.let { idx ->
+        val pendingItem = pendingImages.getOrNull(idx)
+        val bmp = pendingItem?.bitmap
+        if (pendingItem != null && bmp != null) {
+            FullscreenBitmapViewerDialog(
+                bitmap = bmp,
+                isSeeOnce = pendingItem.isSeeOnce,
+                onToggleSeeOnce = {
+                    pendingImages = pendingImages.mapIndexed { i, it ->
+                        if (i == idx) it.copy(isSeeOnce = !it.isSeeOnce) else it
+                    }
+                },
+                onDismiss = { previewPendingImageIdx = null },
+            )
+        }
     }
 }
 

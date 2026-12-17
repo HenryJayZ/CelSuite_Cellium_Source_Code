@@ -753,6 +753,7 @@ class CelliumVoiceInteractionSession(context: Context) : VoiceInteractionSession
     private var showListenRunnable: Runnable? = null
     private var deviceSilenceFlushJob: Job? = null
     private val deviceSpeechBuffer = StringBuilder()
+    private var deviceLatestPartial: String = ""
     private var sttLaunchJob: Job? = null
     private var cloudSttJob: Job? = null
     private var askJob: Job? = null
@@ -2115,7 +2116,7 @@ class CelliumVoiceInteractionSession(context: Context) : VoiceInteractionSession
                         apiKey = apiKey,
                         modelOverride = prefs.sttModel,
                         preSpeechTimeoutMs = 60_000L,
-                        silenceAutoStopMs = 2_000L,
+                        silenceAutoStopMs = 2_500L,
                         keepListeningOnBlank = true,
                         onReadyForSpeech = {
                             mainHandler.post {
@@ -2179,24 +2180,32 @@ class CelliumVoiceInteractionSession(context: Context) : VoiceInteractionSession
         putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
         putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
         putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault())
-        putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 2_000L)
-        putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 2_000L)
+        putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 2_500L)
+        putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 2_500L)
         putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 60_000L)
     }
 
     private fun scheduleDeviceUtteranceFlush() {
         deviceSilenceFlushJob?.cancel()
         deviceSilenceFlushJob = ensureScope().launch {
-            delay(2_000L)
+            delay(2_200L)
             if (!isVisible || isTypingMode) return@launch
-            val combined = deviceSpeechBuffer.toString().trim()
+            val combined = buildString {
+                val base = deviceSpeechBuffer.toString().trim()
+                if (base.isNotEmpty()) append(base)
+                val tail = deviceLatestPartial.trim()
+                if (tail.isNotEmpty() && !base.endsWith(tail, ignoreCase = true)) {
+                    if (isNotEmpty()) append(' ')
+                    append(tail)
+                }
+            }.trim()
             deviceSpeechBuffer.clear()
+            deviceLatestPartial = ""
             isListening = false
             runCatching { speechRecognizer?.cancel() }
             if (combined.isNotEmpty()) {
                 askCel(combined)
             } else if (isVisible && !isTypingMode) {
-                // #21: Silently stay armed waiting for real speech
                 startDeviceSpeechRecognizer()
             }
         }
@@ -2229,21 +2238,24 @@ class CelliumVoiceInteractionSession(context: Context) : VoiceInteractionSession
                         deviceSilenceFlushJob?.cancel()
                         deviceSilenceFlushJob = null
                     }
+                    private var ambientRmsDb = 2.5f
                     override fun onRmsChanged(rmsdB: Float) {
-                        if (rmsdB > 4.5f && deviceSilenceFlushJob != null && deviceSpeechBuffer.isNotEmpty()) {
+                        val isModulated = (rmsdB - ambientRmsDb) > 2.4f && rmsdB > 2.2f
+                        if (isModulated && deviceSilenceFlushJob != null && (deviceSpeechBuffer.isNotEmpty() || deviceLatestPartial.isNotBlank())) {
                             scheduleDeviceUtteranceFlush()
+                        } else if (!isModulated) {
+                            ambientRmsDb = ambientRmsDb * 0.88f + rmsdB.coerceIn(-2f, 18f) * 0.12f
                         }
                     }
                     override fun onBufferReceived(buffer: ByteArray?) = Unit
                     override fun onEndOfSpeech() {
-                        if (isVisible && !isTypingMode && deviceSpeechBuffer.isEmpty()) {
+                        if (isVisible && !isTypingMode && deviceSpeechBuffer.isEmpty() && deviceLatestPartial.isBlank()) {
                             faceView?.updateState(newMood = "listening", isListening = true, isMicReady = true)
                         }
                     }
                     override fun onError(error: Int) {
                         if (!isVisible || isTypingMode || !isListening) return
-                        if (deviceSpeechBuffer.isNotEmpty()) {
-                            // Still in 2.2s breath grace window — let flush timer finish sending!
+                        if (deviceSpeechBuffer.isNotEmpty() || deviceLatestPartial.isNotBlank()) {
                             if (deviceSilenceFlushJob?.isActive != true) scheduleDeviceUtteranceFlush()
                             return
                         }
@@ -2271,12 +2283,12 @@ class CelliumVoiceInteractionSession(context: Context) : VoiceInteractionSession
                     override fun onResults(results: Bundle?) {
                         if (!isVisible || isTypingMode || !isListening) return
                         val raw = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
-                        val cleaned = CelliumSttEngine.sanitizeTranscript(raw)
+                        val cleaned = CelliumSttEngine.sanitizeTranscript(raw).ifBlank { deviceLatestPartial }
+                        deviceLatestPartial = ""
                         if (cleaned.isNotEmpty()) {
                             if (deviceSpeechBuffer.isNotEmpty()) deviceSpeechBuffer.append(' ')
                             deviceSpeechBuffer.append(cleaned)
                             showBubble("\"${deviceSpeechBuffer}\"")
-                            // Re-arm silently and wait 2.2s of true silence so catching breath never cuts off speech
                             scheduleDeviceUtteranceFlush()
                             mainHandler.postDelayed({
                                 if (isVisible && !isTypingMode && isListening) {
@@ -2286,7 +2298,6 @@ class CelliumVoiceInteractionSession(context: Context) : VoiceInteractionSession
                         } else if (deviceSpeechBuffer.isNotEmpty()) {
                             if (deviceSilenceFlushJob?.isActive != true) scheduleDeviceUtteranceFlush()
                         } else {
-                            // #21: Blank transcript -> stay silently armed without nagging!
                             mainHandler.postDelayed({
                                 if (isVisible && !isTypingMode && isListening) {
                                     runCatching { speechRecognizer?.startListening(buildDeviceSpeechIntent()) }
@@ -2299,11 +2310,9 @@ class CelliumVoiceInteractionSession(context: Context) : VoiceInteractionSession
                         val p = CelliumSttEngine.sanitizeTranscript(
                             partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
                         )
-                        if (p.isNotBlank()) {
-                            if (deviceSilenceFlushJob != null) {
-                                deviceSilenceFlushJob?.cancel()
-                                deviceSilenceFlushJob = null
-                            }
+                        if (p.isNotBlank() && p != deviceLatestPartial) {
+                            deviceLatestPartial = p
+                            scheduleDeviceUtteranceFlush()
                             val preview = if (deviceSpeechBuffer.isNotEmpty()) "${deviceSpeechBuffer} $p" else p
                             showBubble("\"$preview\"")
                         }
@@ -2474,7 +2483,9 @@ class CelliumVoiceInteractionSession(context: Context) : VoiceInteractionSession
 
                 for (step in 0..2) {
                     val sb = StringBuilder()
-                    val maxRetries = prefs.maxAutoRetries.coerceIn(0, 3)
+                    val isUnlimitedRetries = prefs.maxAutoRetries < 0
+                    val maxRetries = if (isUnlimitedRetries) Int.MAX_VALUE else prefs.maxAutoRetries.coerceIn(0, 999)
+                    val retryMaxLabel = if (isUnlimitedRetries) "unlimited" else maxRetries.toString()
                     var attempt = 0
                     while (true) {
                         sb.clear()
@@ -2499,7 +2510,7 @@ class CelliumVoiceInteractionSession(context: Context) : VoiceInteractionSession
                         } catch (ce: CancellationException) {
                             throw ce
                         } catch (e: Exception) {
-                            if (!UniversalLlmClient.isRetryableError(e) || attempt >= maxRetries) throw e
+                            if (!UniversalLlmClient.isRetryableError(e) || (!isUnlimitedRetries && attempt >= maxRetries)) throw e
                             attempt++
                             val retryExpr = when (attempt) {
                                 1 -> "Nervous"
@@ -2517,8 +2528,8 @@ class CelliumVoiceInteractionSession(context: Context) : VoiceInteractionSession
                                 expressionOverride = retryExpr,
                                 newRingMode = AssistantDotFaceView.RingMode.RETRYING_RED,
                             )
-                            showBubble("Busy — retrying ($attempt/$maxRetries)...")
-                            delay(1200L * attempt)
+                            showBubble("Busy — retrying ($attempt/$retryMaxLabel)...")
+                            delay((1200L * attempt).coerceAtMost(6000L))
                         }
                     }
 
