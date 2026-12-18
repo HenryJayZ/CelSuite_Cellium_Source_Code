@@ -97,9 +97,8 @@ class KolabKaggleClient {
         timeoutSeconds: Int,
         kernelId: Long,
     ): JSONObject = withContext(Dispatchers.IO) {
-        val (_, kernelSlug) = splitSlug(slug)
         val payload = JSONObject()
-            .put("slug", kernelSlug)
+            .put("slug", slug.trim().trim('/'))
             .put("newTitle", title)
             .put("text", source)
             .put("language", "python")
@@ -140,6 +139,23 @@ class KolabKaggleClient {
             JSONObject().put("kernelSessionId", sessionId),
         )
         Unit
+    }
+
+    suspend fun findSessionId(token: String, slug: String, version: String): Long {
+        var found = 0L
+        val matcher = Regex("""KOLAB_SESSION\s+id=(\d+)""")
+        runCatching {
+            streamLogs(token, slug, version, idleSeconds = 8) { line ->
+                val match = matcher.find(line)
+                if (match != null) {
+                    found = match.groupValues[1].toLongOrNull() ?: 0L
+                    true
+                } else {
+                    false
+                }
+            }
+        }
+        return found
     }
 
     /**

@@ -83,6 +83,16 @@ class KolabStore(context: Context) {
             .apply()
     }
 
+    fun saveSessionId(sessionId: Long) {
+        prefs.edit().putLong(S_SESSION_ID, sessionId).apply()
+    }
+
+    fun loadSessionId(): Long = prefs.getLong(S_SESSION_ID, 0L)
+
+    fun clearSessionId() {
+        prefs.edit().remove(S_SESSION_ID).apply()
+    }
+
     fun clearBridge() {
         prefs.edit()
             .remove(S_URL)
@@ -157,5 +167,6 @@ class KolabStore(context: Context) {
         private const val S_HOURS = "hours"
         private const val S_URL = "bridge_url"
         private const val S_BRIDGE_USER_TEXT = "bridge_user_text"
+        private const val S_SESSION_ID = "session_id"
     }
 }

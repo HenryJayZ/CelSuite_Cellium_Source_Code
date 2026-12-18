@@ -195,6 +195,12 @@ def start_tunnel():
     raise RuntimeError("cloudflared did not publish a URL in time")
 
 
+def session_id():
+    name = os.environ.get("KAGGLE_CONTAINER_NAME", "")
+    parts = name.rsplit("-", 2)
+    return parts[1] if len(parts) == 3 and parts[1].isdigit() else ""
+
+
 def main():
     hold = float(CFG.get("hold_seconds") or 3600)
     deadline = time.time() + hold
@@ -208,6 +214,9 @@ def main():
     tunnel, url = start_tunnel()
     user = str(CFG.get("bridge_user") or "kolab")
     password = str(CFG.get("bridge_pass") or "")
+    sid = session_id()
+    if sid:
+        print(f"KOLAB_SESSION id={sid}", flush=True)
     print(f"{READY} url={url} user={user} pass={password}", flush=True)
 
     while time.time() < deadline:

@@ -7,6 +7,7 @@ import androidx.compose.runtime.setValue
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -28,6 +29,7 @@ data class KolabUiState(
     val hours: Int = 9,
     val bridgeUrl: String = "",
     val bridgeUser: String = "",
+    val sessionId: Long = 0L,
     val terminalOpen: Boolean = false,
 )
 
@@ -54,6 +56,7 @@ class KolabController(private val context: Context) {
             hours = settings.hours,
             bridgeUrl = settings.bridgeUrl,
             bridgeUser = settings.bridgeUser,
+            sessionId = store.loadSessionId(),
         )
     }
 
@@ -168,9 +171,19 @@ class KolabController(private val context: Context) {
                         kernelId = kernel.id,
                     )
                 }
-                val version = response.optString("versionLabel").ifBlank {
+                var version = response.optString("versionLabel").ifBlank {
                     val issued = response.optInt("versionNumber")
                     if (issued > 0) "v$issued" else ""
+                }
+                if (version.isBlank()) {
+                    val versionDeadline = System.currentTimeMillis() + 18_000
+                    while (version.isBlank() && System.currentTimeMillis() < versionDeadline) {
+                        delay(1_500)
+                        val current = withContext(Dispatchers.IO) {
+                            runCatching { client.currentVersion(token, settings.notebookSlug) }.getOrDefault(0)
+                        }
+                        if (current > kernel.version) version = "v$current"
+                    }
                 }
                 state = state.copy(
                     stage = "queued",
@@ -181,49 +194,72 @@ class KolabController(private val context: Context) {
                         if (version.isBlank()) " (queued)." else " as $version.",
                 )
                 var ready = false
-                withContext(Dispatchers.IO) {
-                    runCatching {
-                        client.streamLogs(token, settings.notebookSlug, version, idleSeconds = 25) { line ->
-                            appendLog(line)
-                            stageFromLog(line)?.let { stage ->
-                                scope.launch { state = state.copy(stage = stage) }
-                            }
-                            val parsed = parseReady(line)
-                            if (parsed != null) {
-                                store.saveBridge(parsed.first, parsed.second, parsed.third)
-                                ready = true
-                                scope.launch {
-                                    state = state.copy(
-                                        stage = "ready",
-                                        bridgeUrl = parsed.first,
-                                        bridgeUser = parsed.second,
-                                        kernelStatus = "RUNNING",
-                                        busy = false,
-                                        terminalOpen = true,
-                                    )
-                                }
-                            }
-                            parsed != null
-                        }
-                    }.onFailure { error ->
-                        appendLog("Log stream ended: ${error.message ?: "retrying status…"}")
-                    }
-                }
-                if (!ready) {
+                var lastStatus = ""
+                val deadline = System.currentTimeMillis() + 30 * 60 * 1000L
+                while (!ready && System.currentTimeMillis() < deadline) {
                     val session = withContext(Dispatchers.IO) {
-                        client.session(token, settings.notebookSlug, version)
+                        runCatching { client.session(token, settings.notebookSlug, version) }.getOrNull()
                     }
+                    if (session != null) {
+                        if (session.status != lastStatus) {
+                            lastStatus = session.status
+                            state = state.copy(
+                                kernelStatus = session.status,
+                                stage = session.status.lowercase(),
+                            )
+                        }
+                        if (session.status in ENDED_STATES) {
+                            state = state.copy(
+                                busy = false,
+                                error = session.failure.ifBlank {
+                                    "Kaggle ended the run before the bridge was ready."
+                                },
+                            )
+                            break
+                        }
+                    }
+                    withContext(Dispatchers.IO) {
+                        runCatching {
+                            client.streamLogs(token, settings.notebookSlug, version, idleSeconds = 25) { line ->
+                                appendLog(line)
+                                stageFromLog(line)?.let { stage ->
+                                    scope.launch { state = state.copy(stage = stage) }
+                                }
+                                parseSession(line)?.let { sid ->
+                                    store.saveSessionId(sid)
+                                    scope.launch { state = state.copy(sessionId = sid) }
+                                }
+                                val parsed = parseReady(line)
+                                if (parsed != null) {
+                                    store.saveBridge(parsed.first, parsed.second, parsed.third)
+                                    ready = true
+                                    scope.launch {
+                                        state = state.copy(
+                                            stage = "ready",
+                                            bridgeUrl = parsed.first,
+                                            bridgeUser = parsed.second,
+                                            kernelStatus = "RUNNING",
+                                            busy = false,
+                                            terminalOpen = true,
+                                        )
+                                    }
+                                }
+                                parsed != null
+                            }
+                        }.onFailure { error ->
+                            appendLog("Log stream paused: ${error.message ?: "retrying…"}")
+                        }
+                    }
+                    if (!ready) delay(3_000)
+                }
+                if (ready) {
+                    state = state.copy(busy = false)
+                } else if (state.error.isBlank()) {
                     state = state.copy(
                         busy = false,
-                        kernelStatus = session.status,
-                        stage = session.status.lowercase(),
-                        error = if (session.failure.isNotBlank()) session.failure else state.error,
+                        stage = "timeout",
+                        error = "The box is still booting after 30 minutes. Check the run on Kaggle.",
                     )
-                    if (session.status == "RUNNING") {
-                        appendLog("Box is running, but the bridge URL has not appeared yet.")
-                    }
-                } else {
-                    state = state.copy(busy = false)
                 }
                 refreshQuota()
             } catch (error: Exception) {
@@ -247,19 +283,28 @@ class KolabController(private val context: Context) {
                 val session = withContext(Dispatchers.IO) {
                     client.session(token, state.notebookSlug)
                 }
-                if (session.sessionId > 0) {
-                    withContext(Dispatchers.IO) {
-                        client.cancelSession(token, session.sessionId)
+                var sessionId = state.sessionId
+                if (sessionId <= 0L) sessionId = session.sessionId
+                if (sessionId <= 0L) {
+                    sessionId = withContext(Dispatchers.IO) {
+                        client.findSessionId(token, state.notebookSlug, state.kernelVersion)
                     }
-                    appendLog("Asked Kaggle to stop session ${session.sessionId}.")
+                }
+                if (sessionId > 0L) {
+                    withContext(Dispatchers.IO) {
+                        client.cancelSession(token, sessionId)
+                    }
+                    appendLog("Asked Kaggle to stop session $sessionId.")
                 } else {
                     appendLog("No live session id was available to cancel.")
                 }
                 store.clearBridge()
+                store.clearSessionId()
                 state = state.copy(
                     busy = false,
                     bridgeUrl = "",
                     bridgeUser = "",
+                    sessionId = 0L,
                     kernelStatus = "STOPPED",
                     terminalOpen = false,
                     stage = "stopped",
@@ -315,6 +360,11 @@ class KolabController(private val context: Context) {
         return Triple(match.groupValues[1], match.groupValues[2], match.groupValues[3])
     }
 
+    private fun parseSession(line: String): Long? {
+        val match = Regex("""KOLAB_SESSION\s+id=(\d+)""").find(line) ?: return null
+        return match.groupValues[1].toLongOrNull()
+    }
+
     private fun describeQuota(quota: KolabQuota): String {
         val gpu = if (quota.gpuTotalHours != null) {
             val used = quota.gpuUsedHours ?: 0.0
@@ -338,5 +388,9 @@ class KolabController(private val context: Context) {
         val data = ByteArray(bytes)
         SecureRandom().nextBytes(data)
         return Base64.getUrlEncoder().withoutPadding().encodeToString(data)
+    }
+
+    companion object {
+        private val ENDED_STATES = setOf("ERROR", "COMPLETE", "CANCEL_ACKNOWLEDGED", "CANCELLED")
     }
 }
