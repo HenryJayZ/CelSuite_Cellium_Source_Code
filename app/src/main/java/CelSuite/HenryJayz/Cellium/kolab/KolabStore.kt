@@ -25,6 +25,9 @@ class KolabStore(context: Context) {
         val refreshToken: String = "",
         val bridgeUser: String = "",
         val bridgePass: String = "",
+        val opencodeConfig: String = "",
+        val opencodeAuth: String = "",
+        val opencodeCli: String = "",
     )
 
     data class Settings(
@@ -54,7 +57,18 @@ class KolabStore(context: Context) {
         refreshToken = decrypt(prefs.getString(K_REFRESH, null)),
         bridgeUser = decrypt(prefs.getString(K_BRIDGE_USER, null)),
         bridgePass = decrypt(prefs.getString(K_BRIDGE_PASS, null)),
+        opencodeConfig = decrypt(prefs.getString(K_OC_CONFIG, null)),
+        opencodeAuth = decrypt(prefs.getString(K_OC_AUTH, null)),
+        opencodeCli = decrypt(prefs.getString(K_OC_CLI, null)),
     )
+
+    fun saveProviderConfig(config: String, auth: String, cli: String) {
+        prefs.edit()
+            .putString(K_OC_CONFIG, encrypt(config.trim()))
+            .putString(K_OC_AUTH, encrypt(auth.trim()))
+            .putString(K_OC_CLI, encrypt(cli.trim()))
+            .apply()
+    }
 
     fun loadSettings(): Settings = Settings(
         notebookSlug = prefs.getString(S_SLUG, DEFAULT_SLUG).orEmpty().ifBlank { DEFAULT_SLUG },
@@ -162,6 +176,9 @@ class KolabStore(context: Context) {
         private const val K_REFRESH = "refresh"
         private const val K_BRIDGE_USER = "bridge_user"
         private const val K_BRIDGE_PASS = "bridge_pass"
+        private const val K_OC_CONFIG = "oc_config"
+        private const val K_OC_AUTH = "oc_auth"
+        private const val K_OC_CLI = "oc_cli"
         private const val S_SLUG = "slug"
         private const val S_ACCEL = "accelerator"
         private const val S_HOURS = "hours"

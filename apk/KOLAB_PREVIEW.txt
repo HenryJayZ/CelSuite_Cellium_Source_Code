@@ -6,7 +6,8 @@ APK:         Cel.Cellium-v2612.17.1-kolab-release.apk
 Signing:     /apk/debug.keystore (androiddebugkey, standard debug key)
 Built:       2026-12-18
 Features:    fifth Kolab tab, encrypted Kaggle refresh token, quota,
-             box launch/stop, token-protected ttyd bridge + WebView TUI
+             box launch/stop, provider-key seed, token-protected ttyd bridge
+             + WebView OpenCode TUI
 Notes:       preview branch `kolab-mobile`; main APK remains v2612.15.1
-Size:        32484602 bytes
-SHA256:      44d6dede3c4fd7dceeb1ba268aa89c4a861a9e104b79e2b15a22a2d2203274b3
+Size:        32485754 bytes
+SHA256:      59f900bd80a4d257b6403993be2a73f2936626db0f85f2b242556f464888a40f

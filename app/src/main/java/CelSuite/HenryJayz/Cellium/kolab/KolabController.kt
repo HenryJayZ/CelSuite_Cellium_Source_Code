@@ -30,6 +30,7 @@ data class KolabUiState(
     val bridgeUrl: String = "",
     val bridgeUser: String = "",
     val sessionId: Long = 0L,
+    val providersReady: Boolean = false,
     val terminalOpen: Boolean = false,
 )
 
@@ -57,6 +58,7 @@ class KolabController(private val context: Context) {
             bridgeUrl = settings.bridgeUrl,
             bridgeUser = settings.bridgeUser,
             sessionId = store.loadSessionId(),
+            providersReady = secrets.opencodeAuth.isNotBlank() || secrets.opencodeConfig.isNotBlank(),
         )
     }
 
@@ -110,6 +112,21 @@ class KolabController(private val context: Context) {
         store.saveSettings(store.loadSettings().copy(hours = safe))
     }
 
+    fun saveProviderConfig(config: String, auth: String, cli: String) {
+        store.saveProviderConfig(config, auth, cli)
+        state = state.copy(
+            providersReady = config.isNotBlank() || auth.isNotBlank(),
+            error = "",
+        )
+        appendLog(
+            if (state.providersReady) {
+                "OpenCode provider config saved; the next box launch will seed it."
+            } else {
+                "Provider config cleared."
+            },
+        )
+    }
+
     fun refreshQuota() {
         if (!state.configured || state.busy) return
         scope.launch {
@@ -153,10 +170,20 @@ class KolabController(private val context: Context) {
                     val template = context.assets.open("kolab_bootstrap.py")
                         .bufferedReader()
                         .use { it.readText() }
+                    val providerSecrets = store.loadSecrets()
                     val cfg = JSONObject()
                         .put("hold_seconds", holdSeconds)
                         .put("bridge_user", bridgeUser)
                         .put("bridge_pass", bridgePass)
+                    if (providerSecrets.opencodeConfig.isNotBlank()) {
+                        cfg.put("opencode_config", providerSecrets.opencodeConfig)
+                    }
+                    if (providerSecrets.opencodeAuth.isNotBlank()) {
+                        cfg.put("opencode_auth", providerSecrets.opencodeAuth)
+                    }
+                    if (providerSecrets.opencodeCli.isNotBlank()) {
+                        cfg.put("opencode_cli", providerSecrets.opencodeCli)
+                    }
                     template.replace("__KOLAB_CFG__", cfg.toString())
                 }
                 appendLog("Saving the box cell to ${settings.notebookSlug}…")

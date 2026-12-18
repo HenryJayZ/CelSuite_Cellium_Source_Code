@@ -90,6 +90,7 @@ fun KolabScreen(modifier: Modifier = Modifier) {
     val controller = remember { KolabController(context) }
     val state = controller.state
     var showCredentials by rememberSaveable { mutableStateOf(false) }
+    var showProviders by rememberSaveable { mutableStateOf(false) }
 
     if (state.terminalOpen && state.bridgeUrl.isNotBlank()) {
         KolabTerminal(
@@ -123,6 +124,7 @@ fun KolabScreen(modifier: Modifier = Modifier) {
                 state = state,
                 controller = controller,
                 onOpenCredentials = { showCredentials = true },
+                onOpenProviders = { showProviders = true },
             )
             if (state.bridgeUrl.isNotBlank()) {
                 TerminalCard(
@@ -141,6 +143,16 @@ fun KolabScreen(modifier: Modifier = Modifier) {
                 controller.importCredentials(raw) { result ->
                     if (result.isSuccess) showCredentials = false
                 }
+            },
+        )
+    }
+
+    if (showProviders) {
+        ProvidersDialog(
+            onDismiss = { showProviders = false },
+            onSave = { config, auth, cli ->
+                controller.saveProviderConfig(config, auth, cli)
+                showProviders = false
             },
         )
     }
@@ -254,6 +266,7 @@ private fun BoxCard(
     state: KolabUiState,
     controller: KolabController,
     onOpenCredentials: () -> Unit,
+    onOpenProviders: () -> Unit,
 ) {
     var slug by remember(state.notebookSlug) { mutableStateOf(state.notebookSlug) }
     GlassCard {
@@ -268,6 +281,12 @@ private fun BoxCard(
                 )
             }
             Spacer(Modifier.weight(1f))
+            TextButton(onClick = onOpenProviders) {
+                Text(
+                    if (state.providersReady) "Providers ✓" else "Providers",
+                    color = if (state.providersReady) CelEmeraldThought else CelLavender,
+                )
+            }
             TextButton(onClick = onOpenCredentials) {
                 Text("Credentials", color = CelLavender)
             }
@@ -458,6 +477,66 @@ private fun CredentialsDialog(
             TextButton(
                 onClick = { onSave(raw) },
                 enabled = raw.isNotBlank(),
+            ) { Text("Save") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        },
+    )
+}
+
+@Composable
+private fun ProvidersDialog(
+    onDismiss: () -> Unit,
+    onSave: (config: String, auth: String, cli: String) -> Unit,
+) {
+    var config by remember { mutableStateOf("") }
+    var auth by remember { mutableStateOf("") }
+    var cli by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("OpenCode providers") },
+        text = {
+            Column(
+                modifier = Modifier
+                    .heightIn(max = 430.dp)
+                    .verticalScroll(rememberScrollState()),
+            ) {
+                Text(
+                    "Paste the JSON from your PC's KCT setup. They are encrypted on this phone and seeded into each new box.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = CelTextMuted,
+                )
+                Spacer(Modifier.height(10.dp))
+                OutlinedTextField(
+                    value = config,
+                    onValueChange = { config = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("opencode.json") },
+                    maxLines = 6,
+                )
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = auth,
+                    onValueChange = { auth = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("auth.json (provider keys)") },
+                    maxLines = 6,
+                )
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = cli,
+                    onValueChange = { cli = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("cli.json (optional)") },
+                    maxLines = 4,
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = { onSave(config, auth, cli) },
+                enabled = config.isNotBlank() || auth.isNotBlank() || cli.isNotBlank(),
             ) { Text("Save") }
         },
         dismissButton = {
