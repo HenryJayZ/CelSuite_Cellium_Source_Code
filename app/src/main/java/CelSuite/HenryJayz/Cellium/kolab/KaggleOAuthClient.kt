@@ -116,7 +116,7 @@ class KaggleOAuthClient {
                     val req = Request.Builder()
                         .url("https://www.kaggle.com/api/v1/oauth2/token")
                         .header("Content-Type", "application/json")
-                        .header("User-Agent", "Cel.Cellium-Android/2612.19.1")
+                        .header("User-Agent", "Cel.Cellium-Android/2612.19.2")
                         .post(payload.toRequestBody(jsonMedia))
                         .build()
                     http.newCall(req).execute().use { resp ->

@@ -34,6 +34,7 @@ class KolabStore(context: Context) {
         val notebookSlug: String = DEFAULT_SLUG,
         val accelerator: String = "NvidiaTeslaT4",
         val hours: Int = 9,
+        val tunnel: String = "cloudflare",
         val bridgeUrl: String = "",
         val bridgeUser: String = "",
     )
@@ -81,6 +82,7 @@ class KolabStore(context: Context) {
         notebookSlug = prefs.getString(S_SLUG, DEFAULT_SLUG).orEmpty().ifBlank { DEFAULT_SLUG },
         accelerator = prefs.getString(S_ACCEL, "NvidiaTeslaT4").orEmpty(),
         hours = prefs.getInt(S_HOURS, 9).coerceIn(1, 12),
+        tunnel = prefs.getString(S_TUNNEL, "cloudflare").orEmpty().ifBlank { "cloudflare" },
         bridgeUrl = prefs.getString(S_URL, "").orEmpty(),
         bridgeUser = prefs.getString(S_BRIDGE_USER_TEXT, "").orEmpty(),
     )
@@ -90,6 +92,7 @@ class KolabStore(context: Context) {
             .putString(S_SLUG, settings.notebookSlug.trim().ifBlank { DEFAULT_SLUG })
             .putString(S_ACCEL, settings.accelerator)
             .putInt(S_HOURS, settings.hours.coerceIn(1, 12))
+            .putString(S_TUNNEL, if (settings.tunnel == "tailscale") "tailscale" else "cloudflare")
             .putString(S_URL, settings.bridgeUrl.trim())
             .putString(S_BRIDGE_USER_TEXT, settings.bridgeUser.trim())
             .apply()
@@ -189,6 +192,7 @@ class KolabStore(context: Context) {
         private const val S_SLUG = "slug"
         private const val S_ACCEL = "accelerator"
         private const val S_HOURS = "hours"
+        private const val S_TUNNEL = "tunnel"
         private const val S_URL = "bridge_url"
         private const val S_BRIDGE_USER_TEXT = "bridge_user_text"
         private const val S_SESSION_ID = "session_id"

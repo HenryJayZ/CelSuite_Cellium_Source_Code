@@ -2,13 +2,16 @@
 
 All notable changes to **CelSuite - Cellium** will be documented in this file.
 
-## [Unreleased] - KCT Tailscale tunnel and session reliability
+## [v2612.19.2] - 2026-12-19 - Mobile Tailscale tunnel and faster incremental backups
 
 ### KCT / Kolab (new archive baseline)
 - **Tailscale tunnel provider:** rootless userspace Tailscale on PC and Kaggle box (no admin rights), with browser account sign-in and automatic continuation once approved. Select Cloudflare or Tailscale in Settings > Connection; tunnels fall back in order Cloudflare -> Tailscale -> sshx -> Pinggy (or Tailscale -> Cloudflare -> sshx -> Pinggy).
 - **Cloudflare reliability:** Quick Tunnel hostnames are now probed end-to-end for an SSH banner before being announced, so throttled or dead tunnels fall back cleanly.
 - **Session bug fixes:** READY markers are matched to the current Kaggle session id (stale saved outputs no longer adopted), previous-session upload and ConcurrencyViolation waits are handled cleanly, legacy unterminated SSH config blocks are removed, GetKernel now preserves the saved notebook source blob, and consoles persist across launches and restarts.
 - **Embedded compatibility:** kept Cellium's click-to-dismiss animated KCT toast patch while adopting the new KCT code.
+- **Mobile Kolab parity:** Android Kolab now has Cloudflare / Tailscale tunnel selection, Tailscale account browser sign-in, Tailscale Funnel bridge fallback, HTTP reachability probing for both tunnel types, and periodic OpenCode chat mirroring so Android box chats persist with the working directory.
+- **Faster, smaller backups (#13):** checkpoint format v4 splits backups into a small core archive (OpenCode chats, uploads and user files, persisted live before each snapshot) and a periodic source workspace archive (without build output or toolchains). Both use zstd compression with gzip fallback, SHA-256 manifests, mtime/size caching, delta archives for changed files, deletion tombstones, and periodic full bases after 10 deltas. A box-side watch loop keeps backups running while CelStudio is closed, and legacy v1/v2/v3 archives still restore.
+- **Faster box restores:** previous Kaggle version restore now skips regenerable browser/pip/apt caches and Python cache folders, and downloads files in parallel with retries.
 
 ## [v2612.19.1] - 2026-12-19 - Polish, reliability and smarter defaults
 

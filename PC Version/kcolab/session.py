@@ -1001,6 +1001,18 @@ def start_interactive(
         on_log(f"OpenCode config sync skipped: {detail}")
 
     _ensure_oc(cfg.ssh_alias, on_log)
+    if int(getattr(cfg, "checkpoint_minutes", 0) or 0) > 0:
+        try:
+            from . import checkpoint
+
+            checkpoint.install_watch(
+                cfg.ssh_alias,
+                int(cfg.checkpoint_minutes),
+                on_log=on_log,
+            )
+        except Exception as error:  # noqa: BLE001 - the box is usable either way
+            detail = error.pretty() if isinstance(error, KcolabError) else str(error)
+            on_log(f"Box-side checkpoint loop skipped: {detail}")
 
     live_session = LiveSession(
         host=lane.host,

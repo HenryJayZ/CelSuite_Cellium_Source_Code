@@ -332,6 +332,17 @@ private fun BoxCard(
             AcceleratorChip("P100", "NvidiaTeslaP100", state.accelerator) { controller.setAccelerator(it) }
         }
         Spacer(Modifier.height(10.dp))
+        Text("Tunnel", style = MaterialTheme.typography.labelSmall, color = CelTextMuted)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            AcceleratorChip("Cloudflare", "cloudflare", state.tunnel) { controller.setTunnel(it) }
+            AcceleratorChip("Tailscale", "tailscale", state.tunnel) { controller.setTunnel(it) }
+        }
+        Text(
+            text = "Cloudflare needs no account. Tailscale signs in with your account in the browser and exposes the password-protected bridge through Tailscale Funnel.",
+            style = MaterialTheme.typography.labelSmall,
+            color = CelTextMuted,
+        )
+        Spacer(Modifier.height(10.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("Session", style = MaterialTheme.typography.labelSmall, color = CelTextMuted)
             Spacer(Modifier.weight(1f))

@@ -2,17 +2,23 @@
 import json
 import os
 import pathlib
+import platform
 import re
 import shutil
+import sqlite3
 import subprocess
 import sys
+import tarfile
 import time
+import urllib.error
+import urllib.request
 
 CFG = json.loads(r"""__KOLAB_CFG__""")
 
 READY = "KOLAB_READY"
 STAGE = "KOLAB_STAGE"
 ALIVE = "KOLAB_ALIVE"
+TAILSCALE_AUTH = "KOLAB_TAILSCALE_AUTH"
 
 
 def log(message):
@@ -101,6 +107,95 @@ def seed_state():
         target.chmod(0o600)
 
 
+def _db_session_count(path):
+    try:
+        if not pathlib.Path(path).exists():
+            return 0
+        con = sqlite3.connect("file:%s?mode=ro" % path, uri=True, timeout=8)
+        try:
+            for table in ("session_v2", "session"):
+                try:
+                    row = con.execute("select count(*) from " + table).fetchone()
+                    return int(row[0]) if row else 0
+                except sqlite3.Error:
+                    continue
+            return 0
+        finally:
+            con.close()
+    except (sqlite3.Error, OSError):
+        return 0
+
+
+def persist_opencode():
+    """Mirror OpenCode chats/state into /kaggle/working so Kaggle saves them."""
+    try:
+        share = pathlib.Path("/root/.local/share/opencode")
+        state = pathlib.Path("/root/.local/state/opencode")
+        base = pathlib.Path("/kaggle/working/.kcolab/opencode-data")
+        if share.exists():
+            target = base / "share"
+            target.mkdir(parents=True, exist_ok=True)
+            src_db = share / "opencode.db"
+            dst_db = target / "opencode.db"
+            if src_db.exists():
+                tmp_db = target / ".opencode.db.tmp"
+                backed = False
+                try:
+                    src = sqlite3.connect(str(src_db), timeout=15)
+                    try:
+                        src.execute("PRAGMA query_only=1")
+                        dst = sqlite3.connect(str(tmp_db), timeout=15)
+                        try:
+                            src.backup(dst)
+                            dst.execute("PRAGMA journal_mode=DELETE")
+                        finally:
+                            dst.close()
+                    finally:
+                        src.close()
+                    backed = True
+                except (sqlite3.Error, OSError) as error:
+                    log(f"Chat backup warning: {error}")
+                    try:
+                        tmp_db.unlink()
+                    except OSError:
+                        pass
+                if backed:
+                    live_count = _db_session_count(tmp_db)
+                    mirror_count = _db_session_count(dst_db) if dst_db.exists() else 0
+                    if live_count == 0 and mirror_count > 0:
+                        log("Live chat DB is empty but mirror has chats - keeping mirror")
+                        try:
+                            tmp_db.unlink()
+                        except OSError:
+                            pass
+                    else:
+                        os.replace(tmp_db, dst_db)
+                        for suffix in ("-wal", "-shm"):
+                            try:
+                                pathlib.Path(str(dst_db) + suffix).unlink()
+                            except FileNotFoundError:
+                                pass
+            subprocess.run(
+                [
+                    "rsync", "-a", "--delete", "--exclude=auth.json",
+                    "--exclude=opencode.db", "--exclude=opencode.db-wal",
+                    "--exclude=opencode.db-shm",
+                    share.as_posix() + "/", target.as_posix() + "/",
+                ],
+                check=False,
+            )
+        if state.exists():
+            target_state = base / "state"
+            target_state.mkdir(parents=True, exist_ok=True)
+            subprocess.run(
+                ["rsync", "-a", "--delete", state.as_posix() + "/", target_state.as_posix() + "/"],
+                check=False,
+            )
+        log("KOLAB_PERSIST")
+    except Exception as error:
+        log(f"Chat persistence warning: {error}")
+
+
 def write_tmux_config():
     target = pathlib.Path("/root/.tmux.conf")
     target.write_text(
@@ -166,33 +261,338 @@ def start_ttyd():
     return proc
 
 
-def start_tunnel():
-    stage("tunnel")
-    cloudflared = install_cloudflared()
-    log_path = pathlib.Path("/kaggle/working/.kolab/cloudflared.log")
-    log_path.parent.mkdir(parents=True, exist_ok=True)
-    handle = log_path.open("wb")
-    proc = subprocess.Popen(
-        [str(cloudflared), "--no-autoupdate", "tunnel", "--url", "http://127.0.0.1:7681"],
-        stdout=handle,
-        stderr=subprocess.STDOUT,
-        stdin=subprocess.DEVNULL,
-        start_new_session=True,
-    )
-    pattern = re.compile(r"https://[a-z0-9-]+\.trycloudflare\.com")
-    deadline = time.time() + 120
+def _http_reachable(url, timeout=20):
+    """True when the HTTP bridge answers (even with a 401 basic-auth prompt)."""
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": "Kolab-Android"})
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return 200 <= resp.status < 500
+    except urllib.error.HTTPError as error:
+        return error.code < 500
+    except Exception:
+        return False
+
+
+def _probe_cloudflare(url, timeout=45):
+    deadline = time.time() + timeout
     while time.time() < deadline:
-        if proc.poll() is not None:
-            raise RuntimeError("cloudflared exited before publishing a URL")
+        if _http_reachable(url, timeout=10):
+            return True
+        time.sleep(2)
+    return False
+
+
+def start_cloudflare_bridge(port=7681, attempts=2):
+    cloudflared = install_cloudflared()
+    for attempt in range(attempts):
+        log_path = pathlib.Path("/kaggle/working/.kolab/cloudflared.log")
+        log_path.parent.mkdir(parents=True, exist_ok=True)
+        handle = log_path.open("wb")
+        proc = subprocess.Popen(
+            [str(cloudflared), "--no-autoupdate", "tunnel", "--url", f"http://127.0.0.1:{port}"],
+            stdout=handle,
+            stderr=subprocess.STDOUT,
+            stdin=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+        pattern = re.compile(r"https://[a-z0-9-]+\.trycloudflare\.com")
+        deadline = time.time() + 120
+        url = ""
+        while time.time() < deadline:
+            if proc.poll() is not None:
+                break
+            try:
+                text = log_path.read_text(errors="replace")
+            except OSError:
+                text = ""
+            found = pattern.search(text)
+            if found:
+                url = found.group(0)
+                break
+            time.sleep(2)
+        handle.close()
+        if url and _probe_cloudflare(url):
+            return proc, url, "cloudflare"
+        if url:
+            log(f"Cloudflare tunnel {url} did not answer the bridge")
         try:
-            text = log_path.read_text(errors="replace")
+            if proc.poll() is None:
+                proc.terminate()
+                proc.wait(timeout=5)
+        except Exception:
+            pass
+        if attempt + 1 < attempts:
+            time.sleep(3)
+    return None
+
+
+def _tailscale_fields(status):
+    data = status if isinstance(status, dict) else {}
+    backend = str(data.get("BackendState") or "")
+    self_info = data.get("Self") if isinstance(data.get("Self"), dict) else {}
+    ips = self_info.get("TailscaleIPs") if isinstance(self_info, dict) else []
+    ipv4 = ""
+    for item in (ips or []):
+        if ":" not in str(item):
+            ipv4 = str(item)
+            break
+    auth_url = str(data.get("AuthURL") or "").strip()
+    dns = str(self_info.get("DNSName") or "").strip().rstrip(".")
+    return backend, ipv4, auth_url, dns
+
+
+def _install_tailscale_box(root, logs=True):
+    root = pathlib.Path(root)
+    root.mkdir(parents=True, exist_ok=True)
+    ts = root / "tailscale"
+    td = root / "tailscaled"
+    if ts.exists() and td.exists():
+        return ts, td
+    try:
+        arch_map = {
+            "x86_64": "amd64", "amd64": "amd64",
+            "aarch64": "arm64", "arm64": "arm64", "armv7l": "arm",
+        }
+        arch = arch_map.get(platform.machine().lower())
+        if not arch:
+            raise RuntimeError("unsupported architecture " + platform.machine())
+        with urllib.request.urlopen("https://pkgs.tailscale.com/stable/?mode=json", timeout=45) as response:
+            index = json.loads(response.read().decode("utf-8"))
+        asset = (index.get("Tarballs") or {}).get(arch)
+        if not asset:
+            raise RuntimeError("no static build for " + arch)
+        archive = root / asset
+        with urllib.request.urlopen("https://pkgs.tailscale.com/stable/" + asset, timeout=180) as response, archive.open("wb") as out:
+            shutil.copyfileobj(response, out)
+        found = {}
+        with tarfile.open(archive, "r:gz") as bundle:
+            for member in bundle.getmembers():
+                base = pathlib.Path(member.name).name
+                if member.isfile() and base in ("tailscale", "tailscaled") and base not in found:
+                    stream = bundle.extractfile(member)
+                    if stream is None:
+                        continue
+                    destination = root / base
+                    with stream, destination.open("wb") as out:
+                        shutil.copyfileobj(stream, out)
+                    destination.chmod(0o755)
+                    found[base] = destination
+        if len(found) != 2:
+            raise RuntimeError("tarball did not contain both binaries")
+        try:
+            archive.unlink()
+        except OSError:
+            pass
+        return found["tailscale"], found["tailscaled"]
+    except Exception as error:
+        if logs:
+            log(f"Tailscale download failed: {error}")
+        return None
+
+
+def start_tailscale_bridge(port=7681, auth_timeout=300):
+    """Rootless Tailscale on the box + Funnel URL for the phone bridge."""
+    root = pathlib.Path("/tmp/kolab-tailscale")
+    bins = _install_tailscale_box(root)
+    if bins is None:
+        return None
+    ts, td = bins
+    sock = root / "tailscaled.sock"
+    state = root / "tailscaled.state"
+    work = pathlib.Path("/kaggle/working/.kolab")
+    work.mkdir(parents=True, exist_ok=True)
+    try:
+        sock.unlink()
+    except OSError:
+        pass
+    daemon_log = (work / "tailscaled.log").open("wb")
+    try:
+        daemon = subprocess.Popen(
+            [str(td), "--tun=userspace-networking", "--state=" + str(state), "--socket=" + str(sock)],
+            stdin=subprocess.DEVNULL, stdout=daemon_log, stderr=subprocess.STDOUT,
+        )
+    except OSError as error:
+        log(f"Tailscale daemon failed to start: {error}")
+        daemon_log.close()
+        return None
+
+    def cli(*args, timeout=20):
+        return subprocess.run(
+            [str(ts), "--socket=" + str(sock)] + list(args),
+            capture_output=True, text=True, timeout=timeout,
+        )
+
+    def status():
+        try:
+            proc = cli("status", "--json", timeout=10)
+            if proc.returncode != 0:
+                return {}
+            data = json.loads(proc.stdout or "{}")
+            return data if isinstance(data, dict) else {}
+        except Exception:
+            return {}
+
+    ready = False
+    deadline = time.time() + 20
+    while time.time() < deadline:
+        if daemon.poll() is not None:
+            break
+        try:
+            if cli("status", "--json", timeout=5).returncode == 0:
+                ready = True
+                break
+        except Exception:
+            pass
+        time.sleep(1)
+    if not ready:
+        log("Tailscale daemon did not become ready")
+        try:
+            daemon.terminate()
+        except Exception:
+            pass
+        daemon_log.close()
+        return None
+
+    up_log = work / "tailscale-up.log"
+    up_handle = up_log.open("w")
+    try:
+        up_proc = subprocess.Popen(
+            [str(ts), "--socket=" + str(sock), "up", "--hostname=kolab-box", "--accept-dns=false"],
+            stdin=subprocess.DEVNULL, stdout=up_handle, stderr=subprocess.STDOUT,
+        )
+    except OSError as error:
+        log(f"Tailscale up failed: {error}")
+        up_handle.close()
+        try:
+            daemon.terminate()
+        except Exception:
+            pass
+        daemon_log.close()
+        return None
+
+    ip = ""
+    dns = ""
+    opened = ""
+    deadline = time.time() + auth_timeout
+    while time.time() < deadline:
+        if daemon.poll() is not None:
+            break
+        data = status()
+        backend, ip, auth_url, dns = _tailscale_fields(data)
+        if backend == "Running" and ip:
+            break
+        try:
+            text = up_log.read_text(errors="replace")
         except OSError:
             text = ""
-        found = pattern.search(text)
-        if found:
-            return proc, found.group(0)
+        match = re.search(r"https://login\.tailscale\.com/a/[A-Za-z0-9_-]+", text)
+        if not match:
+            match = re.search(r"https://login\.tailscale\.com/a/[A-Za-z0-9_-]+", auth_url)
+        url = match.group(0) if match else ""
+        if url and url != opened:
+            opened = url
+            log("Tailscale sign-in needed - approve it in the browser and Kolab continues automatically")
+            print(f"{TAILSCALE_AUTH} url={url}", flush=True)
+        if up_proc.poll() is not None:
+            data = status()
+            backend2, ip_now, _auth2, dns2 = _tailscale_fields(data)
+            if backend2 == "Running" and ip_now:
+                ip, dns = ip_now, dns2 or dns
+            break
         time.sleep(2)
-    raise RuntimeError("cloudflared did not publish a URL in time")
+    try:
+        up_handle.close()
+        if up_proc.poll() is None:
+            up_proc.terminate()
+            try:
+                up_proc.wait(timeout=4)
+            except Exception:
+                pass
+    except Exception:
+        pass
+    backend, ip_now, _auth, dns_now = _tailscale_fields(status())
+    if ip_now:
+        ip = ip_now
+    if dns_now:
+        dns = dns_now
+    if not ip or backend != "Running":
+        log("Tailscale did not finish signing in")
+        tail = (up_log.read_text(errors="replace") if up_log.exists() else "").strip()[-500:]
+        if tail:
+            log(tail)
+        try:
+            daemon.terminate()
+        except Exception:
+            pass
+        daemon_log.close()
+        return None
+
+    served = False
+    for funnel_args in (
+        ("funnel", "--bg", str(port)),
+        ("funnel", "--bg", "http://127.0.0.1:" + str(port)),
+        ("funnel", "--bg", "--https=443", "http://127.0.0.1:" + str(port)),
+    ):
+        try:
+            proc = cli(*funnel_args, timeout=45)
+        except Exception as error:
+            log(f"Tailscale funnel failed: {error}")
+            continue
+        if proc.returncode == 0:
+            served = True
+            break
+        detail = (proc.stderr or proc.stdout or "").strip()[:240]
+        if detail:
+            log("Tailscale funnel: " + detail)
+    if not served:
+        log("Tailscale could not expose the bridge through Funnel")
+        try:
+            daemon.terminate()
+        except Exception:
+            pass
+        daemon_log.close()
+        return None
+    if not dns:
+        # DNSName can lag one poll behind Running; re-check briefly.
+        for _ in range(10):
+            time.sleep(1)
+            _b, _ip, _auth, dns = _tailscale_fields(status())
+            if dns:
+                break
+    if not dns:
+        log("Tailscale did not report its DNS name")
+        return None
+    url = "https://" + dns
+    if not _probe_cloudflare(url, timeout=60):
+        log(f"Tailscale Funnel URL {url} did not answer the bridge")
+        try:
+            daemon.terminate()
+        except Exception:
+            pass
+        daemon_log.close()
+        return None
+    log(f"Tailscale Funnel ready at {url}")
+    return daemon, url, "tailscale"
+
+
+def start_tunnel(preferred="cloudflare", port=7681):
+    stage("tunnel")
+    preferred = "tailscale" if str(preferred or "").strip().lower() == "tailscale" else "cloudflare"
+    order = ["tailscale", "cloudflare"] if preferred == "tailscale" else ["cloudflare", "tailscale"]
+    for index, provider in enumerate(order):
+        if provider == "cloudflare":
+            log("Trying Cloudflare Quick Tunnel for the bridge")
+            result = start_cloudflare_bridge(port)
+            if result:
+                return result
+        elif provider == "tailscale":
+            log("Trying Tailscale account tunnel (userspace + Funnel)")
+            result = start_tailscale_bridge(port)
+            if result:
+                return result
+        if index + 1 < len(order):
+            log(f"{provider} unavailable; trying {order[index + 1]}")
+    return None
 
 
 def session_id():
@@ -211,21 +611,34 @@ def main():
     start_opencode()
     install_ttyd()
     ttyd = start_ttyd()
-    tunnel, url = start_tunnel()
+    result = start_tunnel(str(CFG.get("tunnel") or "cloudflare"))
+    if not result:
+        log("No bridge tunnel could be established (Cloudflare + Tailscale failed)")
+        sys.exit(1)
+    tunnel_proc, url, tunnel_kind = result
     user = str(CFG.get("bridge_user") or "kolab")
     password = str(CFG.get("bridge_pass") or "")
     sid = session_id()
     if sid:
         print(f"KOLAB_SESSION id={sid}", flush=True)
     print(f"{READY} url={url} user={user} pass={password}", flush=True)
+    log(f"Bridge ready via {tunnel_kind}")
 
+    next_persist = time.time() + 120
     while time.time() < deadline:
         if ttyd is not None and ttyd.poll() is not None:
             stage("bridge")
             log("ttyd exited; restarting the bridge")
             ttyd = start_ttyd()
+        if tunnel_proc is not None and tunnel_proc.poll() is not None:
+            stage("tunnel")
+            log("Tunnel process exited; the running link may be gone")
+        if time.time() >= next_persist:
+            persist_opencode()
+            next_persist = time.time() + 120
         print(f"{ALIVE} seconds_left={int(deadline - time.time())}", flush=True)
         time.sleep(30)
+    persist_opencode()
     log("Kolab hold window finished")
 
 

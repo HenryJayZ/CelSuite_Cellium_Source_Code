@@ -19,7 +19,7 @@ from . import checkpoint as _checkpoint
 PLACEHOLDER = "# KColab workspace notebook - the session source is generated each launch.\n"
 
 #: Bump when the generated cell changes; the CPU lane then refreshes it.
-BOOTSTRAP_VERSION = 5
+BOOTSTRAP_VERSION = 7
 
 REMOTE = r'''# KColab bootstrap - generated, do not edit.
 import json, os, pathlib, platform, re, shlex, shutil, signal, sqlite3, subprocess, sys, threading, time
@@ -232,7 +232,7 @@ def write_github_setup():
 
 
 def install_sshd():
-    missing = [tool for tool in ("tmux", "curl", "rsync") if not shutil.which(tool)]
+    missing = [tool for tool in ("tmux", "curl", "rsync", "zstd") if not shutil.which(tool)]
     if missing:
         sh("apt-get -qq update", check=False)
         sh(
@@ -242,7 +242,7 @@ def install_sshd():
     has_sshd = shutil.which("sshd") or pathlib.Path("/usr/sbin/sshd").exists()
     if not has_sshd:
         sh("apt-get -qq update", check=False)
-        sh("DEBIAN_FRONTEND=noninteractive apt-get -qq install -y openssh-server openssh-client tmux curl rsync git", check=False)
+        sh("DEBIAN_FRONTEND=noninteractive apt-get -qq install -y openssh-server openssh-client tmux curl rsync git zstd", check=False)
     if not (shutil.which("sshd") or pathlib.Path("/usr/sbin/sshd").exists()):
         raise SystemExit("kcolab: could not install openssh-server")
 
@@ -916,85 +916,79 @@ def persist_opencode():
     print("KCOLAB_PERSIST", flush=True)
 
 
+def checkpoint_helper_path():
+    path = pathlib.Path("/root/.kcolab-checkpoint-helper.py")
+    script = str(CFG.get("checkpoint_helper") or "")
+    if script:
+        try:
+            if not path.exists() or path.read_text(encoding="utf-8", errors="replace") != script:
+                path.write_text(script, encoding="utf-8")
+                path.chmod(0o700)
+        except OSError:
+            pass
+    return path
+
+
 def checkpoint_snapshot():
-    """Upload /kaggle/working to the private GitHub release from the box."""
-    token_path = pathlib.Path(CFG.get("checkpoint_token") or "/root/.config/kcolab/github_token")
-    try:
-        token = token_path.read_text(encoding="utf-8").strip()
-    except OSError:
-        token = ""
-    if not token:
-        print("kcolab: checkpoint skipped (no GitHub token)", flush=True)
-        return False
-    repo = str(CFG.get("checkpoint_repo") or "HenryJayZ/kcolab-chats-backup")
-    tag = str(CFG.get("checkpoint_tag") or "kcolab-checkpoints")
-    asset = str(CFG.get("checkpoint_asset") or "kcolab-checkpoint.tar.gz")
-    archive = pathlib.Path("/tmp") / asset
+    """Run the incremental compressed box-side core checkpoint helper."""
     try:
         persist_opencode()
     except Exception as error:
         print("kcolab: pre-checkpoint persist failed: %s" % error, flush=True)
-    mirror_db = pathlib.Path("/kaggle/working/.kcolab/opencode-data/share/opencode.db")
-    chats = _db_session_count(mirror_db)
-    if chats <= 0:
-        print("kcolab: checkpoint skipped (no chats on box yet)", flush=True)
+    helper = checkpoint_helper_path()
+    if not helper.exists():
+        print("kcolab: checkpoint skipped (helper script missing)", flush=True)
         return False
-    import fcntl
-    lock_path = "/tmp/kcolab-checkpoint.lock"
-    with open(lock_path, "a") as lock_handle:
-        try:
-            fcntl.flock(lock_handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError:
-            print("kcolab: checkpoint skipped (another upload running)", flush=True)
-            return False
-        try:
-            args = ["tar", "czf", str(archive)]
-            for item in (CFG.get("checkpoint_excludes") or []):
-                args.append("--exclude=" + str(item))
-            args += ["-C", "/kaggle/working", "."]
-            subprocess.run(
-                args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False
-            )
-            if not archive.exists() or archive.stat().st_size <= 0:
-                print("kcolab: checkpoint failed (empty archive)", flush=True)
-                return False
-            env = os.environ.copy()
-            env["GH_TOKEN"] = token
-            env["GITHUB_TOKEN"] = token
+    try:
+        proc = subprocess.run(
+            [sys.executable, str(helper), "snapshot", "core"],
+            capture_output=True,
+            text=True,
+            timeout=1800,
+        )
+    except Exception as error:
+        print("kcolab: checkpoint error: %s" % error, flush=True)
+        return False
+    out = (proc.stdout or "").strip()
+    if out:
+        for line in out.splitlines():
+            print(line, flush=True)
+    if proc.stderr:
+        tail = (proc.stderr or "").strip()[-400:]
+        if tail:
+            print(tail, flush=True)
+    return proc.returncode == 0 and (
+        "KCOLAB_BACKUP_OK" in out
+        or "KCOLAB_BACKUP_UNCHANGED" in out
+        or "KCOLAB_BACKUP_EMPTY_SKIPPED" in out
+    )
 
-            def gh(*gh_args):
-                return subprocess.run(
-                    ["gh"] + list(gh_args),
-                    env=env,
-                    capture_output=True,
-                    text=True,
-                    timeout=300,
-                )
 
-            view = gh("release", "view", tag, "-R", repo)
-            if view.returncode != 0:
-                made = gh(
-                    "release", "create", tag, "-R", repo,
-                    "--title", "KColab checkpoints",
-                    "--notes", "Automatic /kaggle/working snapshots",
-                )
-                if made.returncode != 0:
-                    detail = (made.stderr or made.stdout).strip()[:200]
-                    print("kcolab: checkpoint failed (release create): %s" % detail, flush=True)
-                    return False
-            up = gh("release", "upload", tag, str(archive), "-R", repo, "--clobber")
-            if up.returncode != 0:
-                detail = (up.stderr or up.stdout).strip()[:200]
-                print("kcolab: checkpoint failed (upload): %s" % detail, flush=True)
-                return False
-            size = archive.stat().st_size
-            print("kcolab: checkpoint uploaded %d bytes chats=%d" % (size, chats), flush=True)
-            return True
-        finally:
-            try:
-                fcntl.flock(lock_handle, fcntl.LOCK_UN)
-            except OSError:
-                pass
+def install_checkpoint_loop():
+    """Deploy and start the fast incremental core/workspace watch loop."""
+    minutes = int(CFG.get("checkpoint_minutes") or 0)
+    if minutes <= 0:
+        return
+    helper = checkpoint_helper_path()
+    if not helper.exists():
+        print("kcolab: checkpoint loop skipped (helper script missing)", flush=True)
+        return
+    workspace_minutes = int(CFG.get("checkpoint_workspace_minutes") or 0)
+    subprocess.run(
+        ["tmux", "kill-session", "-t", "kcbackup"],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        check=False,
+    )
+    subprocess.run(
+        [
+            "tmux", "new-session", "-d", "-s", "kcbackup",
+            sys.executable, str(helper), "watch", str(minutes),
+            "--workspace-minutes", str(workspace_minutes),
+        ],
+        check=False,
+    )
+    print("kcolab: checkpoint loop armed", flush=True)
 
 
 def install_browser_tools():
@@ -1139,14 +1133,12 @@ def main():
         else:
             print(f"{READY} ssh -p {port} root@{host}", flush=True)
 
+    install_checkpoint_loop()
     deadline = time.time() + CFG["hold_seconds"]
     stop = {"now": False}
     signal.signal(signal.SIGTERM, lambda *_: stop.__setitem__("now", True))
     stop_file = pathlib.Path("/kaggle/working/.kcolab-stop")
     checkpoint_minutes = int(CFG.get("checkpoint_minutes") or 0)
-    next_checkpoint = (
-        time.time() + checkpoint_minutes * 60 if checkpoint_minutes > 0 else 0.0
-    )
     next_persist = 0.0
     while time.time() < deadline and not stop["now"]:
         if stop_file.exists():
@@ -1158,12 +1150,7 @@ def main():
         if time.time() >= next_persist:
             persist_opencode()
             next_persist = time.time() + 120
-        if checkpoint_minutes > 0 and time.time() >= next_checkpoint:
-            try:
-                checkpoint_snapshot()
-            except Exception as error:
-                print("kcolab: checkpoint error: %s" % error, flush=True)
-            next_checkpoint = time.time() + checkpoint_minutes * 60
+        # Checkpoints run in the box-side watch loop.
         print(f"{ALIVE} seconds_left={int(deadline - time.time())}", flush=True)
         for _ in range(6):
             if stop["now"] or stop_file.exists():
@@ -1221,9 +1208,13 @@ def render(
         "checkpoint_minutes": _checkpoint.effective_interval(checkpoint_minutes),
         "checkpoint_repo": _checkpoint.REPO,
         "checkpoint_tag": _checkpoint.TAG,
-        "checkpoint_asset": _checkpoint.ASSET,
+        "checkpoint_asset": _checkpoint.CORE_MANIFEST_ASSET,
+        "checkpoint_workspace_asset": _checkpoint.WORKSPACE_MANIFEST_ASSET,
         "checkpoint_token": _checkpoint.TOKEN,
-        "checkpoint_excludes": list(_checkpoint.EXCLUDES),
+        "checkpoint_excludes": list(_checkpoint.CORE_EXCLUDES),
+        "checkpoint_workspace_excludes": list(_checkpoint.WORKSPACE_EXCLUDES),
+        "checkpoint_workspace_minutes": _checkpoint.WORKSPACE_INTERVAL_MINUTES,
+        "checkpoint_helper": _checkpoint.render_box_helper(),
         "ssh_public_key": ssh_public_key,
         "hold_seconds": int(hold_seconds),
         "run_by": run_by,

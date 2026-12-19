@@ -1,6 +1,10 @@
 package CelSuite.HenryJayz.Cellium.kolab
 
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Handler
+import android.os.Looper
 import CelSuite.HenryJayz.Cellium.core.SecureKaggleStore
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -28,6 +32,7 @@ data class KolabUiState(
     val notebookSlug: String = KolabStore.DEFAULT_SLUG,
     val accelerator: String = "NvidiaTeslaT4",
     val hours: Int = 9,
+    val tunnel: String = "cloudflare",
     val bridgeUrl: String = "",
     val bridgeUser: String = "",
     val sessionId: Long = 0L,
@@ -57,6 +62,7 @@ class KolabController(private val context: Context) {
             notebookSlug = settings.notebookSlug,
             accelerator = settings.accelerator,
             hours = settings.hours,
+            tunnel = settings.tunnel,
             bridgeUrl = settings.bridgeUrl,
             bridgeUser = settings.bridgeUser,
             sessionId = store.loadSessionId(),
@@ -146,6 +152,12 @@ class KolabController(private val context: Context) {
         store.saveSettings(store.loadSettings().copy(hours = safe))
     }
 
+    fun setTunnel(value: String) {
+        val safe = if (value.trim().lowercase() == "tailscale") "tailscale" else "cloudflare"
+        state = state.copy(tunnel = safe)
+        store.saveSettings(store.loadSettings().copy(tunnel = safe))
+    }
+
     fun saveProviderConfig(config: String, auth: String, cli: String) {
         store.saveProviderConfig(config, auth, cli)
         state = state.copy(
@@ -207,6 +219,7 @@ class KolabController(private val context: Context) {
                     val providerSecrets = store.loadSecrets()
                     val cfg = JSONObject()
                         .put("hold_seconds", holdSeconds)
+                        .put("tunnel", settings.tunnel)
                         .put("bridge_user", bridgeUser)
                         .put("bridge_pass", bridgePass)
                     if (providerSecrets.opencodeConfig.isNotBlank()) {
@@ -289,6 +302,15 @@ class KolabController(private val context: Context) {
                                 parseSession(line)?.let { sid ->
                                     store.saveSessionId(sid)
                                     scope.launch { state = state.copy(sessionId = sid) }
+                                }
+                                parseTailscaleAuth(line)?.let { authUrl ->
+                                    openTailscaleAuth(authUrl)
+                                    scope.launch {
+                                        state = state.copy(
+                                            stage = "tailscale",
+                                            logs = (state.logs + "Tailscale sign-in needed - approve it in the browser and Kolab continues automatically.").takeLast(40),
+                                        )
+                                    }
                                 }
                                 val parsed = parseReady(line)
                                 if (parsed != null) {
@@ -419,6 +441,21 @@ class KolabController(private val context: Context) {
         val match = Regex("""KOLAB_READY\s+url=(\S+)\s+user=(\S+)\s+pass=(\S+)""")
             .find(line) ?: return null
         return Triple(match.groupValues[1], match.groupValues[2], match.groupValues[3])
+    }
+
+    private fun openTailscaleAuth(url: String) {
+        Handler(Looper.getMainLooper()).post {
+            runCatching {
+                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                context.startActivity(intent)
+            }
+        }
+    }
+
+    private fun parseTailscaleAuth(line: String): String? {
+        val match = Regex("""KOLAB_TAILSCALE_AUTH\s+url=(\S+)""").find(line) ?: return null
+        return match.groupValues[1].takeIf { it.startsWith("https://") }
     }
 
     private fun parseSession(line: String): Long? {

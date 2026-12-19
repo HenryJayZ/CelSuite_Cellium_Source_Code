@@ -25,34 +25,56 @@ SKIP_RESTORE = {
     ".kcolab/pinggy.log",
     ".kcolab/sshx.log",
 }
+#: Regenerable directories that made previous-version restore slow and huge.
+SKIP_PREFIXES = (
+    ".kcolab/pw-browsers/",
+    ".kcolab/cache/",
+    ".kcolab/apt/",
+    ".virtual_documents/",
+)
+SKIP_PARTS = {"__pycache__", ".pytest_cache", ".mypy_cache", ".ipynb_checkpoints"}
 
-RESTORE_SCRIPT = r'''import json, pathlib, urllib.request
+RESTORE_SCRIPT = r'''import concurrent.futures, json, pathlib, urllib.request
 
 plan = json.load(open("/tmp/kcolab_restore.json"))
 root = pathlib.Path("/kaggle/working")
-done = 0
-failed = 0
-for item in plan:
+
+
+def fetch_one(item):
     name = str(item.get("name") or "")
     url = str(item.get("url") or "")
     if not name or not url:
-        continue
+        return (name, "bad item")
     parts = pathlib.PurePosixPath(name).parts
     if name.startswith("/") or ".." in parts:
-        continue
+        return (name, "unsafe path")
     target = root / name
     target.parent.mkdir(parents=True, exist_ok=True)
-    try:
-        with urllib.request.urlopen(url, timeout=60) as src, target.open("wb") as dst:
-            while True:
-                chunk = src.read(1 << 20)
-                if not chunk:
-                    break
-                dst.write(chunk)
-        done += 1
-    except Exception as error:
-        failed += 1
-        print("RESTORE_FAIL", name, error, flush=True)
+    last_error = ""
+    for attempt in range(2):
+        try:
+            with urllib.request.urlopen(url, timeout=90) as src, target.open("wb") as dst:
+                while True:
+                    chunk = src.read(1 << 20)
+                    if not chunk:
+                        break
+                    dst.write(chunk)
+            return (name, "")
+        except Exception as error:
+            last_error = str(error)
+    return (name, last_error)
+
+
+workers = min(8, max(1, len(plan)))
+done = 0
+failed = 0
+with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
+    for name, error in pool.map(fetch_one, plan):
+        if error:
+            failed += 1
+            print("RESTORE_FAIL", name, error, flush=True)
+        else:
+            done += 1
 print("KCOLAB_RESTORE_OK", done, failed, flush=True)
 '''
 
@@ -221,8 +243,12 @@ def _restorable(files: list[dict]) -> list[dict]:
             continue
         if name.endswith("/auth.json") and ".kcolab/opencode-data" in name:
             continue
+        if any(name == prefix.rstrip("/") or name.startswith(prefix) for prefix in SKIP_PREFIXES):
+            continue
         parts = PurePosixPath(name).parts
         if not parts or name.startswith("/") or ".." in parts:
+            continue
+        if any(part in SKIP_PARTS for part in parts):
             continue
         items.append(item)
     return items
@@ -265,15 +291,8 @@ def restore_previous(
         return 0
 
     items: list[dict] = []
-    for item in files:
+    for item in _restorable(files):
         name = item["name"]
-        if name in SKIP_RESTORE:
-            continue
-        if name.endswith("/auth.json") and ".kcolab/opencode-data" in name:
-            continue
-        parts = PurePosixPath(name).parts
-        if not parts or name.startswith("/") or ".." in parts:
-            continue
         items.append({"name": name, "url": item["url"]})
 
     if not items:

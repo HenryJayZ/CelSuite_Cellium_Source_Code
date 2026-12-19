@@ -2963,8 +2963,8 @@ class MainWindow(QMainWindow):
         button.setToolTip(
             "Uploading a checkpoint from the box…"
             if self._checkpoint_busy
-            else "Upload a box-side snapshot of files + chats right now "
-            "(uses the box connection, zero metered traffic)."
+            else "Upload a fast box-side snapshot of chats + user files now "
+            "(the source workspace backs up every 6 h; zero metered traffic)."
         )
 
     def _begin_checkpoint(self, host: str, alias: str) -> None:
@@ -3005,7 +3005,7 @@ class MainWindow(QMainWindow):
             )
             return
         self._checkpoint_manual = True
-        self._log("Checkpoint now: uploading a box-side /kaggle/working snapshot…")
+        self._log("Checkpoint now: saving chats and user files from the box…")
         self._toast("Uploading a checkpoint from the box…", "info")
         self._begin_checkpoint(
             self.live.host, self.live.alias or self.cfg.ssh_alias
@@ -3028,7 +3028,7 @@ class MainWindow(QMainWindow):
             return
         if now - self._checkpoint_at < minutes * 60:
             return
-        self._log("Checkpoint: uploading a box-side /kaggle/working snapshot…")
+        self._log("Checkpoint: saving chats and user files from the box…")
         self._checkpoint_manual = False
         self._begin_checkpoint(
             self.live.host, self.live.alias or self.cfg.ssh_alias
@@ -3052,7 +3052,7 @@ class MainWindow(QMainWindow):
             if manual:
                 self._toast(f"Checkpoint skipped: {reason}.", "info")
             return
-        self._log("Checkpoint saved - files and chats are in the private GitHub release.")
+        self._log("Checkpoint saved - chats and user files are in the private GitHub release.")
         if manual:
             self._toast("Checkpoint saved to the private GitHub backup ✨", "ok")
 
