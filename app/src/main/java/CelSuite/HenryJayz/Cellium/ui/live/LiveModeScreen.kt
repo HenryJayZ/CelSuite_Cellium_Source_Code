@@ -50,6 +50,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
@@ -400,6 +401,8 @@ fun LiveModeScreen(
     var celReply by remember { mutableStateOf("") }
     var errorMsg by remember { mutableStateOf<String?>(null) }
     var mouthOpenness by remember { mutableFloatStateOf(0.05f) }
+    var voiceEnergy by remember { mutableFloatStateOf(0.15f) }
+    var voicePitch by remember { mutableFloatStateOf(0.42f) }
 
     fun findHostActivity(ctx: Context): Activity? {
         var cur: Context? = ctx
@@ -899,6 +902,8 @@ fun LiveModeScreen(
                             onRmsLevel = { lvl ->
                                 if (phase == LivePhase.LISTENING) {
                                     mouthOpenness = (0.08f + lvl * 0.72f).coerceIn(0.08f, 0.80f)
+                                    voiceEnergy = (0.18f + lvl * 0.86f).coerceIn(0.15f, 1f)
+                                    voicePitch = (0.28f + lvl * 0.62f).coerceIn(0.18f, 1f)
                                 }
                             },
                             onTranscribing = {
@@ -962,8 +967,14 @@ fun LiveModeScreen(
     LaunchedEffect(Unit) {
         viewModel.soundEngine.playAssistantSummon()
         introAnim.animateTo(1f, tween(durationMillis = 560, easing = FastOutSlowInEasing))
-        if (!isExiting && viewModel.preferences.value.liveHandsFreeLoop && hasAudioPerm && phase == LivePhase.IDLE) {
-            startListening()
+        val autoOn = viewModel.preferences.value.liveHandsFreeLoop
+        if (!isExiting && autoOn && phase == LivePhase.IDLE) {
+            if (hasAudioPerm) {
+                startListening()
+            } else {
+                // Auto mode is ON, so ask for microphone access immediately on first open.
+                audioPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+            }
         }
     }
 
@@ -984,6 +995,9 @@ fun LiveModeScreen(
                 override fun onRmsChanged(rmsdB: Float) {
                     if (phase == LivePhase.LISTENING) {
                         mouthOpenness = ((rmsdB + 2f) / 14f).coerceIn(0.08f, 0.75f)
+                        val normRms = ((rmsdB + 2f) / 14f).coerceIn(0f, 1f)
+                        voiceEnergy = (0.18f + normRms * 0.86f).coerceIn(0.15f, 1f)
+                        voicePitch = (0.28f + normRms * 0.55f).coerceIn(0.18f, 1f)
                         val isModulatedVoice = (rmsdB - ambientNoiseRmsDb) > 2.4f && rmsdB > 2.2f
                         if (isModulatedVoice) {
                             if (deviceSpeechBuffer.isNotEmpty() || deviceLatestPartial.isNotBlank()) {
@@ -1118,12 +1132,23 @@ fun LiveModeScreen(
     LaunchedEffect(phase) {
         if (phase != LivePhase.SPEAKING) {
             if (phase != LivePhase.LISTENING) mouthOpenness = 0.05f
+            if (phase != LivePhase.LISTENING && phase != LivePhase.SPEAKING) {
+                while (true) {
+                    voiceEnergy += (0.15f - voiceEnergy) * 0.14f
+                    voicePitch += (0.42f - voicePitch) * 0.12f
+                    delay(80L)
+                }
+            }
             return@LaunchedEffect
         }
         var t = 0f
+        val pitchBase = viewModel.preferences.value.liveTtsPitch.coerceIn(0.5f, 2.0f) / 2f
         while (phase == LivePhase.SPEAKING) {
             t += 0.35f
+            val wave = 0.5f + 0.5f * sin(t)
             mouthOpenness = (0.35f + 0.35f * sin(t)).coerceIn(0.10f, 0.85f)
+            voiceEnergy = (0.38f + 0.36f * wave).coerceIn(0.2f, 1f)
+            voicePitch = (pitchBase * (0.72f + 0.35f * (0.5f + 0.5f * sin(t * 0.71f + 0.8f)))).coerceIn(0.18f, 1f)
             delay(55L)
         }
     }
@@ -1185,6 +1210,20 @@ fun LiveModeScreen(
                 )
             }
         }
+
+        // Gemini-Live style physics aurora smoke at the bottom, reactive to mic RMS / voice pitch / TTS energy.
+        LiveAuroraSmoke(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .fillMaxHeight(0.54f),
+            energy = voiceEnergy,
+            pitch = voicePitch,
+            active = phase == LivePhase.LISTENING || phase == LivePhase.SPEAKING || phase == LivePhase.PENDING_SEND,
+            primary = visuals.primary,
+            secondary = visuals.secondary,
+            accent = visuals.tertiary,
+        )
 
         // Resolve active Dot-Matrix expression (anti-repetition ExpressionDirector)
         val liveExpr = remember(avatarLibrary, prefs.avatarGender, mood) {
@@ -1369,8 +1408,9 @@ fun LiveModeScreen(
                                     prefs.ttsEngine,
                                 )
                                 viewModel.notifyPrefsChangedForSync()
-                                if (nextAuto && hasAudioPerm && phase == LivePhase.IDLE && typedInput.isBlank()) {
-                                    startListening()
+                                if (nextAuto && phase == LivePhase.IDLE && typedInput.isBlank()) {
+                                    if (hasAudioPerm) startListening()
+                                    else audioPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
                                 }
                             }
                         },

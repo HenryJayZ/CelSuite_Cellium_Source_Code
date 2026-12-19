@@ -1,6 +1,6 @@
 Cel.Cellium Android build information
 =====================================
-Version:        v2612.19.0 (versionCode 19)
+Version:        v2612.19.1 (versionCode 20)
 Package:        CelSuite.HenryJayz.Cellium
 Min SDK:        26
 Target SDK:     36
@@ -12,12 +12,16 @@ Gradle:         9.3.1
 JDK:            OpenJDK 21.0.12
 Build tools:    36.0.0
 Build command:  gradle :app:assembleRelease -x lintVitalRelease -x lintVitalAnalyzeRelease -x lintVitalReportRelease --console=plain --no-daemon
-Output:         app/build/outputs/apk/release/app-release.apk
-APK SHA256:     db4cc2a2678c49426597dcabea7fc0fbe57a1ac3cc1dd158feeef40d54565191
-APK bytes:      32489534
-Features:       Kolab (KCT) fifth tab with encrypted Kaggle refresh token, quota,
-                box launch/stop, provider-key seed, token-protected ttyd bridge
-                + WebView OpenCode TUI; floating terminal helper text box and
-                quick keys (Ctrl+Left/Right, Delete, Home, End, Tab, Esc, arrows,
-                Ctrl+C); hide Kolab tab setting in Settings > System; all
-                v2612.15.1 Android features preserved.
+Outputs:        app/build/outputs/apk/release/app-<abi>-release.apk
+ABI splits:     arm64-v8a, armeabi-v7a, x86_64, x86
+Cel.Cellium-v2612.19.1-arm64-v8a-release.apk: 32519878 bytes, SHA256 e8e79cbf094c7c47a9e9416d5005d6c5f7b484beaf17f1df8ba40842777ba57b
+Cel.Cellium-v2612.19.1-armeabi-v7a-release.apk: 21801664 bytes, SHA256 0861d8945dc07d473239b6fe0192c29d45960f1906a57db9575c960d74683f4e
+Cel.Cellium-v2612.19.1-x86_64-release.apk: 34184649 bytes, SHA256 e70cf47649232408e43fe8281ee35e6a812d4ae951f1173a3ca725c6d1eb4bba
+Cel.Cellium-v2612.19.1-x86-release.apk: 23521756 bytes, SHA256 a4c4053aabba7991cfda1ec071272e697c9624dc577095736499a47c4c175cf2
+Features:       Default Female Cel with animated setup expressions; Redo Setup Screen;
+                automatic AI-chosen plain-text memories; Illume background render queue
+                with Queue button; live provider model probing and auto-pick; compact
+                provider browser with Get API Key and 255 providers; Kaggle browser
+                sign-in for Kolab and Illume image generation; Auto microphone permission
+                on first Live Mode open; reactive physics aurora smoke; PC KCT click-to-
+                dismiss toast animation; Google Sign-In fingerprint diagnostics.

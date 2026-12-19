@@ -1,5 +1,7 @@
 package CelSuite.HenryJayz.Cellium.ui.onboarding
 
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -58,6 +60,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -99,13 +102,14 @@ import CelSuite.HenryJayz.Cellium.ui.theme.CelTextPrimary
 import CelSuite.HenryJayz.Cellium.ui.theme.CelTextSecondary
 import CelSuite.HenryJayz.Cellium.ui.theme.JetBrainsMono
 import CelSuite.HenryJayz.Cellium.ui.theme.LocalCelliumVisuals
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 @Composable
 fun OnboardingScreen(
     providers: List<ProviderProfileEntity>,
     initialTermsAccepted: Boolean,
-    initialAvatarGender: String = "Chibi",
+    initialAvatarGender: String = "Female",
     googleAuthBusy: Boolean,
     googleAuthError: String?,
     signedInEmail: String?,
@@ -119,7 +123,7 @@ fun OnboardingScreen(
 ) {
     val visuals = LocalCelliumVisuals.current
     var step by remember { mutableIntStateOf(if (initialTermsAccepted) 1 else 0) }
-    var chosenAvatarGender by remember(initialAvatarGender) { mutableStateOf(initialAvatarGender.ifBlank { "Chibi" }) }
+    var chosenAvatarGender by remember(initialAvatarGender) { mutableStateOf(initialAvatarGender.ifBlank { "Female" }) }
 
     CelliumBackground(dimAlpha = 0.56f) {
         Box(
@@ -489,12 +493,30 @@ private fun ChooseAvatarStyleStep(
     val context = LocalContext.current
     val library = remember(context) { AvatarLibrary.load(context) }
 
-    val chibiExpr = remember(library) { library.get("Chibi", "Happy") ?: library.getForMood("Chibi", "happy") }
-    val detailedExpr = remember(library) {
-        library.get("Detailed Female", "Happy") ?: library.getForMood("Detailed Female", "happy")
+    // Setup-screen Cel cycles through her expressions live, so the default Female face feels alive.
+    var exprTick by remember { mutableIntStateOf(0) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(1350L)
+            exprTick++
+        }
     }
-    val previewExpr = remember(library, selectedGender) {
-        library.get(selectedGender, "Happy") ?: library.getForMood(selectedGender, "happy")
+    val femaleNames = remember(library) { library.baseNames("Female").ifEmpty { listOf("Happy") } }
+    val detailedFemaleNames = remember(library) { library.baseNames("Detailed Female").ifEmpty { listOf("Happy") } }
+    val selectedNames = remember(library, selectedGender) { library.baseNames(selectedGender).ifEmpty { listOf("Happy") } }
+    val femaleExprName = femaleNames[exprTick % femaleNames.size]
+    val detailedExprName = detailedFemaleNames[exprTick % detailedFemaleNames.size]
+    val previewExprName = selectedNames[exprTick % selectedNames.size]
+    val chibiExpr = remember(library, femaleExprName) {
+        library.get("Female", femaleExprName) ?: library.getForMood("Female", "happy") ?: library.get("Female", "Happy")
+    }
+    val detailedExpr = remember(library, detailedExprName) {
+        library.get("Detailed Female", detailedExprName) ?: library.getForMood("Detailed Female", "happy")
+    }
+    val previewExpr = remember(library, selectedGender, previewExprName) {
+        library.get(selectedGender, previewExprName)
+            ?: library.getForMood(selectedGender, "happy")
+            ?: library.get(selectedGender, "Happy")
     }
     var blinkCount by remember { mutableIntStateOf(0) }
 
@@ -526,7 +548,7 @@ private fun ChooseAvatarStyleStep(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                val chibiSelected = selectedGender == "Chibi"
+                val chibiSelected = selectedGender == "Female"
                 val detailedSelected = selectedGender.startsWith("Detailed")
 
                 Column(
@@ -540,7 +562,7 @@ private fun ChooseAvatarStyleStep(
                             shape = RoundedCornerShape(18.dp),
                         )
                         .clickable {
-                            onSelectGender("Chibi")
+                            onSelectGender("Female")
                             blinkCount++
                         }
                         .padding(10.dp),
@@ -558,20 +580,20 @@ private fun ChooseAvatarStyleStep(
                             expression = chibiExpr,
                             modifier = Modifier.fillMaxSize(),
                             scale = 0.92f,
-                            blinkTrigger = if (chibiSelected) blinkCount else 0,
+                            blinkTrigger = if (chibiSelected) blinkCount else exprTick,
                             onTapped = {
-                                onSelectGender("Chibi")
+                                onSelectGender("Female")
                                 blinkCount++
                             },
                         )
                     }
                     Text(
-                        text = "Chibi Cel",
+                        text = "Female Cel",
                         style = MaterialTheme.typography.titleSmall,
                         color = if (chibiSelected) visuals.primary else CelTextPrimary,
                     )
                     Text(
-                        text = "Default · Expressive & cute",
+                        text = "Default · ${femaleExprName}",
                         style = MaterialTheme.typography.labelSmall,
                         color = CelEmeraldThought,
                         textAlign = TextAlign.Center,
@@ -607,7 +629,7 @@ private fun ChooseAvatarStyleStep(
                             expression = detailedExpr,
                             modifier = Modifier.fillMaxSize(),
                             scale = 0.92f,
-                            blinkTrigger = if (detailedSelected) blinkCount else 0,
+                            blinkTrigger = if (detailedSelected) blinkCount else exprTick,
                             onTapped = {
                                 onSelectGender("Detailed Female")
                                 blinkCount++
@@ -620,7 +642,7 @@ private fun ChooseAvatarStyleStep(
                         color = if (detailedSelected) visuals.primary else CelTextPrimary,
                     )
                     Text(
-                        text = "Sharp anime lashes & eyes",
+                        text = "Sharp lashes · ${detailedExprName}",
                         style = MaterialTheme.typography.labelSmall,
                         color = CelLavender,
                         textAlign = TextAlign.Center,
@@ -645,7 +667,7 @@ private fun ChooseAvatarStyleStep(
                             onSelectGender(g)
                             blinkCount++
                         },
-                        label = { Text(if (g == "Chibi") "Chibi (Default)" else g, maxLines = 1, softWrap = false) },
+                        label = { Text(if (g == "Female") "Female (Default)" else g, maxLines = 1, softWrap = false) },
                     )
                 }
             }
@@ -662,9 +684,24 @@ private fun ChooseAvatarStyleStep(
                     expression = previewExpr,
                     modifier = Modifier.fillMaxSize(),
                     scale = 1.0f,
-                    blinkTrigger = blinkCount,
+                    blinkTrigger = exprTick + blinkCount,
                     onTapped = { blinkCount++ },
                 )
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(8.dp)
+                        .clip(RoundedCornerShape(99.dp))
+                        .background(Color(0xCC0D0818))
+                        .padding(horizontal = 9.dp, vertical = 4.dp),
+                ) {
+                    Text(
+                        text = "$selectedGender · $previewExprName",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = CelLavender,
+                        maxLines = 1,
+                    )
+                }
             }
         }
 
@@ -695,6 +732,7 @@ private fun StartupProviderStep(
     onFinish: (selectedProviderId: String) -> Unit,
 ) {
     val visuals = LocalCelliumVisuals.current
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val savedList = if (providers.isNotEmpty()) providers else ProviderPresets.defaultProfiles()
 
@@ -835,6 +873,28 @@ private fun StartupProviderStep(
                         unfocusedTextColor = CelTextPrimary,
                     ),
                 )
+
+                if (selectedEntity.requiresKey) {
+                    val keyUrl = ProviderCatalog.apiKeyUrl(selectedEntity.id, selectedEntity.name)
+                    if (keyUrl.isNotBlank()) {
+                        OutlinedButton(
+                            onClick = {
+                                runCatching {
+                                    context.startActivity(
+                                        Intent(Intent.ACTION_VIEW, Uri.parse(keyUrl))
+                                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                    )
+                                }
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth().testTag("onboarding_get_api_key_button"),
+                        ) {
+                            Icon(Icons.Rounded.Key, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Get ${selectedEntity.name} API Key", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                }
 
                 OutlinedTextField(
                     value = baseUrl,

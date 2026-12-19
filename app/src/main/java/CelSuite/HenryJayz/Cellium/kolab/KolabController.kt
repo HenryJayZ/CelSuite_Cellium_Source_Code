@@ -1,6 +1,7 @@
 package CelSuite.HenryJayz.Cellium.kolab
 
 import android.content.Context
+import CelSuite.HenryJayz.Cellium.core.SecureKaggleStore
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -40,6 +41,7 @@ data class KolabUiState(
  */
 class KolabController(private val context: Context) {
     private val store = KolabStore(context)
+    private val secureStore = SecureKaggleStore(context)
     private val client = KolabKaggleClient()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
@@ -82,6 +84,8 @@ class KolabController(private val context: Context) {
     fun importCredentials(raw: String, onDone: (Result<String>) -> Unit = {}) {
         val result = store.importCredentials(raw)
         result.onSuccess { username ->
+            val importedRefresh = store.loadSecrets().refreshToken
+            if (importedRefresh.isNotBlank()) secureStore.saveOAuth(username, importedRefresh, "", 0L)
             state = state.copy(
                 configured = true,
                 username = username,
@@ -93,6 +97,36 @@ class KolabController(private val context: Context) {
             state = state.copy(error = error.message ?: "Could not read credentials.")
         }
         onDone(result)
+    }
+
+    fun signInWithKaggle(context: Context, onDone: (Result<String>) -> Unit = {}) {
+        if (state.busy) return
+        scope.launch {
+            state = state.copy(busy = true, stage = "signin", error = "", logs = listOf("Opening Kaggle sign-in in your browser…"))
+            val result = KaggleOAuthClient().authorize(context)
+            result.onSuccess { tokens ->
+                store.saveOAuth(tokens.username, tokens.refreshToken)
+                val expiresAt = System.currentTimeMillis() + tokens.expiresInSeconds.coerceAtLeast(600L) * 1000L
+                secureStore.saveOAuth(tokens.username, tokens.refreshToken, tokens.accessToken, expiresAt)
+                state = state.copy(
+                    configured = true,
+                    username = tokens.username,
+                    busy = false,
+                    stage = "",
+                    error = "",
+                    logs = listOf("Signed in as @${tokens.username.ifBlank { "Kaggle" }}."),
+                )
+                onDone(Result.success(tokens.username))
+                refresh()
+            }.onFailure { err ->
+                state = state.copy(
+                    busy = false,
+                    stage = "",
+                    error = err.message ?: "Kaggle sign-in failed.",
+                )
+                onDone(Result.failure(err))
+            }
+        }
     }
 
     fun setNotebookSlug(value: String) {
@@ -143,7 +177,7 @@ class KolabController(private val context: Context) {
     fun launch() {
         if (state.busy) return
         if (!state.configured) {
-            state = state.copy(error = "Paste your KCT Kaggle credentials first.")
+            state = state.copy(error = "Sign in with your Kaggle account first.")
             return
         }
         if (state.bridgeUrl.isNotBlank()) {

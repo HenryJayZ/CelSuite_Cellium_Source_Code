@@ -2,6 +2,8 @@ package CelSuite.HenryJayz.Cellium.ui.settings
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -67,6 +69,7 @@ import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material.icons.rounded.RecordVoiceOver
@@ -126,6 +129,7 @@ import CelSuite.HenryJayz.Cellium.BuildConfig
 import CelSuite.HenryJayz.Cellium.ai.KaggleImageEngine
 import CelSuite.HenryJayz.Cellium.core.CelliumTtsEngine
 import CelSuite.HenryJayz.Cellium.core.ContextModifyConfig
+import CelSuite.HenryJayz.Cellium.core.apkSigningFingerprints
 import CelSuite.HenryJayz.Cellium.core.UserProfile
 import CelSuite.HenryJayz.Cellium.data.local.CustomPersonaEntity
 import CelSuite.HenryJayz.Cellium.data.local.PromptTemplateEntity
@@ -190,6 +194,7 @@ fun SettingsScreen(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val prefs by viewModel.preferences.collectAsStateWithLifecycle()
     val processRamMb by viewModel.processRamMb.collectAsStateWithLifecycle()
+    val signingSha1 by remember { mutableStateOf(apkSigningFingerprints(context).first) }
 
     // Instant phone-settings layout: persistent slim left icon rail + overlay drawer (#3)
     var activeCategory by remember {
@@ -1282,6 +1287,52 @@ fun SettingsScreen(
                                         Spacer(Modifier.width(6.dp))
                                         Text("Sign in with Google for Sync", maxLines = 1, softWrap = false)
                                     }
+                                    if (signingSha1.isNotBlank()) {
+                                        Spacer(Modifier.height(8.dp))
+                                        Text(
+                                            text = "If Google sign-in was cancelled, register this APK signing SHA-1 in Firebase project gen-lang-client-0800491668 -> Project Settings -> CelSuite.HenryJayz.Cellium. Your synced chats stay safe in Firestore under your Google account.",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = CelTextSecondary,
+                                        )
+                                        Spacer(Modifier.height(4.dp))
+                                        Text(
+                                            text = signingSha1,
+                                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMono),
+                                            color = CelLavender,
+                                        )
+                                        Spacer(Modifier.height(6.dp))
+                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            OutlinedButton(
+                                                onClick = {
+                                                    val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                                    cm?.setPrimaryClip(ClipData.newPlainText("Cellium signing SHA-1", signingSha1))
+                                                    viewModel.showSettingsFeedback("SHA-1 fingerprint copied. Add it to Firebase -> Project Settings -> Android app.", isError = false)
+                                                },
+                                                shape = RoundedCornerShape(10.dp),
+                                                modifier = Modifier.weight(1f),
+                                            ) {
+                                                Text("Copy SHA-1", maxLines = 1, softWrap = false)
+                                            }
+                                            OutlinedButton(
+                                                onClick = {
+                                                    runCatching {
+                                                        context.startActivity(
+                                                            Intent(
+                                                                Intent.ACTION_VIEW,
+                                                                Uri.parse("https://console.firebase.google.com/project/gen-lang-client-0800491668/settings/general/android:CelSuite.HenryJayz.Cellium"),
+                                                            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                                        )
+                                                    }
+                                                },
+                                                shape = RoundedCornerShape(10.dp),
+                                                modifier = Modifier.weight(1f),
+                                            ) {
+                                                Icon(Icons.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(14.dp))
+                                                Spacer(Modifier.width(4.dp))
+                                                Text("Firebase", maxLines = 1, softWrap = false)
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -1537,6 +1588,32 @@ fun SettingsScreen(
                     }
 
                     SettingsCategory.SYSTEM -> {
+                        // Replay the setup wizard without wiping chats or credentials
+                        item {
+                            GlassCard(shape = RoundedCornerShape(22.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Icon(Icons.Rounded.Restore, contentDescription = null, tint = CelLavender)
+                                    Column {
+                                        Text("Setup Wizard", style = MaterialTheme.typography.titleMedium, color = CelTextPrimary)
+                                        Text("Run the welcome, avatar and provider setup screens again. Your chats and keys stay safe.", style = MaterialTheme.typography.labelSmall, color = CelTextSecondary)
+                                    }
+                                }
+                                Spacer(Modifier.height(10.dp))
+                                OutlinedButton(
+                                    onClick = {
+                                        viewModel.soundEngine.playClick()
+                                        scope.launch { viewModel.prefsStore.restartSetupWizard() }
+                                    },
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.fillMaxWidth().testTag("settings_redo_setup_button"),
+                                ) {
+                                    Icon(Icons.Rounded.Restore, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Redo Setup Screen", maxLines = 1, softWrap = false)
+                                }
+                            }
+                        }
+
                         // Kolab (KCT) tab visibility toggle for non-Kaggle users
                         item {
                             GlassCard(shape = RoundedCornerShape(22.dp)) {

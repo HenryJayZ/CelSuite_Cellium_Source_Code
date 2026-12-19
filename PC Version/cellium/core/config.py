@@ -41,7 +41,7 @@ warnings.filterwarnings(
     category=UserWarning,
 )
 
-APP_VERSION = "v2612.19.0"
+APP_VERSION = "v2612.19.1"
 
 # ============================================================
 # GLOBAL REAL-TIME LOGGING SYSTEM - Immediate stdout/stderr flush
@@ -758,7 +758,7 @@ DEFAULT_SETTINGS = {
     "kaggle_prompt": "",
     "kaggle_sticky_prompt": "",
     "kaggle_dialog_mode": "simple",
-    # v2612.19.0 parity additions: Illume multi-provider studio + Arena.
+    # v2612.19.0+ parity additions: Illume multi-provider studio + Arena.
     "imagine_provider": "pollinations",
     "imagine_model": "flux",
     "imagine_size": "1024x1024 (1:1)",

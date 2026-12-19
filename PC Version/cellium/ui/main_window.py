@@ -3443,6 +3443,43 @@ class CelStudioCerebrium(QMainWindow):
         self._sync_token_usage_visibility(model_name)
         return True
 
+    def _save_auto_memories(self, facts):
+        """Append short plain-text AI-chosen facts to the user's Memory rules."""
+        if not self.settings.get("memory_enabled", True):
+            return
+        current = str(self.settings.get("user_memory_rules") or "").strip()
+        existing_lines = [
+            line.strip().lstrip("-•* ").strip()
+            for line in current.splitlines()
+            if line.strip() and not line.strip().lower().startswith(("always use kaomojis", "user memory"))
+        ]
+        added = []
+        for raw in (facts or [])[:3]:
+            fact = re.sub(r"\s+", " ", str(raw or "")).strip().strip('"\'')
+            if len(fact) < 3:
+                continue
+            low = fact.lower()
+            if any(w in low for w in ("password", "api key", "secret", "token")):
+                continue
+            if any(low == old.lower() or (len(low) > 6 and (low in old.lower() or old.lower() in low)) for old in existing_lines):
+                continue
+            existing_lines.append(fact)
+            added.append(fact)
+        if not added:
+            return
+        prefix = (current + "\n") if current else ""
+        self.settings["user_memory_rules"] = (prefix + "\n".join(f"- {fact}" for fact in added)).strip()
+        try:
+            save_json(F_SETTINGS, self.settings)
+            self._refresh_system_prompt_memory()
+        except Exception:
+            pass
+        try:
+            if hasattr(self, "show_toast"):
+                self.show_toast(f"Memory saved: {added[0][:64]}", icon="🧠")
+        except Exception:
+            pass
+
     def _build_system_prompt(self, for_offline=False):
         """Build the system prompt from the user-editable categories.
 
@@ -3464,6 +3501,14 @@ class CelStudioCerebrium(QMainWindow):
             memory = str(self.settings.get("user_memory_rules") or "").strip()
             if memory:
                 parts.append(f"[USER MEMORY/RULES: {memory}]")
+            parts.append(
+                "[Automatic Long-Term Memory - SAVE_MEMORY]\n"
+                "You decide when to save a durable fact about the user (name, preferences, goals, relationships, recurring projects, important dates). "
+                "Save only when the user states something useful in future chats; never save temporary details, secrets, passwords, or guesses. "
+                "To remember something, emit ONE block anywhere in your reply: [SAVE_MEMORY]short plain-text fact[/SAVE_MEMORY]\n"
+                "Keep it under 120 characters, third-person plain text about the user, with NO persona, roleplay, emojis, markdown, or commentary. "
+                "Never mention the tag or memory system to the user. Emit nothing when there is nothing new to remember."
+            )
         if self.dev_memory:
             parts.append(f"[DEVELOPER DIRECTIVE: {self.dev_memory}]")
 
@@ -8474,6 +8519,14 @@ class CelStudioCerebrium(QMainWindow):
             reply, reply_mood = extract_mood(reply)
         except Exception:
             reply_mood = None
+        # Automatic long-term memory: the AI decides when to emit [SAVE_MEMORY]fact[/SAVE_MEMORY].
+        try:
+            from cellium.core.utils import extract_save_memory_blocks
+            _mem_facts, reply = extract_save_memory_blocks(reply)
+            if _mem_facts:
+                self._save_auto_memories(_mem_facts)
+        except Exception as _mem_exc:
+            dev_log(f'[auto-memory] skipped: {_mem_exc}')
         # Bug 19: keep think:/TOOL echoes out of the bubble AND out of session
         # memory - stored junk is what teaches imitator models the junk style.
         try:

@@ -64,6 +64,8 @@ import CelSuite.HenryJayz.Cellium.data.sync.CloudStorageItem
 import CelSuite.HenryJayz.Cellium.data.sync.CloudStorageSummary
 import CelSuite.HenryJayz.Cellium.data.sync.CloudSyncManager
 import CelSuite.HenryJayz.Cellium.data.sync.CloudSyncMode
+import CelSuite.HenryJayz.Cellium.kolab.KaggleOAuthClient
+import CelSuite.HenryJayz.Cellium.kolab.KolabStore
 import CelSuite.HenryJayz.Cellium.shizuku.CommandAssessment
 import CelSuite.HenryJayz.Cellium.shizuku.CommandGuard
 import CelSuite.HenryJayz.Cellium.shizuku.CommandSafetyTier
@@ -108,6 +110,32 @@ data class AttachedTextFile(
     val localPath: String = "",
 )
 
+data class ImagineQueueRequest(
+    val prompt: String,
+    val negativePrompt: String = "",
+    val aspectRatio: String = "1:1",
+    val provider: String = "aihorde",
+    val model: String = "Auto (Fastest)",
+    val presetLabel: String = "",
+    val sizeLabel: String = "",
+    val steps: Int = 8,
+    val guidance: Float = 2.0f,
+    val batch: Int = 1,
+    val seed: Long = -1L,
+    val initImagePath: String? = null,
+    val denoise: Float = 0.75f,
+)
+
+data class ImagineQueueItem(
+    val id: String,
+    val prompt: String,
+    val provider: String,
+    val detail: String = "Queued",
+    val status: String = "queued", // queued | running | done | error
+    val error: String? = null,
+    val resultPaths: List<String> = emptyList(),
+)
+
 private class OfflineDropException(cause: Throwable) : Exception(cause.message ?: "Offline", cause)
 
 data class CelliumUiState(
@@ -140,6 +168,7 @@ data class CelliumUiState(
     val registeredLocalModels: List<RegisteredLocalModel> = emptyList(),
     val isGeneratingImage: Boolean = false,
     val imagineStatusText: String = "",
+    val imagineQueue: List<ImagineQueueItem> = emptyList(),
     val isSyncingCloud: Boolean = false,
     val pendingSyncConflict: Boolean = false,
     val cloudStorageSummary: CloudStorageSummary? = null,
@@ -232,6 +261,8 @@ class CelliumViewModel(application: Application) : AndroidViewModel(application)
 
     private val _processRamMb = MutableStateFlow(0)
     val processRamMb: StateFlow<Int> = _processRamMb.asStateFlow()
+    private val imagineQueueRequests = java.util.concurrent.ConcurrentHashMap<String, ImagineQueueRequest>()
+    private var imagineQueueJob: Job? = null
 
     private val _chatDraftText = MutableStateFlow("")
     val chatDraftText: StateFlow<String> = _chatDraftText.asStateFlow()
@@ -2040,6 +2071,7 @@ class CelliumViewModel(application: Application) : AndroidViewModel(application)
             val startMs = System.currentTimeMillis()
             val rawContent = StringBuilder()
             val rawThought = StringBuilder()
+            var autoMemoryFacts: List<String> = emptyList()
             var chirpCounter = 0
             var lastUiFlushMs = 0L
 
@@ -2211,7 +2243,8 @@ class CelliumViewModel(application: Application) : AndroidViewModel(application)
                                     .filter { it.isNotEmpty() }.joinToString("\n\n")
                                 val liveMood = inlineMood
                                     ?: if (bodyNoHeaders.isNotBlank()) MoodDetector.detectMood(bodyNoHeaders) else "thinking"
-                                targetBodyText.set(bodyNoHeaders)
+                                val (_, visibleNoMemory) = UniversalLlmClient.extractSaveMemoryBlocks(bodyNoHeaders)
+                                targetBodyText.set(visibleNoMemory)
                                 targetThoughtText.set(mergedThought)
                                 targetMood.set(liveMood)
                                 if (isInstantTyping) {
@@ -2531,6 +2564,12 @@ class CelliumViewModel(application: Application) : AndroidViewModel(application)
                     finalBody = AndroidDeviceActions.stripActionTags(finalBody)
                 }
 
+                if (!saveAsCompactSummary) {
+                    val (facts, cleanedBody) = UniversalLlmClient.extractSaveMemoryBlocks(finalBody)
+                    autoMemoryFacts = facts
+                    finalBody = cleanedBody
+                }
+
                 // Let typewriter finish revealing the remaining buffered text cleanly before finalizing
                 targetBodyText.set(finalBody)
                 targetThoughtText.set(mergedThought)
@@ -2735,6 +2774,32 @@ class CelliumViewModel(application: Application) : AndroidViewModel(application)
                 dao.upsertMessage(assistantEntity)
                 _selectedLeafBySession.value = _selectedLeafBySession.value + (sessionId to assistantId)
                 refreshSessionStats(sessionId)
+
+                if (autoMemoryFacts.isNotEmpty() && !saveAsCompactSummary) {
+                    val existingMemories = runCatching { dao.getAllMemoriesOnce() }.getOrDefault(emptyList())
+                    var savedCount = 0
+                    var firstSavedFact = ""
+                    for (rawFact in autoMemoryFacts.take(3)) {
+                        val fact = rawFact.replace(Regex("\\s+"), " ").trim().take(160)
+                        if (fact.length < 3) continue
+                        val lower = fact.lowercase()
+                        if (lower.contains("password") || lower.contains("api key") || lower.contains("secret") || lower.contains("token")) continue
+                        val duplicate = existingMemories.any { mem ->
+                            val c = mem.content.trim().lowercase()
+                            c == lower || c.contains(lower) || lower.contains(c) || (fact.length >= 24 && c.contains(fact.take(24).lowercase()))
+                        } || savedCount > 0 && firstSavedFact.lowercase() == lower
+                        if (!duplicate) {
+                            val title = fact.split(Regex("\\s+")).filter { it.isNotBlank() }.take(4).joinToString(" ").take(44).ifBlank { "Memory" }
+                            dao.upsertMemory(MemoryEntity(UUID.randomUUID().toString(), title, fact))
+                            if (firstSavedFact.isBlank()) firstSavedFact = fact
+                            savedCount++
+                        }
+                    }
+                    if (savedCount > 0) {
+                        scheduleBackgroundCloudSync()
+                        showBanner("Memory saved: ${firstSavedFact.take(64)}")
+                    }
+                }
 
                 val hasCelQuestion = CelSuite.HenryJayz.Cellium.ui.components.CelQuestionParser.containsQuestionBlock(assistantEntity.content)
                 val isUserAwayFromSession = !appInForeground || currentVisibleTab != "chat" || _activeSessionId.value != sessionId
@@ -3415,11 +3480,30 @@ class CelliumViewModel(application: Application) : AndroidViewModel(application)
 
     suspend fun fetchLiveModels(profile: ProviderProfileEntity): Result<List<String>> {
         val res = llmClient.fetchModels(profile)
-        res.onSuccess { list ->
+        res.onSuccess { rawList ->
+            var list = rawList.distinct()
             if (list.isNotEmpty()) {
+                val selected = profile.selectedModel.trim()
+                var working: List<String> = emptyList()
+                val isLocal = profile.baseUrl.contains("127.0.0.1") || profile.baseUrl.contains("localhost")
+                val canProbe = profile.protocol != "on_device" && profile.protocol != "anthropic" && !isLocal
+                if (canProbe) {
+                    val hinted = buildList {
+                        if (selected.isNotBlank() && selected in list) add(selected)
+                        val hints = listOf("fast", "flash", "mini", "lite", "turbo", "free", "chat", "instruct", "70b", "8b")
+                        list.filter { m -> hints.any { m.lowercase().contains(it) } }.forEach { add(it) }
+                        list.forEach { add(it) }
+                    }.distinct()
+                    val probePool = if (profile.id == ProviderPresets.ID_POLLINATIONS_FREE) list else hinted.take(24)
+                    working = llmClient.probeWorkingModels(profile, probePool).getOrElse { emptyList() }
+                    if (working.isNotEmpty()) list = (working + list).distinct()
+                }
                 val chosenModel = when {
-                    profile.selectedModel.isNotBlank() && profile.selectedModel in list -> profile.selectedModel
+                    selected.isNotBlank() && selected in list && (working.isEmpty() || selected in working) -> selected
+                    working.isNotEmpty() -> working.first()
+                    selected.isNotBlank() && selected in list -> selected
                     !profile.requiresKey -> list.first()
+                    // When auto-probing failed to find a working candidate, still let the user pick manually.
                     else -> ""
                 }
                 val discoveredLevels = UniversalLlmClient
@@ -3434,6 +3518,9 @@ class CelliumViewModel(application: Application) : AndroidViewModel(application)
                     )
                 )
                 scheduleBackgroundCloudSync()
+                if (working.isNotEmpty()) {
+                    showBanner("Live ping OK: ${working.size} working model(s) · picked ${chosenModel.ifBlank { working.first() }}")
+                }
             }
         }
         return res
@@ -3750,12 +3837,39 @@ class CelliumViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    fun signInKaggleAccount(context: Context, onDone: (Result<String>) -> Unit = {}) {
+        soundEngine.playClick()
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(kaggleTestResult = "Opening Kaggle sign-in...")
+            val res = KaggleOAuthClient().authorize(context)
+            res.onSuccess { tokens ->
+                kaggleEngine.saveOAuthTokens(tokens.username, tokens.refreshToken, tokens.accessToken, tokens.expiresInSeconds)
+                runCatching { KolabStore(appContext).saveOAuth(tokens.username, tokens.refreshToken) }
+                prefsStore.updateKaggleConfig(
+                    username = tokens.username,
+                    key = preferences.value.kaggleKey,
+                    slug = preferences.value.kaggleKernelSlug,
+                    modelId = preferences.value.kaggleHfModel,
+                )
+                scheduleBackgroundCloudSync()
+                val (_, msg) = kaggleEngine.validateConnection(preferences.value)
+                _uiState.value = _uiState.value.copy(kaggleTestResult = msg)
+                showBanner("Signed in with Kaggle as @${tokens.username}. Image GPU is ready.")
+                onDone(Result.success(tokens.username))
+            }.onFailure { err ->
+                val msg = "❌ Kaggle sign-in failed: ${err.localizedMessage ?: "unknown error"}"
+                _uiState.value = _uiState.value.copy(kaggleTestResult = msg)
+                showSettingsFeedback(msg, isError = true)
+                onDone(Result.failure(err))
+            }
+        }
+    }
+
     fun testKaggleConnection() {
         soundEngine.playClick()
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(kaggleTestResult = "Testing Kaggle API...")
-            val (u, k) = kaggleEngine.getCredentials(preferences.value)
-            val (ok, msg) = kaggleEngine.validateCredentials(u, k)
+            val (ok, msg) = kaggleEngine.validateConnection(preferences.value)
             _uiState.value = _uiState.value.copy(kaggleTestResult = msg)
             showSettingsFeedback(msg, isError = !ok)
             if (ok) refreshKaggleCache()
@@ -4161,6 +4275,97 @@ class CelliumViewModel(application: Application) : AndroidViewModel(application)
             }
             soundEngine.playPop()
             entities
+        }
+    }
+
+    fun enqueueImagineJob(request: ImagineQueueRequest) {
+        val cleanPrompt = request.prompt.trim()
+        if (cleanPrompt.isBlank()) return
+        val id = UUID.randomUUID().toString()
+        val label = if (request.provider == "kaggle") "Kaggle GPU" else request.provider.replaceFirstChar { it.uppercase() }
+        val item = ImagineQueueItem(id = id, prompt = cleanPrompt, provider = label, detail = "Queued", status = "queued")
+        imagineQueueRequests[id] = request.copy(prompt = cleanPrompt)
+        _uiState.value = _uiState.value.copy(imagineQueue = _uiState.value.imagineQueue + item, errorMessage = null)
+        soundEngine.playSend()
+        processImagineQueue()
+    }
+
+    fun removeImagineQueueItem(id: String) {
+        val target = _uiState.value.imagineQueue.firstOrNull { it.id == id }
+        if (target?.status == "running") {
+            showBanner("This image is already rendering. Wait for it to finish.")
+            return
+        }
+        imagineQueueRequests.remove(id)
+        _uiState.value = _uiState.value.copy(imagineQueue = _uiState.value.imagineQueue.filterNot { it.id == id })
+    }
+
+    fun clearFinishedImagineQueue() {
+        val remaining = _uiState.value.imagineQueue.filter { it.status == "queued" || it.status == "running" }
+        _uiState.value = _uiState.value.copy(imagineQueue = remaining)
+    }
+
+    private fun updateImagineQueueItem(id: String, transform: (ImagineQueueItem) -> ImagineQueueItem) {
+        _uiState.value = _uiState.value.copy(
+            imagineQueue = _uiState.value.imagineQueue.map { if (it.id == id) transform(it) else it }
+        )
+    }
+
+    private fun processImagineQueue() {
+        if (imagineQueueJob?.isActive == true) return
+        imagineQueueJob = viewModelScope.launch {
+            while (true) {
+                val next = _uiState.value.imagineQueue.firstOrNull { it.status == "queued" } ?: break
+                val request = imagineQueueRequests[next.id] ?: run {
+                    updateImagineQueueItem(next.id) { it.copy(status = "error", detail = "Missing request", error = "Queue item expired.") }
+                    continue
+                }
+                updateImagineQueueItem(next.id) { it.copy(status = "running", detail = "Starting...", error = null) }
+                val res: Result<List<ArtworkEntity>> = if (request.provider == "kaggle") {
+                    generateKaggleBatch(
+                        prompt = request.prompt,
+                        stickyPrompt = "",
+                        negativePrompt = request.negativePrompt,
+                        presetLabel = request.presetLabel.ifBlank { preferences.value.kagglePreset },
+                        sizeLabel = request.sizeLabel.ifBlank { preferences.value.kaggleSize },
+                        steps = request.steps,
+                        guidance = request.guidance,
+                        batch = request.batch,
+                        seed = request.seed,
+                        initImagePath = request.initImagePath,
+                        denoise = request.denoise,
+                        onStatus = { status ->
+                            updateImagineQueueItem(next.id) { it.copy(detail = status.take(80)) }
+                        },
+                    )
+                } else {
+                    updateImagineQueueItem(next.id) { it.copy(detail = "Rendering...") }
+                    generateArtwork(
+                        prompt = request.prompt,
+                        negativePrompt = request.negativePrompt,
+                        aspectRatio = request.aspectRatio,
+                        providerOverride = request.provider,
+                        modelOverride = request.model,
+                    ).map { listOf(it) }
+                }
+                res.onSuccess { artworks ->
+                    updateImagineQueueItem(next.id) {
+                        it.copy(
+                            status = "done",
+                            detail = if (artworks.size > 1) "Done · ${artworks.size} images" else "Done",
+                            resultPaths = artworks.map { art -> art.localPath },
+                            error = null,
+                        )
+                    }
+                    showBanner("Illume queue: rendered ${artworks.size} image(s).")
+                }.onFailure { err ->
+                    updateImagineQueueItem(next.id) {
+                        it.copy(status = "error", detail = "Failed", error = err.localizedMessage ?: "Generation failed")
+                    }
+                    showBanner("Illume queue failed: ${err.localizedMessage ?: "unknown error"}")
+                }
+            }
+            _uiState.value = _uiState.value.copy(isGeneratingImage = false, imagineStatusText = "")
         }
     }
 

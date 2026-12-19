@@ -1,7 +1,10 @@
 App: Cel.Cellium
-Version: v2612.19.0 (versionCode 19)
+Version: v2612.19.1 (versionCode 20)
 Package: CelSuite.HenryJayz.Cellium
-APK: Cel.Cellium-v2612.19.0-release.apk
-Size: 32489534 bytes
-SHA256: db4cc2a2678c49426597dcabea7fc0fbe57a1ac3cc1dd158feeef40d54565191
+ABIs: arm64-v8a, armeabi-v7a, x86_64, x86
+Release assets:
+  Cel.Cellium-v2612.19.1-arm64-v8a-release.apk (32519878 bytes, SHA256 e8e79cbf094c7c47a9e9416d5005d6c5f7b484beaf17f1df8ba40842777ba57b)
+  Cel.Cellium-v2612.19.1-armeabi-v7a-release.apk (21801664 bytes, SHA256 0861d8945dc07d473239b6fe0192c29d45960f1906a57db9575c960d74683f4e)
+  Cel.Cellium-v2612.19.1-x86_64-release.apk (34184649 bytes, SHA256 e70cf47649232408e43fe8281ee35e6a812d4ae951f1173a3ca725c6d1eb4bba)
+  Cel.Cellium-v2612.19.1-x86-release.apk (23521756 bytes, SHA256 a4c4053aabba7991cfda1ec071272e697c9624dc577095736499a47c4c175cf2)
 Built: 2026-12-19

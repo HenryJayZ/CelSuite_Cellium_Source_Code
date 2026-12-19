@@ -1627,6 +1627,8 @@ def strip_tool_markers(text: str) -> str:
                   text, flags=re.DOTALL | re.IGNORECASE)
     text = re.sub(r'<respond>.*?</respond\s*>', '',
                   text, flags=re.DOTALL | re.IGNORECASE)
+    text = re.sub(r'\[SAVE_MEMORY\][\s\S]*?(?:\[/SAVE_MEMORY\]|$)', '',
+                  text, flags=re.IGNORECASE)
     return text
 
 def strip_inline_mood_display(text: str) -> str:
@@ -1666,6 +1668,40 @@ _TOOL_JUNK_INLINE_RE = re.compile(
 # Model echoes a bare control token glued to the next sentence ("TOOLI have…").
 _TOOL_ECHO_LEAD_RE = re.compile(r"(?m)^[\t ]*TOOL(?=[A-Z])")
 _TOOL_ECHO_LEAD_SPACE_RE = re.compile(r"(?m)^[\t ]*TOOL[\t ]+(?=I\b)")
+
+
+_SAVE_MEMORY_BLOCK_RE = re.compile(r"\[SAVE_MEMORY\]([\s\S]*?)\[/SAVE_MEMORY\]", re.IGNORECASE)
+_SAVE_MEMORY_OPEN_RE = re.compile(r"\[SAVE_MEMORY\]([^\[\n]{1,240})", re.IGNORECASE)
+
+
+def extract_save_memory_blocks(text: str) -> tuple[list[str], str]:
+    """Pull short plain-text [SAVE_MEMORY] facts out of an AI reply and strip the tags."""
+    facts: list[str] = []
+
+    def _clean(raw: str) -> str:
+        value = re.sub(r"[*_#`>]+", "", str(raw or ""))
+        value = re.sub(r"\s+", " ", value).strip().strip('"\' -•')
+        return value[:160]
+
+    def _collect(match):
+        fact = _clean(match.group(1))
+        if len(fact) >= 3:
+            facts.append(fact)
+        return ""
+
+    working = _SAVE_MEMORY_BLOCK_RE.sub(_collect, str(text or ""))
+    opened = _SAVE_MEMORY_OPEN_RE.search(working)
+    if opened:
+        fact = _clean(opened.group(1))
+        if len(fact) >= 3:
+            facts.append(fact)
+        working = working[:opened.start()] + working[opened.end():]
+    seen = []
+    for fact in facts:
+        if fact not in seen:
+            seen.append(fact)
+    working = re.sub(r"\n{3,}", "\n\n", working).strip()
+    return seen, working
 
 
 def sanitize_memory_reply(text: str) -> str:

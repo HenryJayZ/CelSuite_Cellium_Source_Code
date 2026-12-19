@@ -2,6 +2,11 @@ package CelSuite.HenryJayz.Cellium.ui.imagine
 
 import android.content.Intent
 import android.net.Uri
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.layout.Box
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -25,6 +30,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.AutoFixHigh
 import androidx.compose.material.icons.rounded.CheckCircle
@@ -51,9 +57,11 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -64,17 +72,22 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.material.icons.rounded.Close
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import CelSuite.HenryJayz.Cellium.ai.KaggleImageEngine
 import CelSuite.HenryJayz.Cellium.ai.MultiImagineClient
 import CelSuite.HenryJayz.Cellium.data.local.ArtworkEntity
 import CelSuite.HenryJayz.Cellium.ui.chat.CelliumViewModel
+import CelSuite.HenryJayz.Cellium.ui.chat.ImagineQueueItem
+import CelSuite.HenryJayz.Cellium.ui.chat.ImagineQueueRequest
 import CelSuite.HenryJayz.Cellium.ui.components.GlassCard
 import CelSuite.HenryJayz.Cellium.ui.theme.CelDangerRed
 import CelSuite.HenryJayz.Cellium.ui.theme.CelEmeraldThought
@@ -135,6 +148,12 @@ fun ImagineStudioScreen(
 
     val storedCreds = remember(prefs.kaggleUsername, prefs.kaggleKey) {
         viewModel.kaggleEngine.getCredentials(prefs)
+    }
+    val oauthSignedIn = remember(prefs.kaggleUsername, uiState.kaggleTestResult, uiState.bannerMessage) {
+        viewModel.kaggleEngine.hasOAuthSignIn()
+    }
+    val oauthAccountName = remember(prefs.kaggleUsername, oauthSignedIn) {
+        viewModel.kaggleEngine.oauthUsername().ifBlank { prefs.kaggleUsername }
     }
     var kaggleUserInput by remember(storedCreds.first) { mutableStateOf(storedCreds.first) }
     var kaggleKeyInput by remember(storedCreds.second) { mutableStateOf(storedCreds.second) }
@@ -287,23 +306,42 @@ fun ImagineStudioScreen(
                             Icon(Icons.Rounded.Science, contentDescription = null, tint = CelLavender, modifier = Modifier.size(18.dp))
                             Text("Kaggle Cloud GPU Engine (PC-Parity)", style = MaterialTheme.typography.titleSmall, color = CelTextPrimary)
                         }
-                        if (storedCreds.first.isNotBlank() && storedCreds.second.isNotBlank()) {
+                        if (oauthSignedIn || (storedCreds.first.isNotBlank() && storedCreds.second.isNotBlank())) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
                                 Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = CelEmeraldThought, modifier = Modifier.size(16.dp))
                                 Text(
-                                    text = "Connected account · @${storedCreds.first} (encrypted)",
+                                    text = if (oauthSignedIn) {
+                                        "Signed in as @${oauthAccountName.ifBlank { "Kaggle" }} (no JSON needed)"
+                                    } else {
+                                        "Connected account · @${storedCreds.first} (encrypted)"
+                                    },
                                     style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMono),
                                     color = CelEmeraldThought,
                                 )
                             }
                         } else {
                             Text(
-                                text = "Free 30 hrs/week NVIDIA T4/P100 SDXL cloud GPU. Import kaggle.json from Kaggle Settings -> API -> Create Legacy API Key.",
+                                text = "Free 30 hrs/week NVIDIA T4/P100 SDXL cloud GPU. Just sign in with your Kaggle account. JSON import is only for legacy API keys.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = CelLavender,
+                            )
+                        }
+
+                        Button(
+                            onClick = { viewModel.signInKaggleAccount(context) },
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = CelLavender, contentColor = Color(0xFF170B28)),
+                            modifier = Modifier.fillMaxWidth().testTag("kaggle_oauth_signin_button"),
+                        ) {
+                            Icon(Icons.Rounded.Science, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                if (oauthSignedIn) "Kaggle connected · Tap to switch account" else "Sign in with Kaggle",
+                                maxLines = 1,
+                                softWrap = false,
                             )
                         }
 
@@ -334,7 +372,7 @@ fun ImagineStudioScreen(
                                 Icon(Icons.Rounded.UploadFile, contentDescription = null, modifier = Modifier.size(14.dp))
                                 Spacer(Modifier.width(4.dp))
                                 Text(
-                                    if (storedCreds.first.isNotBlank()) "Replace JSON" else "Import JSON",
+                                    if (storedCreds.first.isNotBlank()) "Legacy JSON" else "Import JSON",
                                     maxLines = 1,
                                     softWrap = false,
                                 )
@@ -355,7 +393,7 @@ fun ImagineStudioScreen(
                             )
                         }
 
-                        if (kaggleAdvanced || storedCreds.first.isBlank()) {
+                        if (kaggleAdvanced) {
                             OutlinedTextField(
                                 value = kaggleUserInput,
                                 onValueChange = {
@@ -1039,6 +1077,22 @@ fun ImagineStudioScreen(
                 }
 
                 Spacer(Modifier.height(10.dp))
+                if (uiState.isGeneratingImage) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        CircularProgressIndicator(modifier = Modifier.size(15.dp), strokeWidth = 2.dp)
+                        Text(
+                            text = uiState.imagineStatusText.ifBlank { "Rendering in background..." },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = CelLavender,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    }
+                }
                 Button(
                     onClick = {
                         localError = null
@@ -1058,10 +1112,16 @@ fun ImagineStudioScreen(
                                     negativePrompt = negativePrompt,
                                     autoClean = kaggleAutoClean,
                                 )
-                                val res = viewModel.generateKaggleBatch(
+                            } else {
+                                viewModel.prefsStore.updateImagineConfig(selectedProvider, selectedModel, apiKey, customUrl)
+                            }
+                            viewModel.enqueueImagineJob(
+                                ImagineQueueRequest(
                                     prompt = prompt,
-                                    stickyPrompt = kaggleSticky,
                                     negativePrompt = negativePrompt,
+                                    aspectRatio = aspectRatio,
+                                    provider = selectedProvider,
+                                    model = if (selectedProvider == "kaggle") kagglePreset else selectedModel,
                                     presetLabel = kagglePreset,
                                     sizeLabel = kaggleSize,
                                     steps = kaggleSteps,
@@ -1071,47 +1131,65 @@ fun ImagineStudioScreen(
                                     initImagePath = if (editLastImg2Img) latestImgPath else null,
                                     denoise = img2ImgDenoise,
                                 )
-                                res.onSuccess { list ->
-                                    viewModel.showBanner("Rendered ${list.size} image(s) on Kaggle GPU & saved to Pictures/Cellium!")
-                                }.onFailure { localError = it.localizedMessage }
-                            } else {
-                                viewModel.prefsStore.updateImagineConfig(selectedProvider, selectedModel, apiKey, customUrl)
-                                val res = viewModel.generateArtwork(
-                                    prompt = prompt,
-                                    negativePrompt = negativePrompt,
-                                    aspectRatio = aspectRatio,
-                                    providerOverride = selectedProvider,
-                                    modelOverride = selectedModel,
-                                )
-                                res.onFailure { localError = it.localizedMessage }
-                            }
+                            )
                         }
                     },
-                    enabled = !uiState.isGeneratingImage && prompt.isNotBlank(),
+                    enabled = prompt.isNotBlank(),
                     colors = ButtonDefaults.buttonColors(containerColor = visuals.primary),
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier.fillMaxWidth().height(50.dp).testTag("imagine_studio_generate"),
                 ) {
-                    if (uiState.isGeneratingImage) {
-                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = visuals.voidBg)
-                        Spacer(Modifier.width(8.dp))
+                    Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(19.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = "Queue",
+                        maxLines = 1,
+                        softWrap = false,
+                        style = MaterialTheme.typography.titleSmall,
+                    )
+                }
+
+                if (uiState.imagineQueue.isNotEmpty()) {
+                    Spacer(Modifier.height(10.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
                         Text(
-                            text = uiState.imagineStatusText.ifBlank { "Generating via ${activeOption.label}..." },
+                            text = "Queue (${uiState.imagineQueue.size}) · add more while Illume works",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = CelLavender,
                             maxLines = 1,
-                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
                         )
-                    } else {
-                        Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            text = if (selectedProvider == "kaggle") {
-                                if (kaggleBatch > 1) "Render $kaggleBatch Images on Kaggle GPU" else "Render on Kaggle GPU"
-                            } else {
-                                "Generate with Illume"
-                            },
-                            maxLines = 1,
-                            softWrap = false,
-                        )
+                        if (uiState.imagineQueue.any { it.status == "done" || it.status == "error" }) {
+                            TextButton(onClick = { viewModel.clearFinishedImagineQueue() }) {
+                                Text("Clear done", style = MaterialTheme.typography.labelSmall, color = CelTextMuted)
+                            }
+                        }
+                    }
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        uiState.imagineQueue.forEachIndexed { idx, item ->
+                            key(item.id) {
+                                var appeared by remember(item.id) { mutableStateOf(false) }
+                                LaunchedEffect(item.id) { appeared = true }
+                                AnimatedVisibility(
+                                    visible = appeared,
+                                    enter = fadeIn(tween(220)) + slideInVertically(tween(260)) { -it / 2 },
+                                ) {
+                                    ImagineQueueBubble(
+                                        index = idx + 1,
+                                        item = item,
+                                        onRemove = { viewModel.removeImagineQueueItem(item.id) },
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -1146,6 +1224,76 @@ fun ImagineStudioScreen(
                     },
                     onDelete = { viewModel.deleteArtwork(art) },
                 )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ImagineQueueBubble(
+    index: Int,
+    item: ImagineQueueItem,
+    onRemove: () -> Unit,
+) {
+    val visuals = LocalCelliumVisuals.current
+    val statusColor = when (item.status) {
+        "running" -> CelLavender
+        "done" -> CelEmeraldThought
+        "error" -> CelDangerRed
+        else -> CelTextMuted
+    }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(13.dp))
+            .background(CelTerminalBg.copy(alpha = 0.82f))
+            .border(1.dp, statusColor.copy(alpha = 0.42f), RoundedCornerShape(13.dp))
+            .padding(start = 10.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        if (item.status == "running") {
+            CircularProgressIndicator(modifier = Modifier.size(17.dp), strokeWidth = 2.dp)
+        } else {
+            Icon(
+                imageVector = when (item.status) {
+                    "done" -> Icons.Rounded.CheckCircle
+                    "error" -> Icons.Rounded.Refresh
+                    else -> Icons.Rounded.AutoAwesome
+                },
+                contentDescription = null,
+                tint = statusColor,
+                modifier = Modifier.size(17.dp),
+            )
+        }
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = "#$index · ${item.prompt}",
+                style = MaterialTheme.typography.labelMedium,
+                color = CelTextPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = "${item.provider} · ${item.detail}",
+                style = MaterialTheme.typography.labelSmall,
+                color = if (item.status == "error") CelDangerRed else statusColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (!item.error.isNullOrBlank()) {
+                Text(
+                    text = item.error,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = CelDangerRed,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        if (item.status != "running") {
+            IconButton(onClick = onRemove, modifier = Modifier.size(28.dp)) {
+                Icon(Icons.Rounded.Close, contentDescription = "Remove from queue", tint = CelTextMuted, modifier = Modifier.size(15.dp))
             }
         }
     }

@@ -210,6 +210,76 @@ object ProviderCatalog {
             popular = true,
         ),
         ProviderCatalogEntry(
+            id = "preset_sandbase",
+            name = "SandBase",
+            iconKey = "cloud",
+            category = "Aggregator",
+            baseUrl = "https://api.sandbase.ai/v1",
+            defaultModel = "",
+            sampleModels = emptyList(),
+            popular = true,
+        ),
+        ProviderCatalogEntry(
+            id = "preset_chatanywhere",
+            name = "ChatAnywhere",
+            iconKey = "hub",
+            category = "Aggregator",
+            baseUrl = "https://api.chatanywhere.tech/v1",
+            defaultModel = "",
+            sampleModels = emptyList(),
+            popular = true,
+        ),
+        ProviderCatalogEntry(
+            id = "preset_nova",
+            name = "Amazon Nova",
+            iconKey = "sparkle",
+            category = "Frontier",
+            baseUrl = "https://api.nova.amazon.com/v1",
+            defaultModel = "",
+            sampleModels = emptyList(),
+            popular = true,
+        ),
+        ProviderCatalogEntry(
+            id = "preset_sarvam",
+            name = "Sarvam AI",
+            iconKey = "language",
+            category = "Regional",
+            baseUrl = "https://api.sarvam.ai/v1",
+            defaultModel = "",
+            sampleModels = emptyList(),
+            popular = true,
+        ),
+        ProviderCatalogEntry(
+            id = "preset_zai",
+            name = "Z.AI (GLM)",
+            iconKey = "brain",
+            category = "Frontier",
+            baseUrl = "https://api.z.ai/api/paas/v4",
+            defaultModel = "",
+            sampleModels = emptyList(),
+            popular = true,
+        ),
+        ProviderCatalogEntry(
+            id = "preset_kilo",
+            name = "Kilo Gateway",
+            iconKey = "hub",
+            category = "Aggregator",
+            baseUrl = "https://api.kilo.ai/api/gateway",
+            defaultModel = "",
+            sampleModels = emptyList(),
+            popular = true,
+        ),
+        ProviderCatalogEntry(
+            id = "preset_ovhcloud",
+            name = "OVHcloud AI Endpoints",
+            iconKey = "cloud",
+            category = "Regional",
+            baseUrl = "https://oai.endpoints.kepler.ai.cloud.ovh.net/v1",
+            defaultModel = "",
+            sampleModels = emptyList(),
+            popular = true,
+        ),
+        ProviderCatalogEntry(
             id = "preset_github_models",
             name = "GitHub Models",
             iconKey = "code",
@@ -346,7 +416,6 @@ object ProviderCatalog {
         p("corcel", "Corcel (Bittensor)", "Aggregator", "https://api.corcel.io/v1", "cortext-ultra", "hub"),
         p("akash_chat", "Akash Chat API", "Free", "https://chatapi.akash.network/api/v1", "Meta-Llama-3-3-70B-Instruct", "sparkle"),
         p("redpill", "RedPill AI", "Aggregator", "https://api.red-pill.ai/v1", "gpt-4o-mini", "hub"),
-        p("chatanywhere", "ChatAnywhere", "Aggregator", "https://api.chatanywhere.tech/v1", "gpt-4o-mini", "hub"),
         p("api2d", "API2D", "Aggregator", "https://oa.api2d.net/v1", "gpt-4o-mini", "hub"),
         p("ohmygpt", "OhMyGPT", "Aggregator", "https://api.ohmygpt.com/v1", "gpt-4o-mini", "hub"),
         p("closeai", "CloseAI Proxy", "Aggregator", "https://api.openai-proxy.org/v1", "gpt-4o-mini", "hub"),
@@ -394,7 +463,6 @@ object ProviderCatalog {
         p("moonshot_kimi", "Moonshot AI (Kimi)", "Regional", "https://api.moonshot.cn/v1", "moonshot-v1-8k", "language"),
         p("moonshot_global", "Moonshot AI Global", "Regional", "https://api.moonshot.ai/v1", "kimi-k2-0711-preview", "language"),
         p("zhipu_glm", "Zhipu AI (GLM-4)", "Regional", "https://open.bigmodel.cn/api/paas/v4", "glm-4-plus", "language"),
-        p("z_ai", "Z.AI Global (GLM)", "Regional", "https://api.z.ai/api/paas/v4", "glm-4.5", "language"),
         p("zeroone_yi", "01.AI (Yi Lightning)", "Regional", "https://api.lingyiwanwu.com/v1", "yi-lightning", "language"),
         p("minimax_global", "MiniMax Global", "Regional", "https://api.minimaxi.chat/v1", "MiniMax-Text-01", "language"),
         p("minimax_cn", "MiniMax CN", "Regional", "https://api.minimax.chat/v1", "abab6.5s-chat", "language"),
@@ -419,7 +487,6 @@ object ProviderCatalog {
         p("elyza", "ELYZA (Japan)", "Regional", "https://api.elyza.ai/v1", "elyza-japanese-llama-3-70b", "language"),
         p("plamo", "Preferred Networks PLaMo", "Regional", "https://platform.preferredai.jp/api/completion/v1", "plamo-2.0-prime", "language"),
         p("rakuten_ai", "Rakuten AI", "Regional", "https://api.rakuten.ai/v1", "rakuten-ai-2.0", "language"),
-        p("sarvam_ai", "Sarvam AI (India)", "Regional", "https://api.sarvam.ai/v1", "sarvam-2b", "language"),
         p("krutrim", "Ola Krutrim (India)", "Regional", "https://cloud.olakrutrim.com/v1", "Krutrim-spectre-v2", "language"),
         p("bharatgpt", "CoRover BharatGPT", "Regional", "https://api.bharatgpt.ai/v1", "bharatgpt-mini", "language"),
         p("jais_core42", "Core42 Jais (UAE)", "Regional", "https://api.core42.ai/v1", "jais-30b-chat", "language"),
@@ -428,7 +495,6 @@ object ProviderCatalog {
         p("silo_ai", "AMD Silo AI (Nordics)", "Regional", "https://api.silo.ai/v1", "viking-33b", "language"),
         p("lighton", "LightOn Paradigm (EU)", "Regional", "https://api.lighton.ai/v1", "alfred-40b", "language"),
         p("ionos_ai", "IONOS AI Model Hub (DE)", "Regional", "https://openai.inference.de-txl.ionos.com/v1", "meta-llama/Meta-Llama-3.1-70B-Instruct", "cloud"),
-        p("ovhcloud_ai", "OVHcloud AI Endpoints (EU)", "Regional", "https://oai.endpoints.kepler.ai.cloud.ovh.net/v1", "Llama-3.3-70B-Instruct", "cloud"),
         p("exoscale_ai", "Exoscale AI (Swiss)", "Regional", "https://api.exoscale.com/ai/v1", "llama-3.3-70b", "cloud"),
         p("infomaniak", "Infomaniak Swiss AI", "Regional", "https://api.infomaniak.com/1/ai/openai/v1", "llama3", "shield"),
         p("hetzner_ai", "Hetzner AI Proxy", "Regional", "https://ai.hetzner.cloud/v1", "llama-3.3-70b", "cloud"),
@@ -544,4 +610,57 @@ object ProviderCatalog {
     }
 
     fun byId(id: String): ProviderCatalogEntry? = ALL.firstOrNull { it.id == id }
+
+    /**
+     * "Get API key" target for providers that issue keys, plus method metadata shown in the UI.
+     * Returns an empty string for offline/no-key/local providers.
+     */
+    fun apiKeyUrl(id: String, name: String = ""): String {
+        val key = (id + " " + name).lowercase()
+        return when {
+            key.contains("pollinations") || key.contains("on_device") -> ""
+            key.contains("openrouter") -> "https://openrouter.ai/keys"
+            key.contains("groq") -> "https://console.groq.com/keys"
+            key.contains("openai") && !key.contains("custom") -> "https://platform.openai.com/api-keys"
+            key.contains("gemini") || key.contains("google ai") -> "https://aistudio.google.com/apikey"
+            key.contains("deepseek") -> "https://platform.deepseek.com/api_keys"
+            key.contains("anthropic") -> "https://console.anthropic.com/settings/keys"
+            key.contains("mistral") -> "https://console.mistral.ai/api-keys"
+            key.contains("xai") || key.contains("x.ai") -> "https://console.x.ai"
+            key.contains("together") -> "https://api.together.ai/settings/api-keys"
+            key.contains("cerebras") -> "https://cloud.cerebras.ai"
+            key.contains("sambanova") -> "https://cloud.sambanova.ai/apis"
+            key.contains("hugging") -> "https://huggingface.co/settings/tokens"
+            key.contains("fireworks") -> "https://fireworks.ai/account/api-keys"
+            key.contains("perplexity") -> "https://www.perplexity.ai/settings/api"
+            key.contains("nvidia") -> "https://build.nvidia.com"
+            key.contains("github") -> "https://github.com/settings/tokens"
+            key.contains("cohere") -> "https://dashboard.cohere.com/api-keys"
+            key.contains("sandbase") -> "https://sandbase.ai"
+            key.contains("chatanywhere") -> "https://github.com/chatanywhere/GPT_API_free"
+            key.contains("nova") -> "https://nova.amazon.com/dev"
+            key.contains("sarvam") -> "https://dashboard.sarvam.ai"
+            key.contains("z.ai") || key.contains("zai") -> "https://z.ai/manage-apikey/apikey-list"
+            key.contains("kilo") -> "https://app.kilo.ai"
+            key.contains("ovhcloud") -> "https://endpoints.ai.cloud.ovh.net"
+            key.contains("deepinfra") -> "https://deepinfra.com/dash/api_keys"
+            key.contains("hyperbolic") -> "https://app.hyperbolic.xyz/settings"
+            key.contains("novita") -> "https://novita.ai/settings/key-management"
+            key.contains("nebius") -> "https://studio.nebius.com"
+            key.contains("siliconflow") -> "https://cloud.siliconflow.cn/account/ak"
+            key.contains("aimlapi") -> "https://aimlapi.com/app/keys"
+            key.contains("scaleway") -> "https://console.scaleway.com"
+            else -> "https://opencode.ai/docs/providers/"
+        }
+    }
+
+    fun apiKeyUrl(entry: ProviderCatalogEntry): String = apiKeyUrl(entry.id, entry.name)
+
+    fun methodLabel(entry: ProviderCatalogEntry): String = when {
+        entry.protocol == "on_device" -> "Offline"
+        !entry.requiresKey -> "No key needed"
+        entry.baseUrl.contains("127.0.0.1") || entry.baseUrl.contains("localhost") -> "Local server"
+        entry.protocol == "anthropic" -> "API key · Anthropic"
+        else -> "API key · OpenAI-compatible"
+    }
 }

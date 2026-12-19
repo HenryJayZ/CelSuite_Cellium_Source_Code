@@ -95,6 +95,7 @@ import CelSuite.HenryJayz.Cellium.ui.theme.CelLavender
 import CelSuite.HenryJayz.Cellium.ui.theme.CelTextMuted
 import CelSuite.HenryJayz.Cellium.ui.theme.CelTextPrimary
 import CelSuite.HenryJayz.Cellium.ui.theme.CelTextSecondary
+import CelSuite.HenryJayz.Cellium.ui.theme.CelTerminalBg
 import CelSuite.HenryJayz.Cellium.ui.theme.JetBrainsMono
 import CelSuite.HenryJayz.Cellium.ui.theme.LocalCelliumVisuals
 import kotlinx.coroutines.launch
@@ -130,6 +131,7 @@ fun ProviderSearchDropdownSheet(
     var modelQuery by remember { mutableStateOf("") }
     var selectedCategory by remember { mutableStateOf("All") }
     var showHidden by remember { mutableStateOf(false) }
+    var showActiveModels by remember { mutableStateOf(false) }
     var fetchingModels by remember { mutableStateOf(false) }
     var fetchError by remember { mutableStateOf<String?>(null) }
     var liveFetchedModels by remember(activeProviderId) { mutableStateOf<List<String>?>(null) }
@@ -173,138 +175,109 @@ fun ProviderSearchDropdownSheet(
         } else {
             catFiltered.filter { it.id !in hiddenProviderIds || it.id == activeProviderId }
         }
-        // Sort most-used providers first while preserving catalog priority for ties
         visibilityFiltered.sortedWith(
             compareByDescending<ProviderCatalogEntry> { savedById[it.id]?.usageCount ?: 0 }
+                .thenByDescending { it.popular }
         )
     }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        containerColor = Color(0xFF130B24),
+        containerColor = Color(0xFF120B21),
     ) {
         Column(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 2.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
+            // Slim header
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "AI Providers (${ProviderCatalog.ALL.size}+)",
-                        style = MaterialTheme.typography.titleMedium,
+                        text = "AI Providers",
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                         color = CelTextPrimary,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
                     )
                     Text(
-                        text = "Sorted by usage · Star models or hide unused providers",
+                        text = "${ProviderCatalog.ALL.size} providers · tap a row to connect",
                         style = MaterialTheme.typography.labelSmall,
                         color = CelTextMuted,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-                OutlinedButton(onClick = { onDismiss(); onOpenSettingsProviders() }) {
-                    Icon(Icons.Rounded.Key, contentDescription = null, modifier = Modifier.size(15.dp))
-                    Spacer(Modifier.size(5.dp))
-                    Text("Keys", maxLines = 1, softWrap = false)
+                OutlinedButton(
+                    onClick = { onDismiss(); onOpenSettingsProviders() },
+                    shape = RoundedCornerShape(10.dp),
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                ) {
+                    Icon(Icons.Rounded.Key, contentDescription = null, modifier = Modifier.size(14.dp))
+                    Spacer(Modifier.size(4.dp))
+                    Text("Keys", style = MaterialTheme.typography.labelSmall, maxLines = 1, softWrap = false)
                 }
             }
 
             OutlinedTextField(
                 value = query,
                 onValueChange = { query = it },
-                placeholder = { Text("Search 200+ providers, regions, or models...", maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, tint = CelLavender) },
+                placeholder = { Text("Search providers or models", style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, tint = CelLavender, modifier = Modifier.size(18.dp)) },
                 singleLine = true,
+                shape = RoundedCornerShape(12.dp),
                 modifier = Modifier.fillMaxWidth().testTag("provider_search_input"),
             )
 
+            // Compact category pills
             Row(
                 modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 categories.forEach { cat ->
-                    FilterChip(
-                        selected = selectedCategory == cat,
-                        onClick = { selectedCategory = cat },
-                        label = { Text(cat, style = MaterialTheme.typography.labelSmall, maxLines = 1, softWrap = false) },
-                    )
+                    val sel = selectedCategory == cat
+                    Surface(
+                        shape = RoundedCornerShape(99.dp),
+                        color = if (sel) visuals.primary.copy(alpha = 0.28f) else Color.White.copy(alpha = 0.055f),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, if (sel) visuals.activeBorder else Color.White.copy(alpha = 0.10f)),
+                        modifier = Modifier.clickable { selectedCategory = cat },
+                    ) {
+                        Text(
+                            text = cat,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (sel) CelTextPrimary else CelTextSecondary,
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                        )
+                    }
                 }
                 if (hiddenProviderIds.isNotEmpty()) {
-                    FilterChip(
-                        selected = showHidden,
-                        onClick = { showHidden = !showHidden },
-                        label = {
-                            Text(
-                                text = if (showHidden) "Showing Hidden (${hiddenProviderIds.size})" else "Hidden (${hiddenProviderIds.size})",
-                                style = MaterialTheme.typography.labelSmall,
-                                maxLines = 1,
-                                softWrap = false,
-                            )
-                        },
-                    )
-                }
-            }
-
-            // Starred Favorite Models Strip (pinned at top)
-            if (starredModels.isNotEmpty() && query.isBlank()) {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(
-                        text = "Starred Models (${starredModels.size})",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = CelAmber,
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    val sel = showHidden
+                    Surface(
+                        shape = RoundedCornerShape(99.dp),
+                        color = if (sel) CelAmber.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.055f),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, if (sel) CelAmber.copy(alpha = 0.6f) else Color.White.copy(alpha = 0.10f)),
+                        modifier = Modifier.clickable { showHidden = !showHidden },
                     ) {
-                        starredModels.forEach { star ->
-                            Surface(
-                                shape = RoundedCornerShape(10.dp),
-                                color = CelAmber.copy(alpha = 0.14f),
-                                border = androidx.compose.foundation.BorderStroke(1.dp, CelAmber.copy(alpha = 0.45f)),
-                                modifier = Modifier.clickable {
-                                    onSelectSavedProviderModel(star.providerId, star.modelName)
-                                    onDismiss()
-                                },
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                                ) {
-                                    Icon(Icons.Rounded.Star, contentDescription = null, tint = CelAmber, modifier = Modifier.size(13.dp))
-                                    Text(
-                                        text = "${star.providerName.take(10)}: ${star.modelName.removePrefix("models/").take(18)}",
-                                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMono),
-                                        color = CelTextPrimary,
-                                        maxLines = 1,
-                                        softWrap = false,
-                                    )
-                                    if (onToggleStarModel != null) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Star,
-                                            contentDescription = "Unstar",
-                                            tint = CelTextMuted,
-                                            modifier = Modifier
-                                                .size(13.dp)
-                                                .clickable { onToggleStarModel(star.providerId, star.providerName, star.modelName) },
-                                        )
-                                    }
-                                }
-                            }
-                        }
+                        Text(
+                            text = if (showHidden) "Hidden ON (${hiddenProviderIds.size})" else "Hidden (${hiddenProviderIds.size})",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (sel) CelAmber else CelTextSecondary,
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                        )
                     }
                 }
             }
 
-            // Live models for currently active provider
+            // Active provider compact model switcher (collapsed by default so it never eats the sheet)
             if (activeSaved != null && query.isBlank() && activeSaved.protocol != "on_device") {
                 val allModels = remember(activeSaved.cachedModelsJson, activeSaved.selectedModel, liveFetchedModels) {
                     val base = liveFetchedModels ?: ProviderPresets.decodeModels(activeSaved.cachedModelsJson)
@@ -314,237 +287,288 @@ fun ProviderSearchDropdownSheet(
                     val mq = modelQuery.trim().lowercase()
                     if (mq.isEmpty()) allModels else allModels.filter { it.lowercase().contains(mq) }
                 }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(visuals.primary.copy(alpha = 0.10f))
+                        .border(1.dp, visuals.primary.copy(alpha = 0.28f), RoundedCornerShape(12.dp))
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    Text(
-                        text = "Models · ${activeSaved.name} (${filteredModels.size}/${allModels.size})",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = CelLavender,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
-                    )
-                    if (onFetchActiveModels != null) {
-                        OutlinedButton(
-                            onClick = {
-                                fetchingModels = true
-                                fetchError = null
-                                scope.launch {
-                                    val res = onFetchActiveModels(activeSaved)
-                                    fetchingModels = false
-                                    res.onSuccess { list ->
-                                        liveFetchedModels = list
-                                    }.onFailure { err ->
-                                        fetchError = err.localizedMessage ?: "Failed to ping key"
-                                    }
-                                }
-                            },
-                            enabled = !fetchingModels,
-                            shape = RoundedCornerShape(10.dp),
-                        ) {
-                            if (fetchingModels) {
-                                CircularProgressIndicator(modifier = Modifier.size(13.dp), strokeWidth = 2.dp)
-                            } else {
-                                Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(14.dp))
-                            }
-                            Spacer(Modifier.size(4.dp))
-                            Text("Fetch Live", style = MaterialTheme.typography.labelSmall, maxLines = 1, softWrap = false)
-                        }
-                    }
-                }
-                if (fetchError != null) {
-                    Text(
-                        text = fetchError!!,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = CelDangerRed,
-                    )
-                }
-                if (allModels.size > 6) {
-                    OutlinedTextField(
-                        value = modelQuery,
-                        onValueChange = { modelQuery = it },
-                        placeholder = { Text("Search all ${allModels.size} models for ${activeSaved.name}...") },
-                        leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, modifier = Modifier.size(16.dp), tint = CelLavender) },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth().testTag("active_model_search_input"),
-                    )
-                }
-                if (filteredModels.isNotEmpty()) {
-                    LazyColumn(
-                        modifier = Modifier.fillMaxWidth().heightIn(max = 175.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        items(filteredModels, key = { "active_model_$it" }) { m ->
-                            val isSel = m == activeSaved.selectedModel
-                            val isStarred = "${activeSaved.id}::$m" in starredKeys
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(if (isSel) visuals.primary.copy(alpha = 0.24f) else visuals.glassSurface)
-                                    .border(1.dp, if (isSel) visuals.activeBorder else visuals.subtleBorder, RoundedCornerShape(10.dp))
-                                    .clickable {
-                                        onSelectSavedProviderModel(activeSaved.id, m)
-                                        onDismiss()
-                                    }
-                                    .padding(start = 10.dp, end = 4.dp, top = 5.dp, bottom = 5.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            ) {
-                                Text(
-                                    text = m.removePrefix("models/"),
-                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMono),
-                                    color = if (isSel) CelTextPrimary else CelTextSecondary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f),
-                                )
-                                if (onToggleStarModel != null) {
-                                    IconButton(
-                                        onClick = { onToggleStarModel(activeSaved.id, activeSaved.name, m) },
-                                        modifier = Modifier.size(28.dp),
-                                    ) {
-                                        Icon(
-                                            imageVector = if (isStarred) Icons.Rounded.Star else Icons.Rounded.StarOutline,
-                                            contentDescription = if (isStarred) "Unstar model" else "Star model",
-                                            tint = if (isStarred) CelAmber else CelTextMuted,
-                                            modifier = Modifier.size(16.dp),
-                                        )
-                                    }
-                                }
-                                if (isSel) {
-                                    Icon(Icons.Rounded.Check, contentDescription = "Selected model", tint = visuals.primary, modifier = Modifier.size(15.dp))
-                                }
-                            }
-                        }
-                    }
-                } else if (activeSaved.requiresKey) {
-                    Text(
-                        text = if (activeSaved.apiKey.isBlank()) "Add your API key, then tap Fetch Live to load every model on your key." else "Tap Fetch Live above to query all models available on your key.",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = CelTextMuted,
-                    )
-                }
-            }
-
-            LazyColumn(
-                modifier = Modifier.fillMaxWidth().heightIn(max = 360.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                items(filtered, key = { it.id }) { entry ->
-                    val saved = savedById[entry.id]
-                    val isActive = entry.id == activeProviderId
-                    val isHidden = entry.id in hiddenProviderIds
-                    val hasKey = !saved?.apiKey.isNullOrBlank()
-                    val catColor = CelliumIcons.accentForCategory(entry.category)
-
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(if (isActive) visuals.primary.copy(alpha = 0.20f) else visuals.glassSurface)
-                            .border(
-                                width = 1.dp,
-                                color = if (isActive) visuals.activeBorder else visuals.subtleBorder,
-                                shape = RoundedCornerShape(14.dp),
-                            )
-                            .clickable {
-                                if (entry.requiresKey && !hasKey && onRequestConfigureKey != null) {
-                                    onDismiss()
-                                    onRequestConfigureKey(saved ?: entry.toEntity())
-                                } else {
-                                    onSelectCatalogProvider(entry)
-                                    val needsExplicitModelPick = !dismissOnProviderPick ||
-                                        (entry.requiresKey && saved?.selectedModel.isNullOrBlank())
-                                    if (needsExplicitModelPick) {
-                                        query = ""
-                                        modelQuery = ""
-                                    } else {
-                                        onDismiss()
-                                    }
-                                }
-                            }
-                            .padding(horizontal = 12.dp, vertical = 9.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         VectorBadgeIcon(
-                            iconKey = entry.iconKey,
-                            contentDescription = entry.name,
-                            tint = catColor,
-                            containerSize = 32.dp,
-                            iconSize = 17.dp,
+                            iconKey = activeSaved.badge,
+                            contentDescription = null,
+                            tint = visuals.primary,
+                            containerSize = 26.dp,
+                            iconSize = 14.dp,
                         )
                         Column(modifier = Modifier.weight(1f)) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            ) {
-                                Text(
-                                    text = entry.name,
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = if (isHidden) CelTextMuted else CelTextPrimary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f, fill = false),
-                                )
-                                Surface(
-                                    shape = RoundedCornerShape(6.dp),
-                                    color = catColor.copy(alpha = 0.18f),
-                                ) {
-                                    Text(
-                                        text = if (!entry.requiresKey) "NO KEY" else entry.category.uppercase(),
-                                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMono),
-                                        color = catColor,
-                                        maxLines = 1,
-                                        softWrap = false,
-                                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
-                                    )
-                                }
-                            }
-                            val subtitle = buildString {
-                                append(
-                                    saved?.selectedModel?.ifBlank {
-                                        if (entry.requiresKey) "Tap to add API key" else entry.defaultModel
-                                    } ?: if (entry.requiresKey) "Tap to add API key" else entry.defaultModel
-                                )
-                                val uses = saved?.usageCount ?: 0
-                                if (uses > 0) append(" · $uses uses")
-                            }
                             Text(
-                                text = subtitle,
+                                text = "Active · ${activeSaved.name}",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = CelTextPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = activeSaved.selectedModel.ifBlank { "No model selected" },
                                 style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMono),
-                                color = CelTextMuted,
+                                color = CelLavender,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
                         }
-                        if (hasKey) {
-                            Icon(Icons.Rounded.Key, contentDescription = "Key saved", tint = CelEmeraldThought, modifier = Modifier.size(15.dp))
-                        }
-                        if (onToggleHideProvider != null && !isActive) {
-                            IconButton(
-                                onClick = { onToggleHideProvider(entry.id) },
-                                modifier = Modifier.size(28.dp),
+                        if (onFetchActiveModels != null) {
+                            TextButton(
+                                onClick = {
+                                    fetchingModels = true
+                                    fetchError = null
+                                    scope.launch {
+                                        val res = onFetchActiveModels(activeSaved)
+                                        fetchingModels = false
+                                        res.onSuccess { list ->
+                                            liveFetchedModels = list
+                                            if (list.isNotEmpty()) showActiveModels = true
+                                        }.onFailure { err ->
+                                            fetchError = err.localizedMessage ?: "Failed to ping key"
+                                        }
+                                    }
+                                },
+                                enabled = !fetchingModels,
+                                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 2.dp),
                             ) {
-                                Icon(
-                                    imageVector = if (isHidden) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff,
-                                    contentDescription = if (isHidden) "Unhide provider" else "Hide provider",
-                                    tint = CelTextMuted,
-                                    modifier = Modifier.size(15.dp),
-                                )
+                                if (fetchingModels) {
+                                    CircularProgressIndicator(modifier = Modifier.size(12.dp), strokeWidth = 2.dp)
+                                } else {
+                                    Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(14.dp))
+                                }
+                                Spacer(Modifier.size(4.dp))
+                                Text("Ping", style = MaterialTheme.typography.labelSmall, maxLines = 1, softWrap = false)
                             }
                         }
-                        if (isActive) {
-                            Icon(Icons.Rounded.Check, contentDescription = "Active", tint = visuals.primary, modifier = Modifier.size(17.dp))
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = if (showActiveModels) visuals.primary.copy(alpha = 0.28f) else Color.White.copy(alpha = 0.08f),
+                            modifier = Modifier.clickable { showActiveModels = !showActiveModels },
+                        ) {
+                            Text(
+                                text = if (showActiveModels) "Hide" else "Models (${allModels.size})",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = CelTextPrimary,
+                                maxLines = 1,
+                                softWrap = false,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                            )
+                        }
+                    }
+                    if (fetchError != null) {
+                        Text(fetchError!!, style = MaterialTheme.typography.labelSmall, color = CelDangerRed, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    }
+                    if (showActiveModels) {
+                        if (allModels.size > 6) {
+                            OutlinedTextField(
+                                value = modelQuery,
+                                onValueChange = { modelQuery = it },
+                                placeholder = { Text("Search ${allModels.size} models", style = MaterialTheme.typography.labelSmall) },
+                                leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, modifier = Modifier.size(14.dp), tint = CelLavender) },
+                                singleLine = true,
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.fillMaxWidth().testTag("active_model_search_input"),
+                            )
+                        }
+                        LazyColumn(
+                            modifier = Modifier.fillMaxWidth().heightIn(max = 132.dp),
+                            verticalArrangement = Arrangement.spacedBy(3.dp),
+                        ) {
+                            items(filteredModels.take(60), key = { "active_model_$it" }) { m ->
+                                val isSel = m == activeSaved.selectedModel
+                                val isStarred = "${activeSaved.id}::$m" in starredKeys
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(if (isSel) visuals.primary.copy(alpha = 0.24f) else CelTerminalBg.copy(alpha = 0.55f))
+                                        .clickable {
+                                            onSelectSavedProviderModel(activeSaved.id, m)
+                                            onDismiss()
+                                        }
+                                        .padding(start = 8.dp, end = 2.dp, top = 4.dp, bottom = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    Text(
+                                        text = m.removePrefix("models/"),
+                                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMono),
+                                        color = if (isSel) CelTextPrimary else CelTextSecondary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    if (onToggleStarModel != null) {
+                                        IconButton(
+                                            onClick = { onToggleStarModel(activeSaved.id, activeSaved.name, m) },
+                                            modifier = Modifier.size(24.dp),
+                                        ) {
+                                            Icon(
+                                                imageVector = if (isStarred) Icons.Rounded.Star else Icons.Rounded.StarOutline,
+                                                contentDescription = if (isStarred) "Unstar model" else "Star model",
+                                                tint = if (isStarred) CelAmber else CelTextMuted,
+                                                modifier = Modifier.size(14.dp),
+                                            )
+                                        }
+                                    }
+                                    if (isSel) {
+                                        Icon(Icons.Rounded.Check, contentDescription = "Selected model", tint = visuals.primary, modifier = Modifier.size(14.dp))
+                                    }
+                                }
+                            }
                         }
                     }
                 }
             }
-            Spacer(Modifier.height(14.dp))
+
+            // Starred favorites compact strip
+            if (starredModels.isNotEmpty() && query.isBlank()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("★", style = MaterialTheme.typography.labelSmall, color = CelAmber)
+                    starredModels.take(12).forEach { star ->
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = CelAmber.copy(alpha = 0.10f),
+                            border = androidx.compose.foundation.BorderStroke(1.dp, CelAmber.copy(alpha = 0.32f)),
+                            modifier = Modifier.clickable {
+                                onSelectSavedProviderModel(star.providerId, star.modelName)
+                                onDismiss()
+                            },
+                        ) {
+                            Text(
+                                text = "${star.providerName.substringBefore(" ").take(10)} · ${star.modelName.removePrefix("models/").take(16)}",
+                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMono),
+                                color = CelTextPrimary,
+                                maxLines = 1,
+                                softWrap = false,
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp),
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Main provider list: slim, grouped visually by category order, scannable
+            if (filtered.isEmpty()) {
+                Text(
+                    text = "No providers match \"$query\".",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = CelTextMuted,
+                    modifier = Modifier.padding(vertical = 18.dp),
+                )
+            } else {
+                LazyColumn(
+                    modifier = Modifier.fillMaxWidth().heightIn(max = 430.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    items(filtered, key = { it.id }) { entry ->
+                        val saved = savedById[entry.id]
+                        val isActive = entry.id == activeProviderId
+                        val isHidden = entry.id in hiddenProviderIds
+                        val hasKey = !saved?.apiKey.isNullOrBlank()
+                        val catColor = CelliumIcons.accentForCategory(entry.category)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(11.dp))
+                                .background(if (isActive) visuals.primary.copy(alpha = 0.18f) else Color.White.copy(alpha = 0.035f))
+                                .border(
+                                    width = 1.dp,
+                                    color = if (isActive) visuals.activeBorder else Color.White.copy(alpha = 0.075f),
+                                    shape = RoundedCornerShape(11.dp),
+                                )
+                                .clickable {
+                                    if (entry.requiresKey && !hasKey && onRequestConfigureKey != null) {
+                                        onDismiss()
+                                        onRequestConfigureKey(saved ?: entry.toEntity())
+                                    } else {
+                                        onSelectCatalogProvider(entry)
+                                        val needsExplicitModelPick = !dismissOnProviderPick ||
+                                            (entry.requiresKey && saved?.selectedModel.isNullOrBlank())
+                                        if (needsExplicitModelPick) {
+                                            query = ""
+                                            modelQuery = ""
+                                        } else {
+                                            onDismiss()
+                                        }
+                                    }
+                                }
+                                .padding(horizontal = 9.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            VectorBadgeIcon(
+                                iconKey = entry.iconKey,
+                                contentDescription = entry.name,
+                                tint = catColor,
+                                containerSize = 27.dp,
+                                iconSize = 14.dp,
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = entry.name,
+                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                    color = if (isHidden) CelTextMuted else CelTextPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                val subtitle = buildString {
+                                    append(if (!entry.requiresKey) "Ready · no key" else if (hasKey) "Key saved" else "Needs API key")
+                                    append(" · ")
+                                    append(saved?.selectedModel?.ifBlank { null } ?: entry.defaultModel.ifBlank { ProviderCatalog.methodLabel(entry) })
+                                    if ((saved?.usageCount ?: 0) > 0) append(" · ${saved!!.usageCount} uses")
+                                }
+                                Text(
+                                    text = subtitle,
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMono),
+                                    color = CelTextMuted,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            Text(
+                                text = if (!entry.requiresKey) "FREE" else entry.category.uppercase(),
+                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMono, fontSize = 9.sp),
+                                color = catColor,
+                                maxLines = 1,
+                                softWrap = false,
+                            )
+                            if (hasKey) {
+                                Icon(Icons.Rounded.Key, contentDescription = "Key saved", tint = CelEmeraldThought, modifier = Modifier.size(13.dp))
+                            }
+                            if (onToggleHideProvider != null && !isActive) {
+                                IconButton(
+                                    onClick = { onToggleHideProvider(entry.id) },
+                                    modifier = Modifier.size(24.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = if (isHidden) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff,
+                                        contentDescription = if (isHidden) "Unhide provider" else "Hide provider",
+                                        tint = CelTextMuted,
+                                        modifier = Modifier.size(14.dp),
+                                    )
+                                }
+                            }
+                            if (isActive) {
+                                Icon(Icons.Rounded.Check, contentDescription = "Active", tint = visuals.primary, modifier = Modifier.size(15.dp))
+                            }
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(8.dp))
         }
     }
 }

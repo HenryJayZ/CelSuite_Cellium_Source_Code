@@ -42,7 +42,7 @@ class KolabStore(context: Context) {
 
     fun importCredentials(raw: String): Result<String> = runCatching {
         val json = JSONObject(raw.trim())
-        val refresh = json.optString("refresh_token").trim()
+        val refresh = json.optString("refresh_token").ifBlank { json.optString("refreshToken") }.trim()
         if (refresh.isBlank()) error("That JSON has no refresh_token.")
         val username = json.optString("username").trim()
         prefs.edit()
@@ -50,6 +50,13 @@ class KolabStore(context: Context) {
             .putString(K_REFRESH, encrypt(refresh))
             .apply()
         username
+    }
+
+    fun saveOAuth(username: String, refreshToken: String) {
+        prefs.edit()
+            .putString(K_USER, username.trim())
+            .putString(K_REFRESH, encrypt(refreshToken.trim()))
+            .apply()
     }
 
     fun loadSecrets(): Secrets = Secrets(

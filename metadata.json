@@ -1,6 +1,6 @@
 {
   "name": "Cellium",
-  "description": "Cel.Cellium - Local-first universal BYOK & on-device offline AI companion studio with Kolab (KCT) Kaggle cloud box + OpenCode terminal, 252-provider catalog, Arena multi-AI group chat, Illume multi-provider image studio, Shizuku RAM guard & Agent Mode, 3,800-expression dot-matrix avatar, branching chat, Live Voice Mode, and optional Google Cloud Sync.",
+  "description": "Cel.Cellium - Local-first universal BYOK & on-device offline AI companion studio with Kolab (KCT) Kaggle cloud box + OpenCode terminal, 255-provider catalog, Arena multi-AI group chat, Illume multi-provider image studio, Shizuku RAM guard & Agent Mode, 3,800-expression dot-matrix avatar, branching chat, Live Voice Mode, and optional Google Cloud Sync.",
   "requestFramePermissions": [],
   "majorCapabilities": [
     "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"

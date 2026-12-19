@@ -2,6 +2,9 @@ package CelSuite.HenryJayz.Cellium.core
 
 import android.app.Activity
 import android.content.Context
+import android.content.pm.PackageManager
+import android.os.Build
+import java.security.MessageDigest
 import android.util.Log
 import androidx.credentials.ClearCredentialStateRequest
 import androidx.credentials.CredentialManager
@@ -29,6 +32,30 @@ import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
 
 private const val AUTH_TAG = "Auth"
+
+/** Current APK signing certificate fingerprints, used for actionable Firebase setup messages. */
+fun apkSigningFingerprints(context: Context): Pair<String, String> {
+    return try {
+        val pm = context.packageManager
+        val signatures = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val info = pm.getPackageInfo(context.packageName, PackageManager.GET_SIGNING_CERTIFICATES)
+            val si = info.signingInfo
+            if (si != null) {
+                if (si.hasMultipleSigners()) si.apkContentsSigners else si.signingCertificateHistory
+            } else emptyArray()
+        } else {
+            @Suppress("DEPRECATION")
+            pm.getPackageInfo(context.packageName, PackageManager.GET_SIGNATURES).signatures ?: emptyArray()
+        }
+        val certBytes = signatures.firstOrNull()?.toByteArray() ?: return "" to ""
+        fun digest(algorithm: String): String =
+            MessageDigest.getInstance(algorithm).digest(certBytes).joinToString(":") { "%02X".format(it) }
+        digest("SHA-1") to digest("SHA-256")
+    } catch (_: Exception) {
+        "" to ""
+    }
+}
+
 
 fun FirebaseAuth.authStateFlow(): Flow<FirebaseUser?> = callbackFlow {
     val listener = FirebaseAuth.AuthStateListener { auth ->
@@ -242,10 +269,11 @@ class AuthManager {
         if (webFallback.isSuccess) return webFallback
 
         val fallbackErr = webFallback.exceptionOrNull()?.localizedMessage.orEmpty()
+        val (sha1, sha256) = apkSigningFingerprints(activity)
         return Result.failure(
             IllegalStateException(
-                if (fallbackErr.contains("INVALID_CERT_HASH", ignoreCase = true) || fallbackErr.isBlank()) {
-                    "Google Sign-In needs SHA-1 8E:18:75:8C:E3:ED:AA:8A:00:CB:DF:D5:E6:D3:4E:57:8C:7C:E6:D1 added to Firebase Console -> Project Settings -> CelSuite.HenryJayz.Cellium."
+                if (fallbackErr.contains("INVALID_CERT_HASH", ignoreCase = true) || fallbackErr.contains("DEVELOPER_ERROR", ignoreCase = true) || fallbackErr.isBlank()) {
+                    "Google Sign-In needs this APK fingerprint in Firebase project gen-lang-client-0800491668 -> Project Settings -> Android app CelSuite.HenryJayz.Cellium. SHA-1: $sha1 (SHA-256: $sha256). Your synced chats are safe in Firestore under your Google account."
                 } else {
                     "Google Sign-In failed: $fallbackErr"
                 }

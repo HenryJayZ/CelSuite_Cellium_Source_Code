@@ -38,6 +38,7 @@ import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
@@ -117,7 +118,11 @@ fun KolabScreen(modifier: Modifier = Modifier) {
     ) {
         KolabHeader(state)
         if (!state.configured) {
-            SetupCard(onOpenCredentials = { showCredentials = true })
+            SetupCard(
+                busy = state.busy && state.stage == "signin",
+                onSignIn = { controller.signInWithKaggle(context) },
+                onOpenPaste = { showCredentials = true },
+            )
         } else {
             AccountCard(
                 state = state,
@@ -127,7 +132,6 @@ fun KolabScreen(modifier: Modifier = Modifier) {
             BoxCard(
                 state = state,
                 controller = controller,
-                onOpenCredentials = { showCredentials = true },
                 onOpenProviders = { showProviders = true },
             )
             if (state.bridgeUrl.isNotBlank()) {
@@ -199,7 +203,11 @@ private fun KolabHeader(state: KolabUiState) {
 }
 
 @Composable
-private fun SetupCard(onOpenCredentials: () -> Unit) {
+private fun SetupCard(
+    busy: Boolean,
+    onSignIn: () -> Unit,
+    onOpenPaste: () -> Unit,
+) {
     GlassCard(highlighted = true) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(
@@ -213,9 +221,9 @@ private fun SetupCard(onOpenCredentials: () -> Unit) {
             }
             Spacer(Modifier.width(12.dp))
             Column {
-                Text("Link your Kaggle box", style = MaterialTheme.typography.titleMedium, color = CelTextPrimary)
+                Text("Sign in with Kaggle", style = MaterialTheme.typography.titleMedium, color = CelTextPrimary)
                 Text(
-                    "Paste the KCT credentials JSON once. Kolab keeps the refresh token in Android Keystore.",
+                    "One tap opens Kaggle in your browser. No JSON file needed. Kolab keeps your encrypted refresh token in Android Keystore.",
                     style = MaterialTheme.typography.bodySmall,
                     color = CelTextMuted,
                 )
@@ -223,11 +231,25 @@ private fun SetupCard(onOpenCredentials: () -> Unit) {
         }
         Spacer(Modifier.height(14.dp))
         Button(
-            onClick = onOpenCredentials,
+            onClick = onSignIn,
+            enabled = !busy,
             modifier = Modifier.fillMaxWidth().testTag("kolab_link_account"),
             colors = ButtonDefaults.buttonColors(containerColor = CelViolet, contentColor = Color.White),
         ) {
-            Text("Paste Kaggle credentials")
+            if (busy) {
+                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = Color.White)
+                Spacer(Modifier.width(8.dp))
+                Text("Waiting for Kaggle…")
+            } else {
+                Text("Sign in with Kaggle")
+            }
+        }
+        Spacer(Modifier.height(6.dp))
+        TextButton(
+            onClick = onOpenPaste,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Text("Paste credentials JSON instead", color = CelLavender)
         }
     }
 }
@@ -269,7 +291,6 @@ private fun AccountCard(
 private fun BoxCard(
     state: KolabUiState,
     controller: KolabController,
-    onOpenCredentials: () -> Unit,
     onOpenProviders: () -> Unit,
 ) {
     var slug by remember(state.notebookSlug) { mutableStateOf(state.notebookSlug) }
@@ -290,9 +311,6 @@ private fun BoxCard(
                     if (state.providersReady) "Providers ✓" else "Providers",
                     color = if (state.providersReady) CelEmeraldThought else CelLavender,
                 )
-            }
-            TextButton(onClick = onOpenCredentials) {
-                Text("Credentials", color = CelLavender)
             }
         }
         Spacer(Modifier.height(8.dp))

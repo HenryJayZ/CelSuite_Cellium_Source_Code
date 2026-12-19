@@ -2,6 +2,20 @@
 
 All notable changes to **CelSuite - Cellium** will be documented in this file.
 
+## [v2612.19.1] - 2026-12-19 - Polish, reliability and smarter defaults
+
+### Android and PC
+- **Default Cel is now Female** in onboarding, with animated expression cycling in the setup preview. Settings > System now has a **Redo Setup Screen** shortcut.
+- **Automatic memories:** the AI can decide when to save a short plain-text fact about the user with `[SAVE_MEMORY]...[/SAVE_MEMORY]`; tags stay hidden and saved notes appear in Memories.
+- **Illume render queue:** the Illume action button is now **Queue**. Add as many prompts as you like while images render one after another in the background.
+- **Smarter provider model picking:** live model lists are pinged and the fastest working model is chosen automatically, fixing stale Pollinations aliases.
+- **Cleaner provider browser:** compact provider rows, collapsible active-model picker, starred strip, and a **Get API Key** button for keyed providers.
+- **More providers:** added SandBase, ChatAnywhere, Amazon Nova, Sarvam AI, Z.AI, Kilo Gateway and OVHcloud AI Endpoints for 255 total providers.
+- **Kaggle sign-in:** Kolab and Illume Kaggle GPU can sign in with a Kaggle account through the browser OAuth flow, no JSON paste required; legacy kaggle.json import remains available.
+- **Live Mode:** Auto mode requests microphone permission immediately on first open. A physics-driven reactive aurora smoke layer now sways, pulses and vibrates with voice volume and pitch.
+- **PC KCT notifications:** clicking KCT inline toasts now smoothly fades and slides them away.
+- **Google Sign-In diagnostics:** the app reports its exact APK SHA-1/SHA-256 and Firebase project ID, with Copy SHA-1 and Firebase console shortcuts in Cloud Sync settings.
+
 ## [v2612.19.0] - 2026-12-19 - Android parity + embedded Kolab/KCT
 
 ### PC parity with Android v2612.15.1+

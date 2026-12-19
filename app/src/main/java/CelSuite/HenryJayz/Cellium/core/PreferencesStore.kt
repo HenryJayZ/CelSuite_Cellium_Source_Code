@@ -62,8 +62,8 @@ data class CelliumPreferences(
     val onboardingCompleted: Boolean = false,
     val personasSeeded: Boolean = false,
 
-    // Defaults (Pollinations keyless free provider by default so instant testing works; Chibi Cel default)
-    val avatarGender: String = "Chibi",
+    // Defaults (Pollinations keyless free provider by default so instant testing works; Female Cel default)
+    val avatarGender: String = "Female",
     val defaultPersonaId: String = "default",
     val activeProviderId: String = "preset_pollinations_free",
     val settingsAdvancedMode: Boolean = false,
@@ -226,6 +226,7 @@ class PreferencesStore(context: Context) {
         val ONBOARDING_COMPLETED = booleanPreferencesKey("onboarding_completed")
         val PERSONAS_SEEDED = booleanPreferencesKey("personas_seeded")
         val AVATAR_GENDER = stringPreferencesKey("avatar_gender")
+        val AVATAR_GENDER_MIGRATED = booleanPreferencesKey("avatar_gender_female_v2")
         val DEFAULT_PERSONA = stringPreferencesKey("default_persona")
         val ACTIVE_PROVIDER_ID = stringPreferencesKey("active_provider_id")
         val MAIN_THEME_MODE = stringPreferencesKey("main_theme_mode")
@@ -376,12 +377,19 @@ class PreferencesStore(context: Context) {
             rawImagineModel.isNullOrBlank() -> "Auto (Fastest)"
             else -> rawImagineModel
         }
+        val rawAvatarGender = p[Keys.AVATAR_GENDER]
+        val avatarMigrated = p[Keys.AVATAR_GENDER_MIGRATED] ?: false
+        val effectiveAvatarGender = when {
+            rawAvatarGender.isNullOrBlank() -> "Female"
+            rawAvatarGender == "Chibi" && !avatarMigrated -> "Female"
+            else -> rawAvatarGender
+        }
         CelliumPreferences(
             termsAccepted = p[Keys.TERMS_ACCEPTED] ?: false,
             guestMode = p[Keys.GUEST_MODE] ?: true,
             onboardingCompleted = p[Keys.ONBOARDING_COMPLETED] ?: false,
             personasSeeded = p[Keys.PERSONAS_SEEDED] ?: false,
-            avatarGender = p[Keys.AVATAR_GENDER] ?: "Chibi",
+            avatarGender = effectiveAvatarGender,
             defaultPersonaId = p[Keys.DEFAULT_PERSONA] ?: "default",
             activeProviderId = p[Keys.ACTIVE_PROVIDER_ID] ?: "preset_pollinations_free",
             settingsAdvancedMode = p[Keys.SETTINGS_ADVANCED_MODE] ?: false,
@@ -558,7 +566,18 @@ class PreferencesStore(context: Context) {
     suspend fun updateAvatarGender(gender: String) {
         dataStore.edit {
             it[Keys.AVATAR_GENDER] = gender
+            it[Keys.AVATAR_GENDER_MIGRATED] = true
             it[Keys.PREFS_UPDATED_AT_MS] = System.currentTimeMillis()
+        }
+    }
+    suspend fun restartSetupWizard() {
+        bootCache.edit()
+            .putBoolean("terms_accepted", true)
+            .putBoolean("onboarding_completed", false)
+            .apply()
+        dataStore.edit {
+            it[Keys.TERMS_ACCEPTED] = true
+            it[Keys.ONBOARDING_COMPLETED] = false
         }
     }
     suspend fun updateDefaultPersona(id: String) {

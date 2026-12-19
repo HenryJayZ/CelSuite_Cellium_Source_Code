@@ -4,6 +4,7 @@ Bundles all 380 Avatar JSONs, vector SVG/PNG icons, and studio sounds.
 """
 
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -22,7 +23,7 @@ APP_NAME = "Cellium"
 EXCLUDE_MODULES = [
     "tkinter", "unittest", "pydoc", "doctest", "email", "xmlrpc",
     "distutils", "setuptools", "pip", "pkg_resources", "curses", "idlelib",
-    "turtledemo", "sqlite3",
+    "turtledemo",
     "PySide6.QtNetwork", "PySide6.QtSql", "PySide6.QtQml", "PySide6.QtQuick",
     "PySide6.QtOpenGL", "PySide6.QtTest", "PySide6.QtXml",
 ]
@@ -41,8 +42,6 @@ def build(target="onefile"):
         f"--output-filename={APP_NAME}{'_onefile' if target == 'onefile' else ''}",
         "--assume-yes-for-downloads",
         "--remove-output",
-        "--clang",
-        "--lto=yes",
         "--python-flag=-OO",
         "--prefer-source-code",
         "--deployment",
@@ -51,6 +50,9 @@ def build(target="onefile"):
         "--include-package=celstudio",
         "--include-package=kcolab",
     ]
+
+    if shutil.which("clang"):
+        cmd.extend(["--clang", "--lto=yes"])
 
     data_dirs = [
         (PROJECT_DIR / "cellium" / "assets", "cellium/assets"),

@@ -383,6 +383,24 @@ class Task(QRunnable):
             pass
 
 
+class _ClickableToastLabel(QLabel):
+    """KCT's inline notification: clicking fades and slides it away smoothly."""
+
+    clicked = Signal()
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setToolTip("Click to dismiss")
+
+    def mousePressEvent(self, event):  # noqa: N802
+        if event is not None and event.button() == Qt.MouseButton.LeftButton:
+            self.clicked.emit()
+            event.accept()
+            return
+        super().mousePressEvent(event)
+
+
 class MainWindow(QMainWindow):
     def __init__(self, smoke: bool = False) -> None:
         super().__init__()
@@ -588,7 +606,7 @@ class MainWindow(QMainWindow):
         self.focus_drop.paste_requested.connect(self._paste_clipboard)
         self.focus_drop.hide()
 
-        self.toast = QLabel(self.wall)
+        self.toast = _ClickableToastLabel(self.wall)
         self.toast.setObjectName("toast")
         self.toast.setWordWrap(True)
         self.toast.setMaximumWidth(720)
@@ -597,9 +615,11 @@ class MainWindow(QMainWindow):
         self._toast_effect.setOpacity(0.0)
         self.toast.setGraphicsEffect(self._toast_effect)
         self._toast_anim: QPropertyAnimation | None = None
+        self._toast_move_anim: QPropertyAnimation | None = None
         self._toast_timer = QTimer(self)
         self._toast_timer.setSingleShot(True)
         self._toast_timer.timeout.connect(self._hide_toast)
+        self.toast.clicked.connect(self._dismiss_toast_clicked)
         self._build_focus_helpers()
 
     # ------------------------------------------------------ floating focus UI
@@ -4265,11 +4285,18 @@ class MainWindow(QMainWindow):
     def _toast(self, text: str, tone: str = "ok") -> None:
         if not hasattr(self, "toast"):
             return
+        for anim in (getattr(self, "_toast_anim", None), getattr(self, "_toast_move_anim", None)):
+            try:
+                if anim is not None:
+                    anim.stop()
+            except Exception:
+                pass
         self.toast.setText(text)
         self.toast.setProperty("tone", tone)
         repolish(self.toast)
         self.toast.adjustSize()
         self._place_toast()
+        self._toast_effect.setOpacity(0.0)
         self.toast.show()
         self.toast.raise_()
         self._fade_toast(0.0, 1.0, 180)
@@ -4277,7 +4304,32 @@ class MainWindow(QMainWindow):
 
     def _hide_toast(self) -> None:
         if hasattr(self, "toast") and self.toast.isVisible():
-            self._fade_toast(self._toast_effect.opacity(), 0.0, 260, hide=True)
+            self._animate_toast_out(260)
+
+    def _dismiss_toast_clicked(self) -> None:
+        """Click = immediate but animated fade + gentle downward slide."""
+        if not hasattr(self, "toast"):
+            return
+        self._toast_timer.stop()
+        if self.toast.isVisible():
+            self._animate_toast_out(220)
+
+    def _animate_toast_out(self, duration: int = 260) -> None:
+        if not hasattr(self, "toast") or not self.toast.isVisible():
+            return
+        try:
+            start_pos = self.toast.pos()
+            end_pos = QPoint(start_pos.x(), start_pos.y() + 26)
+            move = QPropertyAnimation(self.toast, b"pos", self)
+            move.setDuration(duration)
+            move.setStartValue(start_pos)
+            move.setEndValue(end_pos)
+            move.setEasingCurve(QEasingCurve.Type.InCubic)
+            self._toast_move_anim = move
+            move.start()
+        except Exception:
+            pass
+        self._fade_toast(self._toast_effect.opacity(), 0.0, duration, hide=True)
 
     def _fade_toast(self, start: float, end: float, duration: int, hide: bool = False) -> None:
         animation = QPropertyAnimation(self._toast_effect, b"opacity", self)
@@ -4286,7 +4338,13 @@ class MainWindow(QMainWindow):
         animation.setEndValue(end)
         animation.setEasingCurve(QEasingCurve.OutCubic)
         if hide:
-            animation.finished.connect(self.toast.hide)
+            def _finish():
+                try:
+                    self.toast.hide()
+                    self._place_toast()
+                except Exception:
+                    pass
+            animation.finished.connect(_finish)
         self._toast_anim = animation
         animation.start()
 

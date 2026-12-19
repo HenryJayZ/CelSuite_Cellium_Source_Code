@@ -1,5 +1,6 @@
 package CelSuite.HenryJayz.Cellium.ui.settings
 
+import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -68,6 +69,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
@@ -375,6 +377,7 @@ fun ProviderEditDialog(
     onToggleStarModel: ((String, String, String) -> Unit)? = null,
 ) {
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
     val visuals = LocalCelliumVisuals.current
     var baseUrl by remember(provider.id) { mutableStateOf(provider.baseUrl) }
     var apiKey by remember(provider.id) { mutableStateOf(provider.apiKey) }
@@ -421,6 +424,27 @@ fun ProviderEditDialog(
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth().testTag("edit_provider_key"),
                     )
+                    if (provider.requiresKey) {
+                        val keyUrl = ProviderCatalog.apiKeyUrl(provider.id, provider.name)
+                        if (keyUrl.isNotBlank()) {
+                            OutlinedButton(
+                                onClick = {
+                                    runCatching {
+                                        context.startActivity(
+                                            Intent(Intent.ACTION_VIEW, Uri.parse(keyUrl))
+                                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                        )
+                                    }
+                                },
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.fillMaxWidth().testTag("edit_provider_get_key"),
+                            ) {
+                                Icon(Icons.Rounded.Key, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Get API Key from ${provider.name}", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                    }
 
                     // Multi-API-Key Auto-Rotation Pool (60s cooldown on 429)
                     Text(

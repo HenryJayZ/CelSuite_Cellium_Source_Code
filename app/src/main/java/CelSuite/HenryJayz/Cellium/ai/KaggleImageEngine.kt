@@ -11,6 +11,7 @@ import android.util.Base64
 import CelSuite.HenryJayz.Cellium.core.CelliumPreferences
 import CelSuite.HenryJayz.Cellium.core.DevLogBuffer
 import CelSuite.HenryJayz.Cellium.core.SecureKaggleStore
+import CelSuite.HenryJayz.Cellium.kolab.KolabKaggleClient
 import CelSuite.HenryJayz.Cellium.data.local.ProviderProfileEntity
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -68,6 +69,15 @@ class KaggleImageEngine(
     private val secureStore: SecureKaggleStore,
 ) {
     private val appContext = context.applicationContext
+    private val oauthClient = KolabKaggleClient()
+    private data class ResolvedAuth(
+        val username: String,
+        val header: String,
+        val isOAuth: Boolean,
+        val legacyKey: String = "",
+    )
+    private val rpcBase = "https://api.kaggle.com/v1"
+    private val kernelsRpc = "kernels.KernelsApiService"
     private val json = Json { ignoreUnknownKeys = true; isLenient = true; encodeDefaults = true }
     private val jsonMedia = "application/json; charset=utf-8".toMediaType()
     private val renderSlugMutex = Mutex()
@@ -351,9 +361,59 @@ class KaggleImageEngine(
         return u to k
     }
 
+    fun hasOAuthSignIn(): Boolean = secureStore.hasOAuth()
+
+    fun oauthUsername(): String = secureStore.getOAuthUsername()
+
     fun isConfigured(prefs: CelliumPreferences): Boolean {
+        if (secureStore.hasOAuth()) return true
         val (u, k) = getCredentials(prefs)
         return u.isNotBlank() && k.isNotBlank()
+    }
+
+    fun saveOAuthTokens(username: String, refreshToken: String, accessToken: String, expiresInSeconds: Long) {
+        val expiresAt = System.currentTimeMillis() + expiresInSeconds.coerceAtLeast(600L) * 1000L
+        secureStore.saveOAuth(username, refreshToken, accessToken, expiresAt)
+    }
+
+    private suspend fun resolveAuth(prefs: CelliumPreferences): ResolvedAuth? {
+        val secrets = secureStore.load()
+        if (secrets.oauthRefreshToken.isNotBlank()) {
+            var access = secrets.oauthAccessToken
+            val expiresAt = secrets.oauthAccessExpiresAtMs
+            if (access.isBlank() || expiresAt <= System.currentTimeMillis() + 600_000L) {
+                access = oauthClient.mintAccessToken(secrets.oauthRefreshToken)
+                val newExpiry = System.currentTimeMillis() + 11L * 60L * 60L * 1000L
+                secureStore.updateOAuthAccess(access, newExpiry)
+            }
+            return ResolvedAuth(
+                username = secrets.oauthUsername.ifBlank { secrets.username }.ifBlank { "kaggle" },
+                header = "Bearer $access",
+                isOAuth = true,
+            )
+        }
+        val (u, k) = getCredentials(prefs)
+        if (u.isBlank() || k.isBlank()) return null
+        return ResolvedAuth(u, basicAuthHeader(u, k), false, k)
+    }
+
+    suspend fun validateConnection(prefs: CelliumPreferences): Pair<Boolean, String> = withContext(Dispatchers.IO) {
+        val auth = try {
+            resolveAuth(prefs)
+        } catch (e: Exception) {
+            return@withContext false to "❌ Kaggle sign-in failed: ${e.localizedMessage}"
+        } ?: return@withContext false to "❌ Sign in with Kaggle or import kaggle.json first."
+        if (!auth.isOAuth) {
+            return@withContext validateCredentials(auth.username, auth.legacyKey)
+        }
+        val token = auth.header.removePrefix("Bearer ").trim()
+        runCatching {
+            val quota = oauthClient.quota(token)
+            val gpu = if (quota.gpuTotalHours != null) "GPU ${String.format("%.1f", (quota.gpuTotalHours - (quota.gpuUsedHours ?: 0.0)).coerceAtLeast(0.0))}h left" else "GPU quota ready"
+            true to "✅ Connected as @${auth.username} (Kaggle sign-in) · $gpu"
+        }.getOrElse { err ->
+            false to "❌ Kaggle account check failed: ${err.localizedMessage}"
+        }
     }
 
     fun saveCredentialsFromJson(rawJson: String): Result<Pair<String, String>> = runCatching {
@@ -530,20 +590,21 @@ class KaggleImageEngine(
         presetOverride: String? = null,
         onProgress: (KaggleProgress) -> Unit = {},
     ): Result<KaggleGenerationResult> = withContext(Dispatchers.IO) {
-        val (username, apiKey) = getCredentials(prefs)
-        if (username.isBlank() || apiKey.isBlank()) {
+        val resolved = resolveAuth(prefs)
+        if (resolved == null) {
             return@withContext Result.failure(
-                IllegalStateException("Kaggle credentials missing. Import kaggle.json in Settings or Illume Studio.")
+                IllegalStateException("Kaggle sign-in missing. Tap Sign in with Kaggle in Illume Studio.")
             )
         }
-        val auth = basicAuthHeader(username, apiKey)
+        val username = resolved.username
+        val auth = resolved.header
         var modelCfg = buildModelConfig(prefs, presetOverride)
 
         renderSlugMutex.withLock {
             runCatching {
                 val tStart = System.currentTimeMillis()
                 // Re-probe Phase-5 cloud cache dynamically (cheap JSON GET) so "Cache now" works immediately
-                if (modelCfg.mode == "civitai" && modelCfg.presetLabel.isNotBlank() && modelCfg.presetLabel != PRESET_CUSTOM) {
+                if (!resolved.isOAuth && modelCfg.mode == "civitai" && modelCfg.presetLabel.isNotBlank() && modelCfg.presetLabel != PRESET_CUSTOM) {
                     val expectedSlug = presetSlug(modelCfg.presetLabel)
                     val probe = checkCacheStatusSync(username, auth, expectedSlug)
                     modelCfg = modelCfg.copy(datasetSlug = if (probe.healthy) probe.slug else "")
@@ -686,11 +747,11 @@ class KaggleImageEngine(
     // ── Phase 5: Server-Side Cloud Model Cache (CPU-Only, 0 GPU Quota, 0 Model Bytes on Phone) ──
 
     suspend fun refreshCacheMap(prefs: CelliumPreferences): Result<Map<String, CacheEntry>> = withContext(Dispatchers.IO) {
-        val (u, k) = getCredentials(prefs)
-        if (u.isBlank() || k.isBlank()) {
-            return@withContext Result.failure(IllegalStateException("Kaggle credentials required."))
-        }
-        val auth = basicAuthHeader(u, k)
+        val resolved = resolveAuth(prefs)
+            ?: return@withContext Result.failure(IllegalStateException("Kaggle sign-in required."))
+        if (resolved.isOAuth) return@withContext Result.success(emptyMap())
+        val u = resolved.username
+        val auth = resolved.header
         runCatching {
             val civitaiPresets = MODEL_PRESETS.filter { it.mode == "civitai" }
             val pairs = coroutineScope {
@@ -712,11 +773,13 @@ class KaggleImageEngine(
         runCatching { json.decodeFromString<Map<String, CacheEntry>>(raw) }.getOrDefault(emptyMap())
 
     suspend fun deleteCacheDataset(prefs: CelliumPreferences, slug: String): Result<Unit> = withContext(Dispatchers.IO) {
-        val (u, k) = getCredentials(prefs)
-        if (u.isBlank() || k.isBlank()) {
-            return@withContext Result.failure(IllegalStateException("Kaggle credentials required."))
+        val resolved = resolveAuth(prefs)
+            ?: return@withContext Result.failure(IllegalStateException("Kaggle sign-in required."))
+        if (resolved.isOAuth) {
+            return@withContext Result.failure(IllegalStateException("Cloud model cache needs a legacy Kaggle API key. Direct renders work with Kaggle sign-in."))
         }
-        val auth = basicAuthHeader(u, k)
+        val u = resolved.username
+        val auth = resolved.header
         runCatching {
             deleteDatasetSync(u, auth, slug)
             Unit
@@ -728,15 +791,18 @@ class KaggleImageEngine(
         presetLabel: String,
         onStatus: (String) -> Unit = {},
     ): Result<CacheEntry> = withContext(Dispatchers.IO) {
-        val (u, k) = getCredentials(prefs)
-        if (u.isBlank() || k.isBlank()) {
-            return@withContext Result.failure(IllegalStateException("Kaggle credentials required."))
+        val resolved = resolveAuth(prefs)
+            ?: return@withContext Result.failure(IllegalStateException("Kaggle sign-in required."))
+        if (resolved.isOAuth) {
+            return@withContext Result.failure(IllegalStateException("Cloud model cache needs a legacy Kaggle API key. Direct renders work with Kaggle sign-in."))
         }
+        val u = resolved.username
+        val k = resolved.legacyKey
         val preset = findPreset(presetLabel)
         if (preset.mode != "civitai" || preset.civitaiUrl.isBlank()) {
             return@withContext Result.failure(IllegalArgumentException("Cloud model cache applies to Civitai presets."))
         }
-        val auth = basicAuthHeader(u, k)
+        val auth = resolved.header
         val dsSlug = presetSlug(preset.label)
         val civitaiTok = secureStore.getCivitaiToken()
 
@@ -806,6 +872,7 @@ class KaggleImageEngine(
     }
 
     private fun checkCacheStatusSync(username: String, auth: String, slug: String): CacheEntry {
+        if (auth.startsWith("Bearer ")) return CacheEntry(slug = slug, exists = false, healthy = false)
         return runCatching {
             val req = Request.Builder()
                 .url("$API_BASE/datasets/view/${URLEncoder.encode(username, "UTF-8")}/${URLEncoder.encode(slug, "UTF-8")}")
@@ -835,6 +902,7 @@ class KaggleImageEngine(
     }
 
     private fun deleteDatasetSync(username: String, auth: String, slug: String) {
+        if (auth.startsWith("Bearer ")) throw IllegalStateException("Cloud model cache needs a legacy Kaggle API key.")
         val url = "$API_BASE/dataset/${URLEncoder.encode(username, "UTF-8")}/${URLEncoder.encode(slug, "UTF-8")}/delete"
         val req = Request.Builder()
             .url(url)
@@ -888,6 +956,7 @@ class KaggleImageEngine(
         onRateLimit: (Int) -> Unit = {},
     ): String {
         val fullSlug = "$username/$requestedSlug"
+        val isOAuth = auth.startsWith("Bearer ")
         val payload = buildJsonObject {
             put("slug", fullSlug)
             put("newTitle", title)
@@ -895,7 +964,6 @@ class KaggleImageEngine(
             put("language", "python")
             put("kernelType", "script")
             put("isPrivate", true)
-            put("enableGpu", enableGpu)
             put("enableInternet", enableInternet)
             put("datasetDataSources", buildJsonArray { datasetSources.forEach { add(kotlinx.serialization.json.JsonPrimitive(it)) } })
             put("competitionDataSources", buildJsonArray {})
@@ -903,13 +971,20 @@ class KaggleImageEngine(
             put("modelDataSources", buildJsonArray {})
             put("categoryIds", buildJsonArray {})
             put("sessionTimeoutSeconds", sessionTimeoutSeconds)
+            if (isOAuth) {
+                put("kernelExecutionType", "SAVE_AND_RUN_ALL")
+                if (enableGpu) put("machineShape", "NvidiaTeslaT4")
+            } else {
+                put("enableGpu", enableGpu)
+            }
         }.toString()
+        val endpointUrl = if (isOAuth) "$rpcBase/$kernelsRpc/SaveKernel" else "$API_BASE/kernels/push"
 
         val backoffs = longArrayOf(1000L, 2000L, 4000L)
         var lastError: Throwable? = null
         for (attempt in 0..3) {
             val req = Request.Builder()
-                .url("$API_BASE/kernels/push")
+                .url(endpointUrl)
                 .header("Authorization", auth)
                 .header("User-Agent", USER_AGENT)
                 .post(payload.toRequestBody(jsonMedia))
@@ -922,8 +997,11 @@ class KaggleImageEngine(
                         throw IllegalStateException("Kaggle push HTTP ${resp.code}: ${body.take(240)}")
                     }
                     val obj = runCatching { json.parseToJsonElement(body).jsonObject }.getOrNull()
+                    val errMsg = obj?.get("error")?.jsonPrimitive?.contentOrNull.orEmpty()
+                    if (errMsg.isNotBlank()) throw IllegalStateException("Kaggle push error: ${errMsg.take(240)}")
                     val ref = obj?.get("ref")?.jsonPrimitive?.contentOrNull
                         ?: obj?.get("refNullable")?.jsonPrimitive?.contentOrNull
+                        ?: obj?.get("url")?.jsonPrimitive?.contentOrNull
                         ?: ""
                     if (ref.contains("/")) ref.substringAfterLast("/") else requestedSlug
                 }
@@ -948,8 +1026,9 @@ class KaggleImageEngine(
             put("userName", username)
             put("kernelSlug", kernelSlug)
         }.toString()
+        val isOAuth = auth.startsWith("Bearer ")
         val postReq = Request.Builder()
-            .url("$API_BASE/kernels/status")
+            .url(if (isOAuth) "$rpcBase/$kernelsRpc/GetKernelSessionStatus" else "$API_BASE/kernels/status")
             .header("Authorization", auth)
             .header("User-Agent", USER_AGENT)
             .post(payload.toRequestBody(jsonMedia))
@@ -957,7 +1036,7 @@ class KaggleImageEngine(
 
         val rawBody: String = runCatching {
             client.newCall(postReq).execute().use { resp ->
-                if (resp.code == 404 || resp.code == 405) {
+                if (!isOAuth && (resp.code == 404 || resp.code == 405)) {
                     val getUrl = "$API_BASE/kernels/status?userName=${URLEncoder.encode(username, "UTF-8")}&kernelSlug=${URLEncoder.encode(kernelSlug, "UTF-8")}"
                     val getReq = Request.Builder()
                         .url(getUrl)
@@ -973,14 +1052,17 @@ class KaggleImageEngine(
         }.getOrDefault("")
 
         val obj = runCatching { json.parseToJsonElement(rawBody).jsonObject }.getOrNull()
-        val raw = obj?.get("status")?.jsonPrimitive?.contentOrNull?.lowercase().orEmpty()
+        val raw = obj?.get("status")?.jsonPrimitive?.contentOrNull?.lowercase()
+            ?.removePrefix("kernel_worker_status_")
+            ?.replace("_", "")
+            .orEmpty()
         val fail = obj?.get("failureMessage")?.jsonPrimitive?.contentOrNull.orEmpty()
-        val normalized = when (raw) {
-            "queued", "new_script" -> "queued"
-            "running" -> "running"
-            "complete" -> "complete"
-            "error" -> "error"
-            "cancel_requested", "cancel_acknowledged", "cancelrequested", "cancelacknowledged" -> "cancelled"
+        val normalized = when {
+            raw.contains("queued") || raw == "newscript" || raw == "new" -> "queued"
+            raw.contains("running") || raw.contains("started") || raw.contains("starting") -> "running"
+            raw.contains("complete") || raw.contains("success") -> "complete"
+            raw.contains("error") || raw.contains("fail") -> "error"
+            raw.contains("cancel") -> "cancelled"
             else -> "unknown"
         }
         return KernelStatus(rawStatus = raw.ifBlank { "unknown" }, normalized = normalized, failureMessage = fail)
@@ -993,15 +1075,16 @@ class KaggleImageEngine(
             put("pageSize", 100)
             if (!pageToken.isNullOrBlank()) put("pageToken", pageToken)
         }.toString()
+        val isOAuth = auth.startsWith("Bearer ")
         val postReq = Request.Builder()
-            .url("$API_BASE/kernels/output")
+            .url(if (isOAuth) "$rpcBase/$kernelsRpc/ListKernelSessionOutput" else "$API_BASE/kernels/output")
             .header("Authorization", auth)
             .header("User-Agent", USER_AGENT)
             .post(payload.toRequestBody(jsonMedia))
             .build()
         return runCatching {
             client.newCall(postReq).execute().use { resp ->
-                if (resp.code == 404 || resp.code == 405) {
+                if (!isOAuth && (resp.code == 404 || resp.code == 405)) {
                     val q = buildString {
                         append("$API_BASE/kernels/output?userName=${URLEncoder.encode(username, "UTF-8")}&kernelSlug=${URLEncoder.encode(kernelSlug, "UTF-8")}&pageSize=100")
                         if (!pageToken.isNullOrBlank()) append("&pageToken=${URLEncoder.encode(pageToken, "UTF-8")}")

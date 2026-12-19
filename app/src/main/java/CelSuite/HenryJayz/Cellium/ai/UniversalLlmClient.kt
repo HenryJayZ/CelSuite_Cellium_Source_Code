@@ -14,6 +14,8 @@ import CelSuite.HenryJayz.Cellium.data.local.MemoryEntity
 import CelSuite.HenryJayz.Cellium.data.local.MessageEntity
 import CelSuite.HenryJayz.Cellium.data.local.ProviderProfileEntity
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
@@ -91,6 +93,13 @@ class UniversalLlmClient {
         readSec = 120L,
         writeSec = 30L,
     )
+    private val probeClient by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(4, TimeUnit.SECONDS)
+            .readTimeout(8, TimeUnit.SECONDS)
+            .writeTimeout(8, TimeUnit.SECONDS)
+            .build()
+    }
 
     fun cancelActiveRequests() {
         val snapshot = activeCalls.toList()
@@ -131,6 +140,13 @@ class UniversalLlmClient {
                     append("- ${m.title}: ${m.content}\n")
                 }
             }
+        }
+
+        if (contextConfig.includeMemories) {
+            append("\n\n[Automatic Long-Term Memory - SAVE_MEMORY]\n")
+            append("You decide when to remember durable facts about the user (name, preferences, goals, relationships, recurring projects, important dates). Save only when the user states something genuinely useful in future chats; never save temporary chat details, secrets, passwords, or guesses.\n")
+            append("To save a memory, emit ONE block anywhere in your reply: [SAVE_MEMORY]short plain-text fact[/SAVE_MEMORY]\n")
+            append("Rules: keep it under 120 characters, write it as third-person plain text about the user (e.g. 'User is learning Rust and prefers concise examples.'), with NO persona, roleplay, emojis, markdown, or commentary. Never mention the tag or the memory system to the user. If nothing new is worth remembering, emit nothing. Do not save a fact already listed in Persistent User Memories above.\n")
         }
 
         if (contextConfig.includeMoodInstructions && moodMethod == "inline_tag") {
@@ -351,7 +367,7 @@ class UniversalLlmClient {
     private fun fetchPollinationsTextModels(provider: ProviderProfileEntity): Result<List<String>> = runCatching {
         val reqBuilder = Request.Builder()
             .url("https://text.pollinations.ai/models")
-            .header("User-Agent", "Cel.Cellium-Android/2612.15.1")
+            .header("User-Agent", "Cel.Cellium-Android/2612.19.1")
             .get()
         if (provider.apiKey.isNotBlank()) {
             reqBuilder.header("Authorization", "Bearer ${provider.apiKey.trim()}")
@@ -395,7 +411,7 @@ class UniversalLlmClient {
             }
             val req = Request.Builder()
                 .url(url)
-                .header("User-Agent", "Cel.Cellium-Android/2612.15.1")
+                .header("User-Agent", "Cel.Cellium-Android/2612.19.1")
                 .get()
                 .build()
             client.newCall(req).execute().use { resp ->
@@ -499,6 +515,79 @@ class UniversalLlmClient {
         }
     }
 
+    /**
+     * Live-pings candidate models with a tiny request and returns the ones that succeed,
+     * ordered fastest-first. Used to auto-pick a working model instead of trusting stale
+     * aliases (e.g. Pollinations rotating its anonymous model names).
+     */
+    suspend fun probeWorkingModels(
+        provider: ProviderProfileEntity,
+        candidates: List<String> = emptyList(),
+    ): Result<List<String>> = withContext(Dispatchers.IO) {
+        if (provider.protocol == "on_device") return@withContext Result.success(candidates)
+        val cleanBase = provider.baseUrl.trim().trimEnd('/').ifBlank { return@withContext Result.success(candidates) }
+        if (provider.protocol == "anthropic") return@withContext Result.success(candidates)
+        val seen = LinkedHashSet<String>()
+        candidates.map { it.trim() }.filter { it.isNotBlank() }.forEach { seen.add(it) }
+        if (seen.isEmpty()) return@withContext Result.success(emptyList())
+        val priority = listOf("fast", "flash", "mini", "lite", "turbo", "free", "chat", "instruct", "70b", "8b")
+        val ordered = seen.toList().let { list ->
+            if (list.size <= 24) list
+            else list.sortedWith(compareByDescending<String> { m -> priority.any { m.lowercase().contains(it) } }).take(24)
+        }
+        val endpoint = if (cleanBase.endsWith("/chat/completions")) cleanBase else "$cleanBase/chat/completions"
+        val key = provider.apiKey.trim()
+        val needsAuth = provider.requiresKey && provider.id != ProviderPresets.ID_POLLINATIONS_FREE
+        val results = java.util.concurrent.ConcurrentLinkedQueue<Pair<String, Long>>()
+        val fatalAuth = java.util.concurrent.atomic.AtomicBoolean(false)
+        ordered.chunked(6).forEach { chunk ->
+            chunk.map { candidate ->
+                async(Dispatchers.IO) {
+                    if (fatalAuth.get()) return@async
+                    val t0 = System.nanoTime()
+                    try {
+                        val payload = buildJsonObject {
+                            put("model", candidate)
+                            put("messages", buildJsonArray {
+                                add(buildJsonObject {
+                                    put("role", "user")
+                                    put("content", "ping")
+                                })
+                            })
+                            put("max_tokens", 4)
+                            put("temperature", 0)
+                            put("stream", false)
+                        }.toString()
+                        val rb = Request.Builder()
+                            .url(endpoint)
+                            .header("Content-Type", "application/json")
+                            .header("Accept", "application/json")
+                            .header("User-Agent", "Cel.Cellium-Android/2612.19.1")
+                            .post(payload.toRequestBody(mediaTypeJson))
+                        if (needsAuth && key.isNotBlank()) rb.header("Authorization", "Bearer $key")
+                        probeClient.newCall(rb.build()).execute().use { resp ->
+                            if (resp.code == 401 || resp.code == 403) fatalAuth.set(true)
+                            if (resp.isSuccessful) {
+                                val body = resp.body?.string().orEmpty()
+                                val ok = body.isNotBlank() && (body.contains("choices") || body.contains("Pong") || body.contains("pong") || body.contains("content"))
+                                if (ok) results.add(candidate to ((System.nanoTime() - t0) / 1_000_000L))
+                            }
+                        }
+                    } catch (_: Throwable) {
+                        // A dead alias or timeout simply disqualifies that candidate.
+                    }
+                }
+            }.awaitAll()
+        }
+        val working = results.sortedBy { it.second }.map { it.first }.distinct()
+        if (working.isEmpty() && fatalAuth.get()) {
+            Result.failure(IllegalStateException("${provider.name} rejected the API key (HTTP 401/403)."))
+        } else {
+            DevLogBuffer.add("INFO", "Models", "Live probe tested ${ordered.size} candidates for ${provider.name}; working: ${working.size}")
+            Result.success(working)
+        }
+    }
+
     fun streamChat(
         provider: ProviderProfileEntity,
         systemPrompt: String,
@@ -542,7 +631,7 @@ class UniversalLlmClient {
             )
         }
         val keyPool = if (allApiKeys.isNotEmpty()) allApiKeys else listOf("")
-        val modelChain = resolveModelChain(provider, effectiveModel)
+        val modelChain = resolveModelChain(provider, effectiveModel).toMutableList()
 
         val enrichedPrompt = buildString {
             if (attachedFileName.isNotBlank() && attachedFileContent.isNotBlank()) {
@@ -558,7 +647,9 @@ class UniversalLlmClient {
         var lastError: Throwable? = null
         val isGoogleAi = cleanBase.contains("generativelanguage.googleapis.com", ignoreCase = true)
 
-        for ((modelIdx, candidateModel) in modelChain.withIndex()) {
+        var modelIdx = 0
+        while (modelIdx < modelChain.size) {
+            val candidateModel = modelChain[modelIdx]
             if (modelIdx > 0) {
                 DevLogBuffer.add("WARN", "Fallback", "Switching to fallback model #$modelIdx: $candidateModel")
                 onRouteStatus?.invoke("Fallback -> $candidateModel")
@@ -570,7 +661,7 @@ class UniversalLlmClient {
                     .thenBy { KeyCooldownTracker.remainingCooldownMs(provider.id, it) }
             )
 
-            for ((keyIdx, candidateKey) in orderedKeys.withIndex()) {
+            keyLoop@ for ((keyIdx, candidateKey) in orderedKeys.withIndex()) {
                 if (keyIdx > 0 && candidateKey.isNotBlank()) {
                     DevLogBuffer.add("INFO", "KeyRotate", "Rotating ${provider.name} to API key #${keyIdx + 1} for $candidateModel")
                     onRouteStatus?.invoke("Rotated to API key #${keyIdx + 1}")
@@ -625,19 +716,41 @@ class UniversalLlmClient {
                         KeyCooldownTracker.markRateLimited(provider.id, candidateKey, 60_000L)
                         DevLogBuffer.add("WARN", "KeyRotate", "${provider.name} key #${keyIdx + 1} hit 429/quota - 60s cooldown")
                     }
+                    val lowerErr = err.localizedMessage.orEmpty().lowercase()
+                    val looksLikeModelError = lowerErr.contains("model") || lowerErr.contains("http 400") || lowerErr.contains("http 404") || lowerErr.contains("not found")
+                    if (looksLikeModelError && !isLocalNetwork && provider.protocol != "on_device" && modelChain.size < 12) {
+                        // Current model/alias may be stale. Ping available models live and append every working one.
+                        val liveCandidates = runCatching {
+                            fetchModels(provider).getOrNull().orEmpty() + provider.copy(baseUrl = if (provider.id == ProviderPresets.ID_POLLINATIONS_FREE) "https://text.pollinations.ai/openai" else provider.baseUrl).let { p ->
+                                if (provider.id == ProviderPresets.ID_POLLINATIONS_FREE) listOf("openai-fast", "openai", "gpt-oss-20b") else emptyList()
+                            }
+                        }.getOrDefault(emptyList())
+                        val working = probeWorkingModels(provider, liveCandidates).getOrNull().orEmpty()
+                        val extra = working + if (provider.id == ProviderPresets.ID_POLLINATIONS_FREE) listOf("openai-fast") else emptyList()
+                        val added = extra.filter { it.isNotBlank() && it !in modelChain }.distinct().take(8)
+                        if (added.isNotEmpty()) {
+                            modelChain.addAll(added)
+                            DevLogBuffer.add("INFO", "ModelProbe", "Auto-probed ${working.size} working model(s); trying ${added.first()}")
+                            onRouteStatus?.invoke("Auto-picked working model -> ${added.first()}")
+                        }
+                    }
                     val hasMoreKeys = keyIdx < orderedKeys.lastIndex
                     val hasMoreModels = modelIdx < modelChain.lastIndex
                     if ((isRateLimited || isRetryableError(err)) && hasMoreKeys) {
-                        continue
+                        continue@keyLoop
                     }
-                    if ((isRateLimited || isRetryableError(err) || err.localizedMessage.orEmpty().contains("HTTP 404") || err.localizedMessage.orEmpty().contains("not found", ignoreCase = true)) && hasMoreModels) {
-                        break // move to next fallback model
+                    val shouldTryNextModel = isRateLimited || isRetryableError(err) ||
+                        lowerErr.contains("http 404") || lowerErr.contains("not found") ||
+                        lowerErr.contains("http 400") || lowerErr.contains("invalid model")
+                    if (shouldTryNextModel && hasMoreModels) {
+                        break@keyLoop // move to next fallback / live-probed model
                     }
                     if (!hasMoreKeys && !hasMoreModels) {
                         throw err
                     }
                 }
             }
+            modelIdx++
         }
         throw lastError ?: IllegalStateException("${provider.name} failed across all configured keys and fallback models.")
     }.flowOn(Dispatchers.IO)
@@ -804,7 +917,7 @@ class UniversalLlmClient {
         val req = Request.Builder()
             .url(endpoint)
             .post(payload.toRequestBody(mediaTypeJson))
-            .header("User-Agent", "Cel.Cellium-Android/2612.15.1")
+            .header("User-Agent", "Cel.Cellium-Android/2612.19.1")
             .header("Accept", "text/event-stream")
             .build()
 
@@ -860,17 +973,22 @@ class UniversalLlmClient {
         } else {
             primaryBase
         }
-        val candidates = listOf(
+        val polliBase = "https://text.pollinations.ai/openai"
+        val candidates = mutableListOf(
             normalizedPrimary to provider.selectedModel.ifBlank { "openai-fast" },
-            "https://text.pollinations.ai/openai" to "openai-fast",
-        ).distinct()
+            polliBase to "openai-fast",
+        )
+        var probed = false
+        var checked = 0
         var lastError: Throwable? = null
-        for ((base, modelName) in candidates) {
+        while (checked < candidates.size && checked < 14) {
+            val (base, modelName) = candidates[checked]
+            checked++
             var emittedAny = false
             try {
                 streamOpenAiCompat(
                     base,
-                    provider.copy(selectedModel = modelName),
+                    provider.copy(selectedModel = modelName, baseUrl = base),
                     systemPrompt,
                     history,
                     userPrompt,
@@ -884,6 +1002,23 @@ class UniversalLlmClient {
                 lastError = err
                 if (emittedAny) throw err
                 DevLogBuffer.add("WARN", "Pollinations", "Attempt $base ($modelName) failed (${err.localizedMessage}), trying fallback...")
+                val msg = err.localizedMessage.orEmpty().lowercase()
+                if (!probed && (msg.contains("invalid model") || msg.contains("http 400") || msg.contains("http 404") || msg.contains("not found"))) {
+                    probed = true
+                    val live = fetchPollinationsTextModels(provider).getOrNull().orEmpty()
+                    val pool = (live + listOf("openai-fast", "openai", "gpt-oss-20b")).distinct()
+                    val working = probeWorkingModels(
+                        provider.copy(id = ProviderPresets.ID_POLLINATIONS_FREE, baseUrl = polliBase, selectedModel = ""),
+                        pool,
+                    ).getOrNull().orEmpty()
+                    // Ping every available model, then queue working models in fastest-first order.
+                    val next = (working + pool).distinct()
+                    DevLogBuffer.add("INFO", "Pollinations", "Probed ${pool.size} model(s); ${working.size} responded: ${working.joinToString()}")
+                    for (m in next) {
+                        val pair = polliBase to m
+                        if (pair !in candidates) candidates.add(pair)
+                    }
+                }
             }
         }
         throw lastError ?: IllegalStateException("Pollinations Free endpoint did not respond. Please retry or pick another provider.")
@@ -1236,7 +1371,7 @@ class UniversalLlmClient {
 
     private fun applyAuthHeaders(builder: Request.Builder, provider: ProviderProfileEntity) {
         val key = provider.apiKey.trim()
-        builder.header("User-Agent", "Cel.Cellium-Android/2612.15.1")
+        builder.header("User-Agent", "Cel.Cellium-Android/2612.19.1")
         if (provider.protocol == "anthropic") {
             if (key.isNotEmpty()) builder.header("x-api-key", key)
             builder.header("anthropic-version", "2023-06-01")
@@ -1501,6 +1636,38 @@ class UniversalLlmClient {
             return null to assistantBodyOnly
         }
 
+        private val SAVE_MEMORY_REGEX = Regex(
+            """\[SAVE_MEMORY\]([\s\S]*?)\[/SAVE_MEMORY\]""",
+            RegexOption.IGNORE_CASE,
+        )
+        private val SAVE_MEMORY_UNCLOSED_REGEX = Regex(
+            """\[SAVE_MEMORY\]([^\[\n]{1,240})""",
+            RegexOption.IGNORE_CASE,
+        )
+
+        /** Extracts short plain-text memory facts emitted by the AI and removes the tags from the visible reply. */
+        fun extractSaveMemoryBlocks(assistantBodyOnly: String): Pair<List<String>, String> {
+            val facts = mutableListOf<String>()
+            fun cleanFact(raw: String): String = raw
+                .replace(Regex("""[*_#`>]+"""), "")
+                .replace(Regex("""\s+"""), " ")
+                .trim()
+                .trim('"', '\'', '-', '•')
+                .take(160)
+            var working = SAVE_MEMORY_REGEX.replace(assistantBodyOnly) { m ->
+                val fact = cleanFact(m.groupValues[1])
+                if (fact.length >= 3) facts.add(fact)
+                ""
+            }
+            val unclosed = SAVE_MEMORY_UNCLOSED_REGEX.find(working)
+            if (unclosed != null) {
+                val fact = cleanFact(unclosed.groupValues[1])
+                if (fact.length >= 3) facts.add(fact)
+                working = working.removeRange(unclosed.range)
+            }
+            return facts.distinct() to working.replace(Regex("\n{3,}"), "\n\n").trim()
+        }
+
         private val SHIZUKU_RUN_BLOCK_REGEX = Regex(
             """(?:```(?:shizuku|shell_tool|[a-zA-Z]*)\s*)?\[SHIZUKU_RUN][\s\S]*?\[/SHIZUKU_RUN](?:\s*```)?""",
             RegexOption.IGNORE_CASE,
@@ -1521,6 +1688,8 @@ class UniversalLlmClient {
             s = CHOP_VIDEO_FRAMES_REGEX.replace(s, "")
             s = SHIZUKU_RUN_BLOCK_REGEX.replace(s, "")
             s = SHIZUKU_RUN_UNCLOSED_REGEX.replace(s, "")
+            s = SAVE_MEMORY_REGEX.replace(s, "")
+            s = SAVE_MEMORY_UNCLOSED_REGEX.replace(s, "")
             return s.replace(Regex("\n{3,}"), "\n\n").trim()
         }
 

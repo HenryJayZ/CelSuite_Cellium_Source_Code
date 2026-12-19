@@ -1445,6 +1445,19 @@ class ModelManagerWidget(QWidget):
         btn_save_key.clicked.connect(self.save_key)
         p_form.addWidget(btn_save_key, 1, 2)
 
+        self.btn_get_api_key = QPushButton("🔑 Get API Key")
+        self.btn_get_api_key.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_get_api_key.setToolTip("Open the provider's API key page in your browser.")
+        self.btn_get_api_key.setStyleSheet("""
+            QPushButton {
+                background: rgba(168, 85, 247, 0.24); color: #F3E8FF;
+                border: 1.5px solid #C084FC; border-radius: 8px; padding: 6px 12px; font-weight: bold; font-size: 11px;
+            }
+            QPushButton:hover { background: #9333EA; color: white; }
+        """)
+        self.btn_get_api_key.clicked.connect(self.open_api_key_page)
+        p_form.addWidget(self.btn_get_api_key, 1, 3)
+
         lbl_custom = QLabel("Custom Model:")
         lbl_custom.setStyleSheet("border: none; color: #E9D5FF; font-weight: bold; font-size: 11px;")
         self.edit_custom_model = QLineEdit()
@@ -1749,6 +1762,19 @@ class ModelManagerWidget(QWidget):
         self.refresh_model_rows()
         if self.chat_app:
             self.chat_app.show_toast(f"Saved key for {prov}! Models unlocked.", icon="🔑")
+
+    def open_api_key_page(self):
+        prov = self.combo_prov.currentText()
+        try:
+            from cellium.core.provider_catalog import api_key_url
+            from PySide6.QtGui import QDesktopServices
+            from PySide6.QtCore import QUrl
+            url = api_key_url(prov)
+            if url:
+                QDesktopServices.openUrl(QUrl(url))
+        except Exception as exc:
+            if self.chat_app:
+                self.chat_app.show_toast(f"Could not open API key page: {exc}", icon="⚠️")
 
     def browse_provider_catalog(self):
         try:

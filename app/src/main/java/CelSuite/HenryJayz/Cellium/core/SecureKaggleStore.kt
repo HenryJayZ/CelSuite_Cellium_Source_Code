@@ -15,6 +15,10 @@ data class SecureKaggleSecrets(
     val apiKey: String = "",
     val hfToken: String = "",
     val civitaiToken: String = "",
+    val oauthRefreshToken: String = "",
+    val oauthAccessToken: String = "",
+    val oauthAccessExpiresAtMs: Long = 0L,
+    val oauthUsername: String = "",
 ) {
     val hasCredentials: Boolean
         get() = username.isNotBlank() && apiKey.isNotBlank()
@@ -94,10 +98,51 @@ class SecureKaggleStore(context: Context) {
             apiKey = key,
             hfToken = hf,
             civitaiToken = civ,
+            oauthRefreshToken = decrypt(prefs.getString(K_OAUTH_REFRESH, null)),
+            oauthAccessToken = decrypt(prefs.getString(K_OAUTH_ACCESS, null)),
+            oauthAccessExpiresAtMs = prefs.getLong(K_OAUTH_EXPIRES, 0L),
+            oauthUsername = decrypt(prefs.getString(K_OAUTH_USER, null)),
         )
     }
 
     fun getUsername(): String = decrypt(prefs.getString(K_USER, null))
+
+    fun hasOAuth(): Boolean = decrypt(prefs.getString(K_OAUTH_REFRESH, null)).isNotBlank()
+
+    fun getOAuthRefreshToken(): String = decrypt(prefs.getString(K_OAUTH_REFRESH, null))
+
+    fun getOAuthAccessToken(): String = decrypt(prefs.getString(K_OAUTH_ACCESS, null))
+
+    fun getOAuthAccessExpiresAtMs(): Long = prefs.getLong(K_OAUTH_EXPIRES, 0L)
+
+    fun getOAuthUsername(): String = decrypt(prefs.getString(K_OAUTH_USER, null))
+
+    fun saveOAuth(username: String, refreshToken: String, accessToken: String = "", expiresAtMs: Long = 0L) {
+        prefs.edit()
+            .putString(K_OAUTH_USER, encrypt(username.trim()))
+            .putString(K_OAUTH_REFRESH, encrypt(refreshToken.trim()))
+            .apply {
+                if (accessToken.isNotBlank()) putString(K_OAUTH_ACCESS, encrypt(accessToken.trim()))
+                if (expiresAtMs > 0L) putLong(K_OAUTH_EXPIRES, expiresAtMs)
+            }
+            .apply()
+    }
+
+    fun updateOAuthAccess(accessToken: String, expiresAtMs: Long) {
+        prefs.edit()
+            .putString(K_OAUTH_ACCESS, encrypt(accessToken.trim()))
+            .putLong(K_OAUTH_EXPIRES, expiresAtMs)
+            .apply()
+    }
+
+    fun clearOAuth() {
+        prefs.edit()
+            .remove(K_OAUTH_REFRESH)
+            .remove(K_OAUTH_ACCESS)
+            .remove(K_OAUTH_EXPIRES)
+            .remove(K_OAUTH_USER)
+            .apply()
+    }
 
     fun getApiKey(): String = decrypt(prefs.getString(K_API_KEY, null))
 
@@ -143,5 +188,9 @@ class SecureKaggleStore(context: Context) {
         private const val K_API_KEY = "enc_k"
         private const val K_HF_TOKEN = "enc_hf"
         private const val K_CIVITAI_TOKEN = "enc_cv"
+        private const val K_OAUTH_REFRESH = "enc_oauth_refresh"
+        private const val K_OAUTH_ACCESS = "enc_oauth_access"
+        private const val K_OAUTH_EXPIRES = "oauth_expires_at"
+        private const val K_OAUTH_USER = "enc_oauth_user"
     }
 }

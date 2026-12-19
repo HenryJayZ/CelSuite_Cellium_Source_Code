@@ -5,7 +5,7 @@ Pure data + tiny helpers; Qt-free and import-safe from `core/`.
 """
 from __future__ import annotations
 
-CATALOG_VERSION = "v2612.19.0"
+CATALOG_VERSION = "v2612.19.1"
 
 PROVIDER_CATALOG: list[dict] = [
     {'popular': True, 'protocol': 'openai', 'requires_key': False, 'sample_models': ['openai-fast'], 'id': 'preset_pollinations_free', 'name': 'Pollinations AI (Free · No Key)', 'icon': 'sparkle', 'category': 'Free', 'base_url': 'https://text.pollinations.ai/openai', 'default_model': 'openai-fast'},
@@ -25,6 +25,13 @@ PROVIDER_CATALOG: list[dict] = [
     {'popular': True, 'protocol': 'openai', 'requires_key': True, 'sample_models': [], 'id': 'preset_fireworks', 'name': 'Fireworks AI', 'icon': 'fire', 'category': 'Fast', 'base_url': 'https://api.fireworks.ai/inference/v1', 'default_model': ''},
     {'popular': True, 'protocol': 'openai', 'requires_key': True, 'sample_models': [], 'id': 'preset_perplexity', 'name': 'Perplexity Sonar', 'icon': 'explore', 'category': 'Frontier', 'base_url': 'https://api.perplexity.ai', 'default_model': ''},
     {'popular': True, 'protocol': 'openai', 'requires_key': True, 'sample_models': [], 'id': 'preset_nvidia_nim', 'name': 'NVIDIA NIM', 'icon': 'server', 'category': 'Fast', 'base_url': 'https://integrate.api.nvidia.com/v1', 'default_model': ''},
+    {'popular': True, 'protocol': 'openai', 'requires_key': True, 'sample_models': [], 'id': 'preset_sandbase', 'name': 'SandBase', 'icon': 'cloud', 'category': 'Aggregator', 'base_url': 'https://api.sandbase.ai/v1', 'default_model': ''},
+    {'popular': True, 'protocol': 'openai', 'requires_key': True, 'sample_models': [], 'id': 'preset_chatanywhere', 'name': 'ChatAnywhere', 'icon': 'hub', 'category': 'Aggregator', 'base_url': 'https://api.chatanywhere.tech/v1', 'default_model': ''},
+    {'popular': True, 'protocol': 'openai', 'requires_key': True, 'sample_models': [], 'id': 'preset_nova', 'name': 'Amazon Nova', 'icon': 'sparkle', 'category': 'Frontier', 'base_url': 'https://api.nova.amazon.com/v1', 'default_model': ''},
+    {'popular': True, 'protocol': 'openai', 'requires_key': True, 'sample_models': [], 'id': 'preset_sarvam', 'name': 'Sarvam AI', 'icon': 'language', 'category': 'Regional', 'base_url': 'https://api.sarvam.ai/v1', 'default_model': ''},
+    {'popular': True, 'protocol': 'openai', 'requires_key': True, 'sample_models': [], 'id': 'preset_zai', 'name': 'Z.AI (GLM)', 'icon': 'brain', 'category': 'Frontier', 'base_url': 'https://api.z.ai/api/paas/v4', 'default_model': ''},
+    {'popular': True, 'protocol': 'openai', 'requires_key': True, 'sample_models': [], 'id': 'preset_kilo', 'name': 'Kilo Gateway', 'icon': 'hub', 'category': 'Aggregator', 'base_url': 'https://api.kilo.ai/api/gateway', 'default_model': ''},
+    {'popular': True, 'protocol': 'openai', 'requires_key': True, 'sample_models': [], 'id': 'preset_ovhcloud', 'name': 'OVHcloud AI Endpoints', 'icon': 'cloud', 'category': 'Regional', 'base_url': 'https://oai.endpoints.kepler.ai.cloud.ovh.net/v1', 'default_model': ''},
     {'popular': True, 'protocol': 'openai', 'requires_key': True, 'sample_models': [], 'id': 'preset_github_models', 'name': 'GitHub Models', 'icon': 'code', 'category': 'Free', 'base_url': 'https://models.inference.ai.azure.com', 'default_model': ''},
     {'popular': True, 'protocol': 'openai', 'requires_key': True, 'sample_models': [], 'id': 'preset_cohere', 'name': 'Cohere', 'icon': 'hub', 'category': 'Frontier', 'base_url': 'https://api.cohere.ai/compatibility/v1', 'default_model': ''},
     {'popular': True, 'protocol': 'openai', 'requires_key': False, 'sample_models': [], 'id': 'preset_ollama_lan', 'name': 'Ollama (Local / LAN)', 'icon': 'router', 'category': 'Local', 'base_url': 'http://127.0.0.1:11434/v1', 'default_model': ''},
@@ -86,7 +93,6 @@ PROVIDER_CATALOG: list[dict] = [
     {'id': 'cat_corcel', 'name': 'Corcel (Bittensor)', 'category': 'Aggregator', 'base_url': 'https://api.corcel.io/v1', 'default_model': '', 'sample_models': [], 'icon': 'hub', 'requires_key': True, 'protocol': 'openai', 'popular': False},
     {'id': 'cat_akash_chat', 'name': 'Akash Chat API', 'category': 'Free', 'base_url': 'https://chatapi.akash.network/api/v1', 'default_model': '', 'sample_models': [], 'icon': 'sparkle', 'requires_key': True, 'protocol': 'openai', 'popular': False},
     {'id': 'cat_redpill', 'name': 'RedPill AI', 'category': 'Aggregator', 'base_url': 'https://api.red-pill.ai/v1', 'default_model': '', 'sample_models': [], 'icon': 'hub', 'requires_key': True, 'protocol': 'openai', 'popular': False},
-    {'id': 'cat_chatanywhere', 'name': 'ChatAnywhere', 'category': 'Aggregator', 'base_url': 'https://api.chatanywhere.tech/v1', 'default_model': '', 'sample_models': [], 'icon': 'hub', 'requires_key': True, 'protocol': 'openai', 'popular': False},
     {'id': 'cat_api2d', 'name': 'API2D', 'category': 'Aggregator', 'base_url': 'https://oa.api2d.net/v1', 'default_model': '', 'sample_models': [], 'icon': 'hub', 'requires_key': True, 'protocol': 'openai', 'popular': False},
     {'id': 'cat_ohmygpt', 'name': 'OhMyGPT', 'category': 'Aggregator', 'base_url': 'https://api.ohmygpt.com/v1', 'default_model': '', 'sample_models': [], 'icon': 'hub', 'requires_key': True, 'protocol': 'openai', 'popular': False},
     {'id': 'cat_closeai', 'name': 'CloseAI Proxy', 'category': 'Aggregator', 'base_url': 'https://api.openai-proxy.org/v1', 'default_model': '', 'sample_models': [], 'icon': 'hub', 'requires_key': True, 'protocol': 'openai', 'popular': False},
@@ -130,7 +136,6 @@ PROVIDER_CATALOG: list[dict] = [
     {'id': 'cat_moonshot_kimi', 'name': 'Moonshot AI (Kimi)', 'category': 'Regional', 'base_url': 'https://api.moonshot.cn/v1', 'default_model': '', 'sample_models': [], 'icon': 'language', 'requires_key': True, 'protocol': 'openai', 'popular': False},
     {'id': 'cat_moonshot_global', 'name': 'Moonshot AI Global', 'category': 'Regional', 'base_url': 'https://api.moonshot.ai/v1', 'default_model': '', 'sample_models': [], 'icon': 'language', 'requires_key': True, 'protocol': 'openai', 'popular': False},
     {'id': 'cat_zhipu_glm', 'name': 'Zhipu AI (GLM-4)', 'category': 'Regional', 'base_url': 'https://open.bigmodel.cn/api/paas/v4', 'default_model': '', 'sample_models': [], 'icon': 'language', 'requires_key': True, 'protocol': 'openai', 'popular': False},
-    {'id': 'cat_z_ai', 'name': 'Z.AI Global (GLM)', 'category': 'Regional', 'base_url': 'https://api.z.ai/api/paas/v4', 'default_model': '', 'sample_models': [], 'icon': 'language', 'requires_key': True, 'protocol': 'openai', 'popular': False},
     {'id': 'cat_zeroone_yi', 'name': '01.AI (Yi Lightning)', 'category': 'Regional', 'base_url': 'https://api.lingyiwanwu.com/v1', 'default_model': '', 'sample_models': [], 'icon': 'language', 'requires_key': True, 'protocol': 'openai', 'popular': False},
     {'id': 'cat_minimax_global', 'name': 'MiniMax Global', 'category': 'Regional', 'base_url': 'https://api.minimaxi.chat/v1', 'default_model': '', 'sample_models': [], 'icon': 'language', 'requires_key': True, 'protocol': 'openai', 'popular': False},
     {'id': 'cat_minimax_cn', 'name': 'MiniMax CN', 'category': 'Regional', 'base_url': 'https://api.minimax.chat/v1', 'default_model': '', 'sample_models': [], 'icon': 'language', 'requires_key': True, 'protocol': 'openai', 'popular': False},
@@ -155,7 +160,6 @@ PROVIDER_CATALOG: list[dict] = [
     {'id': 'cat_elyza', 'name': 'ELYZA (Japan)', 'category': 'Regional', 'base_url': 'https://api.elyza.ai/v1', 'default_model': '', 'sample_models': [], 'icon': 'language', 'requires_key': True, 'protocol': 'openai', 'popular': False},
     {'id': 'cat_plamo', 'name': 'Preferred Networks PLaMo', 'category': 'Regional', 'base_url': 'https://platform.preferredai.jp/api/completion/v1', 'default_model': '', 'sample_models': [], 'icon': 'language', 'requires_key': True, 'protocol': 'openai', 'popular': False},
     {'id': 'cat_rakuten_ai', 'name': 'Rakuten AI', 'category': 'Regional', 'base_url': 'https://api.rakuten.ai/v1', 'default_model': '', 'sample_models': [], 'icon': 'language', 'requires_key': True, 'protocol': 'openai', 'popular': False},
-    {'id': 'cat_sarvam_ai', 'name': 'Sarvam AI (India)', 'category': 'Regional', 'base_url': 'https://api.sarvam.ai/v1', 'default_model': '', 'sample_models': [], 'icon': 'language', 'requires_key': True, 'protocol': 'openai', 'popular': False},
     {'id': 'cat_krutrim', 'name': 'Ola Krutrim (India)', 'category': 'Regional', 'base_url': 'https://cloud.olakrutrim.com/v1', 'default_model': '', 'sample_models': [], 'icon': 'language', 'requires_key': True, 'protocol': 'openai', 'popular': False},
     {'id': 'cat_bharatgpt', 'name': 'CoRover BharatGPT', 'category': 'Regional', 'base_url': 'https://api.bharatgpt.ai/v1', 'default_model': '', 'sample_models': [], 'icon': 'language', 'requires_key': True, 'protocol': 'openai', 'popular': False},
     {'id': 'cat_jais_core42', 'name': 'Core42 Jais (UAE)', 'category': 'Regional', 'base_url': 'https://api.core42.ai/v1', 'default_model': '', 'sample_models': [], 'icon': 'language', 'requires_key': True, 'protocol': 'openai', 'popular': False},
@@ -164,7 +168,6 @@ PROVIDER_CATALOG: list[dict] = [
     {'id': 'cat_silo_ai', 'name': 'AMD Silo AI (Nordics)', 'category': 'Regional', 'base_url': 'https://api.silo.ai/v1', 'default_model': '', 'sample_models': [], 'icon': 'language', 'requires_key': True, 'protocol': 'openai', 'popular': False},
     {'id': 'cat_lighton', 'name': 'LightOn Paradigm (EU)', 'category': 'Regional', 'base_url': 'https://api.lighton.ai/v1', 'default_model': '', 'sample_models': [], 'icon': 'language', 'requires_key': True, 'protocol': 'openai', 'popular': False},
     {'id': 'cat_ionos_ai', 'name': 'IONOS AI Model Hub (DE)', 'category': 'Regional', 'base_url': 'https://openai.inference.de-txl.ionos.com/v1', 'default_model': '', 'sample_models': [], 'icon': 'cloud', 'requires_key': True, 'protocol': 'openai', 'popular': False},
-    {'id': 'cat_ovhcloud_ai', 'name': 'OVHcloud AI Endpoints (EU)', 'category': 'Regional', 'base_url': 'https://oai.endpoints.kepler.ai.cloud.ovh.net/v1', 'default_model': '', 'sample_models': [], 'icon': 'cloud', 'requires_key': True, 'protocol': 'openai', 'popular': False},
     {'id': 'cat_exoscale_ai', 'name': 'Exoscale AI (Swiss)', 'category': 'Regional', 'base_url': 'https://api.exoscale.com/ai/v1', 'default_model': '', 'sample_models': [], 'icon': 'cloud', 'requires_key': True, 'protocol': 'openai', 'popular': False},
     {'id': 'cat_infomaniak', 'name': 'Infomaniak Swiss AI', 'category': 'Regional', 'base_url': 'https://api.infomaniak.com/1/ai/openai/v1', 'default_model': '', 'sample_models': [], 'icon': 'shield', 'requires_key': True, 'protocol': 'openai', 'popular': False},
     {'id': 'cat_hetzner_ai', 'name': 'Hetzner AI Proxy', 'category': 'Regional', 'base_url': 'https://ai.hetzner.cloud/v1', 'default_model': '', 'sample_models': [], 'icon': 'cloud', 'requires_key': True, 'protocol': 'openai', 'popular': False},
@@ -394,6 +397,42 @@ def provider_protocol(provider: str, provider_defs: dict | None = None) -> str:
     if entry is not None:
         return str(entry.get("protocol") or "openai")
     return "openai"
+
+
+def api_key_url(provider: str) -> str:
+    """Where to get an API key for a provider name."""
+    k = str(provider or "").strip().lower()
+    mapping = {
+        "openrouter": "https://openrouter.ai/keys",
+        "groq": "https://console.groq.com/keys",
+        "openai": "https://platform.openai.com/api-keys",
+        "google gemini": "https://aistudio.google.com/apikey",
+        "google ai": "https://aistudio.google.com/apikey",
+        "deepseek": "https://platform.deepseek.com/api_keys",
+        "anthropic": "https://console.anthropic.com/settings/keys",
+        "mistral": "https://console.mistral.ai/api-keys",
+        "xai": "https://console.x.ai",
+        "together": "https://api.together.ai/settings/api-keys",
+        "cerebras": "https://cloud.cerebras.ai",
+        "sambanova": "https://cloud.sambanova.ai/apis",
+        "huggingface": "https://huggingface.co/settings/tokens",
+        "fireworks": "https://fireworks.ai/account/api-keys",
+        "perplexity": "https://www.perplexity.ai/settings/api",
+        "nvidia": "https://build.nvidia.com",
+        "github": "https://github.com/settings/tokens",
+        "cohere": "https://dashboard.cohere.com/api-keys",
+        "sandbase": "https://sandbase.ai",
+        "chatanywhere": "https://github.com/chatanywhere/GPT_API_free",
+        "amazon nova": "https://nova.amazon.com/dev",
+        "sarvam": "https://dashboard.sarvam.ai",
+        "z.ai": "https://z.ai/manage-apikey/apikey-list",
+        "kilo": "https://app.kilo.ai",
+        "ovhcloud": "https://endpoints.ai.cloud.ovh.net",
+    }
+    for needle, url in mapping.items():
+        if needle in k:
+            return url
+    return "https://opencode.ai/docs/providers/"
 
 
 def catalog_stats() -> dict:
