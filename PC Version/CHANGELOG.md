@@ -12,6 +12,7 @@ All notable changes to **CelSuite - Cellium** will be documented in this file.
 - **Mobile Kolab parity:** Android Kolab now has Cloudflare / Tailscale tunnel selection, Tailscale account browser sign-in, Tailscale Funnel bridge fallback, HTTP reachability probing for both tunnel types, and periodic OpenCode chat mirroring so Android box chats persist with the working directory.
 - **Faster, smaller backups (#13):** checkpoint format v4 splits backups into a small core archive (OpenCode chats, uploads and user files, persisted live before each snapshot) and a periodic source workspace archive (without build output or toolchains). Both use zstd compression with gzip fallback, SHA-256 manifests, mtime/size caching, delta archives for changed files, deletion tombstones, and periodic full bases after 10 deltas. A box-side watch loop keeps backups running while CelStudio is closed, and legacy v1/v2/v3 archives still restore.
 - **Faster box restores:** previous Kaggle version restore now skips regenerable browser/pip/apt caches and Python cache folders, and downloads files in parallel with retries.
+- **Fixed Files download crash:** download progress now travels through Qt task signals instead of updating widgets from the worker thread, fixing the segfault when downloading any file in KCT and embedded Cellium.
 
 ## [v2612.19.1] - 2026-12-19 - Polish, reliability and smarter defaults
 

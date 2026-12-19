@@ -394,7 +394,82 @@ def test_kct_fixes():
         expect("Old box tunnel already expired" in msg, f"unfriendly flush message: {msg}")
     finally:
         ksession.subprocess.run = orig_run
-    ok("KCT: toggle switches, crumb fix, Fullscreen dock/hamburger, zoom, vertical vitals, dead-tunnel handler")
+
+    # files download: worker progress must travel through Task signals, never
+    # touch QWidgets from the worker thread (that segfaulted on every download).
+    from PySide6.QtWidgets import QFileDialog
+    from PySide6.QtCore import QThreadPool
+    from celstudio.files_page import FilesPage
+    from celstudio import files_page as fp
+    from celstudio.app import Task
+
+    dl_dir = TMP / "download_thread_safe"
+    dl_dir.mkdir(parents=True, exist_ok=True)
+    page = FilesPage()
+    page.alias = "box"
+    page.ssh_ok = True
+    page._download_dir = str(dl_dir)
+    page._selection = lambda: [
+        {"name": "a.txt", "path": "/kaggle/working/a.txt", "size": 30},
+        {"name": "b.bin", "path": "/kaggle/working/b.bin", "size": 20},
+    ]
+    dl_logs, dl_toasts = [], []
+    page._log = dl_logs.append
+    page._say = lambda text, tone="ok": dl_toasts.append((text, tone))
+    page._notify_state = lambda: None
+
+    orig_dialog = QFileDialog.getExistingDirectory
+    orig_download = fp.kfiles.download
+    worker_threads = []
+
+    def fake_dialog(*_a, **_k):
+        return str(dl_dir)
+
+    def fake_download(_alias, path, local, *, total=0, on_progress=None, cancel=None):
+        worker_threads.append(threading.get_ident())
+        for i in range(1, 4):
+            if on_progress is not None:
+                on_progress(Path(path).name, i * 10, 30)
+            time.sleep(0.01)
+        target = Path(local) / Path(path).name
+        target.write_text("downloaded " + Path(path).name)
+        return target
+
+    kept_tasks = []
+
+    def runner(job, done, error, on_progress=None):
+        task = Task(job)
+        if on_progress is not None:
+            task.signals.progress.connect(on_progress)
+        task.signals.done.connect(done)
+        task.signals.error.connect(error)
+        kept_tasks.append(task)
+        QThreadPool.globalInstance().start(task)
+
+    QFileDialog.getExistingDirectory = staticmethod(fake_dialog)
+    fp.kfiles.download = fake_download
+    try:
+        page._runner = runner
+        main_tid = threading.get_ident()
+        page._download()
+        deadline = time.time() + 5
+        while time.time() < deadline and not any("Downloaded:" in line for line in dl_logs):
+            app.processEvents()
+            time.sleep(0.01)
+        app.processEvents()
+        expect(worker_threads and all(tid != main_tid for tid in worker_threads),
+               "download did not run off the GUI thread")
+        expect((dl_dir / "a.txt").read_text() == "downloaded a.txt", "download file a missing")
+        expect((dl_dir / "b.bin").read_text() == "downloaded b.bin", "download file b missing")
+        expect(any("Downloaded 2 item(s)" in text for text, _tone in dl_toasts),
+               f"download toast missing: {dl_toasts}")
+        expect(page.progress.isHidden(), "download progress still visible after finish")
+    finally:
+        QFileDialog.getExistingDirectory = orig_dialog
+        fp.kfiles.download = orig_download
+    page.deleteLater()
+    app.processEvents()
+    ok("KCT: toggle switches, crumb fix, Fullscreen dock/hamburger, zoom, vertical vitals, dead-tunnel handler, thread-safe file download")
 
 
 # ─────────────────────────────── 8. embedded PC UI ──────────────────────────

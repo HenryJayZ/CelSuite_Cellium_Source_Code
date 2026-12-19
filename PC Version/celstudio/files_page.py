@@ -945,7 +945,7 @@ class FilesPage(QWidget):
         self._start_op(f"downloading {len(entries)} item(s) …")
         self._log(f"Downloading {len(entries)} item(s) → {local}")
 
-        def job(_signals):
+        def job(signals):
             saved = []
             for entry in entries:
                 saved.append(
@@ -954,7 +954,7 @@ class FilesPage(QWidget):
                         entry["path"],
                         local,
                         total=int(entry.get("size") or 0),
-                        on_progress=self._on_progress,
+                        on_progress=lambda name, sent, total: signals.progress.emit(name, sent, total),
                     )
                 )
             return saved
@@ -964,7 +964,7 @@ class FilesPage(QWidget):
             self._say(f"Downloaded {len(saved)} item(s) to {local}.", "ok")
             self._log("Downloaded: " + ", ".join(str(path) for path in saved))
 
-        self._run(job, done)
+        self._run(job, done, on_progress=self._on_progress)
 
     def _new_folder(self) -> None:
         if not self.ssh_ok:
