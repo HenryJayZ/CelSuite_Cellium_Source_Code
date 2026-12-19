@@ -41,7 +41,7 @@ function renderHtml(release) {
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Cel.Cellium ${escapeHtml(release.versionName)} — Android Release</title>
+  <title>Cel.Cellium ${escapeHtml(release.versionName)} - Android Release</title>
   <style>
     :root {
       color-scheme: dark;
@@ -262,7 +262,7 @@ function renderHtml(release) {
         : `<p class="note">No APK found in /apk yet.</p>`}
     </div>
 
-    <p class="note">Install directly on Android 8.0+ (API 26–36). Signed with APK Signature Scheme v2.</p>
+    <p class="note">Install directly on Android 8.0+ (API 26-36). Signed with APK Signature Scheme v2.</p>
   </main>
 
   <script>

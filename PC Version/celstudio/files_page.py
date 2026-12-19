@@ -71,7 +71,7 @@ def _stamp(value: float) -> str:
     try:
         return time.strftime("%Y-%m-%d %H:%M", time.localtime(float(value)))
     except (TypeError, ValueError, OSError):
-        return "—"
+        return "-"
 
 
 def _join(directory: str, name: str) -> str:
@@ -400,7 +400,7 @@ class FilesPage(QWidget):
         self.file_title = QLabel("Nothing selected")
         self.file_title.setObjectName("h2")
         head.addWidget(self.file_title, 1)
-        self.kind_pill = StatusPill("—", "idle")
+        self.kind_pill = StatusPill("-", "idle")
         head.addWidget(self.kind_pill)
         self.save_btn = QPushButton("Save")
         self.save_btn.setObjectName("tiny")
@@ -582,7 +582,7 @@ class FilesPage(QWidget):
             # previous notebook version. Fall back home instead of leaving the
             # file manager stuck on a stale path.
             if "not a folder" in low and path.rstrip("/") != "/kaggle/working":
-                self._say(f"Folder not found on this box — opened /kaggle/working", "info")
+                self._say(f"Folder not found on this box - opened /kaggle/working", "info")
                 self.path = "/kaggle/working"
                 self.parent_path = "/"
                 self._navigate("/kaggle/working", force=True)
@@ -615,7 +615,7 @@ class FilesPage(QWidget):
         if not self.entries:
             self._set_kind("empty", "idle")
             self._notice(
-                "This folder is empty — drop files onto the list, or press “＋ New folder”."
+                "This folder is empty - drop files onto the list, or press “＋ New folder”."
             )
         self._notify_state()
 
@@ -638,7 +638,7 @@ class FilesPage(QWidget):
                 name_item.setText(f"{entry.get('name')} → {entry.get('target')}")
 
             if entry.get("dir"):
-                size_item = QStandardItem("—")
+                size_item = QStandardItem("-")
                 size_item.setData(-1, _SORT)
             else:
                 size_item = QStandardItem(human_bytes(entry.get("size") or 0))
@@ -648,7 +648,7 @@ class FilesPage(QWidget):
             stamp_item = QStandardItem(_stamp(entry.get("mtime") or 0))
             stamp_item.setData(float(entry.get("mtime") or 0), _SORT)
 
-            mode_item = QStandardItem(entry.get("mode") or "—")
+            mode_item = QStandardItem(entry.get("mode") or "-")
 
             for item in (size_item, stamp_item, mode_item):
                 item.setEditable(False)
@@ -787,7 +787,7 @@ class FilesPage(QWidget):
             if payload.get("binary"):
                 self._set_kind("binary", "warn")
                 self._notice(
-                    "Binary file — use Download, or the Terminal/Shell tab to work with it."
+                    "Binary file - use Download, or the Terminal/Shell tab to work with it."
                 )
                 self.file_meta.setText(
                     f"binary · {human_bytes(payload.get('size') or 0)} · "
@@ -1086,7 +1086,7 @@ class FilesPage(QWidget):
             self,
             "Move to trash",
             f"Move {names} to /kaggle/working/.kcolab/trash?\n\n"
-            "Nothing is destroyed — you can restore it from the Files tab.",
+            "Nothing is destroyed - you can restore it from the Files tab.",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
         )

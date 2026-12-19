@@ -997,7 +997,7 @@ private fun LockedChatsVaultDialog(
                         color = CelTextSecondary,
                     )
 
-                    // Dynamic entered dots ONLY — zero fixed slots, zero length hint!
+                    // Dynamic entered dots ONLY - zero fixed slots, zero length hint!
                     Row(
                         modifier = Modifier.height(26.dp),
                         horizontalArrangement = Arrangement.spacedBy(10.dp),

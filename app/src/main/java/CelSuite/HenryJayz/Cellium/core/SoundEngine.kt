@@ -221,7 +221,7 @@ class CelliumSoundEngine(context: Context) {
             lofiBank[i] = runCatching { soundPool.load(wavFile.absolutePath, 1) }.getOrDefault(0)
         }
 
-        // 6. Heavenly micro-interaction UI soundscape (#34) — silky warm celesta/droplet harmonics
+        // 6. Heavenly micro-interaction UI soundscape (#34) - silky warm celesta/droplet harmonics
         val uiDir = File(appCtx.cacheDir, "cel_ui_heavenly_v1").apply { mkdirs() }
         val clickFile = File(uiDir, "ui_click.wav")
         if (!clickFile.exists()) writeWav(clickFile, synthesizeHeavenlyTone(floatArrayOf(880f, 1318.5f), 0.008f, 38f, 36, 0.34))

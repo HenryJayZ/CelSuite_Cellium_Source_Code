@@ -156,7 +156,7 @@ object DocumentExtractor {
         } else ""
 
         val finalText = extracted.ifBlank {
-            "[Attached Document: $name (${formatBytes(bytes.size.toLong())}) — saved at $savedPath]"
+            "[Attached Document: $name (${formatBytes(bytes.size.toLong())}) - saved at $savedPath]"
         }
 
         return ExtractedDocument(

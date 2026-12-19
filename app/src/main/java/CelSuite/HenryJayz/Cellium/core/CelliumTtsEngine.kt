@@ -392,11 +392,11 @@ internal object EdgeSecMsGecV2 {
 
 /**
  * Unified Multi-Engine Text-to-Speech player for Cel.Cellium:
- *  1) "edge"   — Microsoft Edge Neural Read-Aloud TTS (free, Sec-MS-GEC v2 studio neural voices via WSS)
- *  2) "polly"  — Amazon Polly Voices via TTSMP3 (free, keyless, warm studio voices)
- *  3) "tiktok" — Expressive TikTok Voices via LazyPy (free, keyless, iconic character & natural voices)
- *  4) "google" — Google TTS (free online natural regional accents with automatic sentence chunking)
- *  5) "system" — Local Android TextToSpeech (offline device voices)
+ *  1) "edge"   - Microsoft Edge Neural Read-Aloud TTS (free, Sec-MS-GEC v2 studio neural voices via WSS)
+ *  2) "polly"  - Amazon Polly Voices via TTSMP3 (free, keyless, warm studio voices)
+ *  3) "tiktok" - Expressive TikTok Voices via LazyPy (free, keyless, iconic character & natural voices)
+ *  4) "google" - Google TTS (free online natural regional accents with automatic sentence chunking)
+ *  5) "system" - Local Android TextToSpeech (offline device voices)
  *
  * Automatically falls back cleanly if the device is offline or a cloud service hits a limit,
  * while surfacing transparent fallback notices so the user always knows which voice spoke.
@@ -720,7 +720,7 @@ class CelliumTtsEngine(
                         return@launch
                     }
                     withContext(Dispatchers.Main) {
-                        onFallback?.invoke("Edge Neural unreachable right now — fell back to Google TTS.")
+                        onFallback?.invoke("Edge Neural unreachable right now - fell back to Google TTS.")
                     }
                     val gOk = speakGoogleTts(clean, "en-US", pitch, speechRate, onStart)
                     if (gOk) {
@@ -739,7 +739,7 @@ class CelliumTtsEngine(
                         return@launch
                     }
                     withContext(Dispatchers.Main) {
-                        onFallback?.invoke("Polly free endpoint busy or daily limit hit — fell back to Edge Neural.")
+                        onFallback?.invoke("Polly free endpoint busy or daily limit hit - fell back to Edge Neural.")
                     }
                     val edgeOk = speakEdgeNeural(clean, EDGE_VOICES.first().id, pitch, speechRate, onStart)
                     if (edgeOk) {
@@ -758,7 +758,7 @@ class CelliumTtsEngine(
                         return@launch
                     }
                     withContext(Dispatchers.Main) {
-                        onFallback?.invoke("TikTok voice bridge busy — fell back to Edge Neural.")
+                        onFallback?.invoke("TikTok voice bridge busy - fell back to Edge Neural.")
                     }
                     val edgeOk = speakEdgeNeural(clean, EDGE_VOICES.first().id, pitch, speechRate, onStart)
                     if (edgeOk) {
@@ -777,7 +777,7 @@ class CelliumTtsEngine(
                         return@launch
                     }
                     withContext(Dispatchers.Main) {
-                        onFallback?.invoke("Google TTS offline — fell back to System Offline TTS.")
+                        onFallback?.invoke("Google TTS offline - fell back to System Offline TTS.")
                     }
                     speakSystemInternal(clean, "", pitch, speechRate, onStart, onComplete)
                 }

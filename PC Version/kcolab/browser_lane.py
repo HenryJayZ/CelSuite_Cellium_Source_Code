@@ -234,7 +234,7 @@ def _wait_editor(
             if not login_seen:
                 login_seen = True
                 log(
-                    "Kaggle asks you to sign in — finish it in the browser window; "
+                    "Kaggle asks you to sign in - finish it in the browser window; "
                     "the fast lane continues by itself afterwards."
                 )
                 deadline = max(deadline, time.monotonic() + LOGIN_WAIT)
@@ -626,11 +626,11 @@ def _click_run_all(page, on_log: Callable[[str], None], cancel=None) -> None:
             )
         if _run_all_enabled(page):
             page.click('button[aria-label="Run All"]', timeout=15000)
-            on_log("Run All sent — the box boot cell is starting.")
+            on_log("Run All sent - the box boot cell is starting.")
             return
         if time.monotonic() - last_note > 20:
             last_note = time.monotonic()
-            on_log("Run All is still disabled — checking the Kaggle editor for errors…")
+            on_log("Run All is still disabled - checking the Kaggle editor for errors…")
         page.wait_for_timeout(2000)
     raise KcolabError(
         "Run All stayed disabled in the editor.",
@@ -766,7 +766,7 @@ def _wait_ready(
                 # `cloudflared access` resolves through Cloudflare directly, so
                 # let it decide instead of blocking the launch on DNS.
                 on_log(
-                    f"{host} is still missing from public DNS — handing the host "
+                    f"{host} is still missing from public DNS - handing the host "
                     "to SSH so it can answer directly."
                 )
                 return host, seconds_left
@@ -809,7 +809,7 @@ def start(
     on_log: Callable[[str], None],
     cancel=None,
 ) -> LaneSession:
-    """Start — or adopt — the notebook's CPU interactive session."""
+    """Start - or adopt - the notebook's CPU interactive session."""
     ensure_browser(on_log)
     playwright = _playwright()
     with playwright() as p:
@@ -826,7 +826,7 @@ def start(
             and "Session is starting" in text
             and "off (run a cell to start)" not in text
         ):
-            on_log("The editor is already starting a draft session — waiting for it…")
+            on_log("The editor is already starting a draft session - waiting for it…")
             sessions = _wait_sessions(page, kernel_id, SESSION_WAIT, cancel)
 
         if sessions:
@@ -834,7 +834,7 @@ def start(
             started = _stamp(sessions[0].get("dateCreated"))
             host, _left, blob = _best_ready(page)
             if host and _tunnel_resolves(host):
-                on_log(f"Interactive session {run_id} is live — adopting it.")
+                on_log(f"Interactive session {run_id} is live - adopting it.")
                 return LaneSession(
                     host=host,
                     run_id=run_id,

@@ -10,7 +10,7 @@ from pathlib import Path
 from . import cloudflared, paths
 from .errors import KcolabError
 
-BEGIN = "# >>> kcolab managed block — do not edit between these lines"
+BEGIN = "# >>> kcolab managed block - do not edit between these lines"
 END = "# <<< kcolab managed block"
 
 

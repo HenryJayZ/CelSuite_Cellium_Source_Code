@@ -320,7 +320,7 @@ fun SettingsScreen(
     // ── PERSISTENT SLIM ICON RAIL + FLOATING OVERLAY DRAWER + FLAT RIGHT CONTENT PANE (#3) ──
     Box(modifier = Modifier.fillMaxSize()) {
         Row(modifier = Modifier.fillMaxSize()) {
-            // Left slim icon-only sidebar rail (54dp) — never reflows the right-hand settings pane!
+            // Left slim icon-only sidebar rail (54dp) - never reflows the right-hand settings pane!
             Column(
                 modifier = Modifier
                     .width(54.dp)
@@ -1361,7 +1361,7 @@ fun SettingsScreen(
                                         }
                                     }
 
-                                    // Owner-only No Limit Cloud Storage toggle (#40) — strictly hidden for guests and all other emails!
+                                    // Owner-only No Limit Cloud Storage toggle (#40) - strictly hidden for guests and all other emails!
                                     if (isOwner) {
                                         Spacer(Modifier.height(8.dp))
                                         HorizontalDivider(color = visuals.dividerColor)
@@ -1537,6 +1537,26 @@ fun SettingsScreen(
                     }
 
                     SettingsCategory.SYSTEM -> {
+                        // Kolab (KCT) tab visibility toggle for non-Kaggle users
+                        item {
+                            GlassCard(shape = RoundedCornerShape(22.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Icon(Icons.Rounded.Terminal, contentDescription = null, tint = CelLavender)
+                                    Column {
+                                        Text("Kolab (KCT) Tab", style = MaterialTheme.typography.titleMedium, color = CelTextPrimary)
+                                        Text("Show or hide the Kaggle cloud box + OpenCode tab. Turn off if you don't use Kaggle.", style = MaterialTheme.typography.labelSmall, color = CelTextSecondary)
+                                    }
+                                }
+                                Spacer(Modifier.height(10.dp))
+                                SettingSwitchRow("Show Kolab (KCT) Tab", prefs.showKolabTab) { enabled ->
+                                    scope.launch {
+                                        viewModel.prefsStore.updateShowKolabTab(enabled)
+                                        viewModel.notifyPrefsChangedForSync()
+                                    }
+                                }
+                            }
+                        }
+
                         // System Permissions & Direct Battery Optimization Popup (#10)
                         item {
                             GlassCard(shape = RoundedCornerShape(22.dp)) {
@@ -1847,7 +1867,7 @@ fun SettingsScreen(
             )
         }
 
-        // Floating Overlay Sidebar Drawer — displays full category names over the left rail without reflowing the page! (#3)
+        // Floating Overlay Sidebar Drawer - displays full category names over the left rail without reflowing the page! (#3)
         AnimatedVisibility(
             visible = drawerExpanded,
             enter = slideInHorizontally(initialOffsetX = { -it }) + fadeIn(),

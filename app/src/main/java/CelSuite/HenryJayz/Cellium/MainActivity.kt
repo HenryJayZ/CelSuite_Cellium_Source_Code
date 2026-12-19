@@ -124,7 +124,7 @@ class MainActivity : ComponentActivity() {
 
     /**
      * Caps Coil in-memory bitmap cache to 12% of available app heap and enables hardware bitmaps,
-     * cutting idle RAM footprint substantially on 3–4 GB RAM devices.
+     * cutting idle RAM footprint substantially on 3-4 GB RAM devices.
      */
     private fun configureBoundedImageLoader() {
         val loader = ImageLoader.Builder(applicationContext)

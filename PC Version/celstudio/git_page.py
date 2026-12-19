@@ -126,7 +126,7 @@ class GitPage(QWidget):
         title.setObjectName("h2")
         head.addWidget(title)
         head.addStretch(1)
-        self.count_label = QLabel("—")
+        self.count_label = QLabel("-")
         self.count_label.setObjectName("caption")
         head.addWidget(self.count_label)
         left_body.addLayout(head)
@@ -281,7 +281,7 @@ class GitPage(QWidget):
             self.changes.clear()
             self.commits.clear()
             self.branches.clear()
-            self.count_label.setText("—")
+            self.count_label.setText("-")
             return
         self.pill.set_state("BOX", "ok")
         self._set_enabled(True)
@@ -408,7 +408,7 @@ class GitPage(QWidget):
             item = QListWidgetItem(
                 f"{commit.get('hash')}  {commit.get('date')}  {commit.get('subject')}"
             )
-            item.setToolTip(f"{commit.get('subject')} — {commit.get('author')}")
+            item.setToolTip(f"{commit.get('subject')} - {commit.get('author')}")
             self.commits.addItem(item)
 
         self.remote_label.setText(
@@ -424,7 +424,7 @@ class GitPage(QWidget):
         self.branches.blockSignals(False)
 
         if not changes:
-            self.diff_view.setPlainText("Working tree clean — nothing to commit.")
+            self.diff_view.setPlainText("Working tree clean - nothing to commit.")
 
     def _show_diff(self) -> None:
         item = self.changes.currentItem()

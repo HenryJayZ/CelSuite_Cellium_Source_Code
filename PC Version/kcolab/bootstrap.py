@@ -16,12 +16,12 @@ import json
 
 from . import checkpoint as _checkpoint
 
-PLACEHOLDER = "# KColab workspace notebook — the session source is generated each launch.\n"
+PLACEHOLDER = "# KColab workspace notebook - the session source is generated each launch.\n"
 
 #: Bump when the generated cell changes; the CPU lane then refreshes it.
 BOOTSTRAP_VERSION = 4
 
-REMOTE = r'''# KColab bootstrap — generated, do not edit.
+REMOTE = r'''# KColab bootstrap - generated, do not edit.
 import json, os, pathlib, re, shlex, shutil, signal, sqlite3, subprocess, sys, threading, time
 
 CFG = json.loads(r"""__CONFIG_JSON__""")
@@ -362,7 +362,7 @@ def install_tools():
         source = pathlib.Path("/root/.opencode/bin/opencode")
         if not source.exists():
             print(
-                "kcolab: opencode install failed — run this inside the box: "
+                "kcolab: opencode install failed - run this inside the box: "
                 "curl -fsSL https://opencode.ai/install | bash",
                 flush=True,
             )
@@ -571,7 +571,7 @@ def persist_opencode():
                 live_count = _db_session_count(tmp_db)
                 mirror_count = _db_session_count(dst_db) if dst_db.exists() else 0
                 if live_count == 0 and mirror_count > 0:
-                    print("kcolab: live chat DB is empty but mirror has chats — keeping mirror", flush=True)
+                    print("kcolab: live chat DB is empty but mirror has chats - keeping mirror", flush=True)
                     try:
                         tmp_db.unlink()
                     except OSError:

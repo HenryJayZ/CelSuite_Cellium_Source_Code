@@ -30,7 +30,7 @@ class ShizukuShellService : IShizukuShellService.Stub {
             val output = proc.inputStream.bufferedReader().use { it.readText() }
             val exitCode = proc.exitValue()
             if (exitCode == 0) {
-                output.take(16_000).ifBlank { "(exit 0 — no output)" }
+                output.take(16_000).ifBlank { "(exit 0 - no output)" }
             } else {
                 "[exit $exitCode]\n${output.take(16_000)}".trim()
             }

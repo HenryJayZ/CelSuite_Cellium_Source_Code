@@ -377,7 +377,7 @@ class FloatingCelOverlayService : Service() {
     private var faceView: AssistantDotFaceView? = null
     private var faceParams: WindowManager.LayoutParams? = null
 
-    // #2e: Dual stacked container — reply bubble NEVER gets erased when listening pill appears!
+    // #2e: Dual stacked container - reply bubble NEVER gets erased when listening pill appears!
     private var bubbleStackContainer: LinearLayout? = null
     private var bubbleView: TextView? = null
     private var listeningPill: TextView? = null
@@ -504,7 +504,7 @@ class FloatingCelOverlayService : Service() {
                 val idleSec = (now - lastInteractionMs) / 1000L
                 val pm = getSystemService(android.os.PowerManager::class.java)
                 val screenInteractive = pm?.isInteractive ?: true
-                // #12: Never stay asleep forever — wake naturally after ~20m while screen is on, or peek if screen vision is ON!
+                // #12: Never stay asleep forever - wake naturally after ~20m while screen is on, or peek if screen vision is ON!
                 if (isAsleep && screenInteractive && asleepSinceMs > 0L && (now - asleepSinceMs) >= 1_200_000L) {
                     wakeUpNaturally(reason = "natural_nap_end")
                 } else if (idleSec >= 300L && isAsleep && screenInteractive && screenVisionEnabled && (now - lastScreenPeekMs) >= 300_000L) {
@@ -573,10 +573,10 @@ class FloatingCelOverlayService : Service() {
                     val pending = pendingScreenQuestion
                     pendingScreenQuestion = null
                     if (!pending.isNullOrBlank()) {
-                        showSpeechBubble("Screen Vision ON — looking now!")
+                        showSpeechBubble("Screen Vision ON - looking now!")
                         mainHandler.postDelayed({ askCel(pending) }, 450L)
                     } else {
-                        showSpeechBubble("Screen Vision ON — tap me and ask about what's on screen.", autoHideMs = 4200L)
+                        showSpeechBubble("Screen Vision ON - tap me and ask about what's on screen.", autoHideMs = 4200L)
                     }
                 } else {
                     pendingScreenQuestion = null
@@ -746,7 +746,7 @@ class FloatingCelOverlayService : Service() {
         mainHandler.postDelayed(r, 18_200L)
     }
 
-    // #2g + #8: Optional Idle Screen-Peek Teasing — STRICTLY gated on screenVisionEnabled == true!
+    // #2g + #8: Optional Idle Screen-Peek Teasing - STRICTLY gated on screenVisionEnabled == true!
     private fun maybeTriggerIdleScreenPeek(reason: String) {
         if (!screenVisionEnabled) return
         if (isListening || isThinking || isTalking || isDragging || isDisintegrating) return
@@ -1137,7 +1137,7 @@ class FloatingCelOverlayService : Service() {
                     } else if (event.actionMasked == MotionEvent.ACTION_UP) {
                         val now = SystemClock.uptimeMillis()
                         if (isAsleep) {
-                            // #7: Single tap does NOT wake sleeping Cel — requires 3+ taps within 2.5s!
+                            // #7: Single tap does NOT wake sleeping Cel - requires 3+ taps within 2.5s!
                             sleepTapTimestamps.addLast(now)
                             while (sleepTapTimestamps.isNotEmpty() && now - sleepTapTimestamps.first() > 2_500L) {
                                 sleepTapTimestamps.removeFirst()
@@ -1166,7 +1166,7 @@ class FloatingCelOverlayService : Service() {
 
         wm.addView(container, params)
 
-        // #2e: Dual stacked overlay container — Reply Bubble + separate Listening Pill!
+        // #2e: Dual stacked overlay container - Reply Bubble + separate Listening Pill!
         val stack = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.START
@@ -1458,14 +1458,14 @@ class FloatingCelOverlayService : Service() {
                     showSpeechBubble("Camera Sharing OFF", autoHideMs = 2400L)
                 } else if (ContextCompat.checkSelfPermission(this@FloatingCelOverlayService, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
                     cameraVisionEnabled = true
-                    showSpeechBubble("Camera Sharing ON — I'll snap a photo when you ask!", autoHideMs = 3200L)
+                    showSpeechBubble("Camera Sharing ON - I'll snap a photo when you ask!", autoHideMs = 3200L)
                 } else {
                     showSpeechBubble("Grant Camera permission in Cel settings first!", autoHideMs = 3600L)
                 }
             }
         )
 
-        // 7. Open in Main Chat App (#6) — Dismiss button removed per #13 (drag to Hell Abyss instead!)
+        // 7. Open in Main Chat App (#6) - Dismiss button removed per #13 (drag to Hell Abyss instead!)
         col.addView(
             makeMenuBtn(
                 iconKind = "open",
@@ -1781,7 +1781,7 @@ class FloatingCelOverlayService : Service() {
         )
         faceView?.updateState(isHandsFree = handsFreeEnabled)
         if (handsFreeEnabled) {
-            showSpeechBubble("Auto Chat ON — always listening!", autoHideMs = 3000L)
+            showSpeechBubble("Auto Chat ON - always listening!", autoHideMs = 3000L)
             if (!isListening && !isThinking && !isTalking) {
                 scheduleAutoListen(550L)
             }
@@ -2125,7 +2125,7 @@ class FloatingCelOverlayService : Service() {
                         hideListeningPill()
                         faceView?.updateState(newMood = "idle", isListening = false, isMicReady = false)
                         if (handsFreeEnabled) {
-                            // 4q: Never turn off Auto Chat on silence/timeout — re-arm calmly!
+                            // 4q: Never turn off Auto Chat on silence/timeout - re-arm calmly!
                             scheduleAutoListen(750L)
                         } else {
                             showSpeechBubble("STT: ${err.localizedMessage ?: "Failed"}", autoHideMs = 3200L)
@@ -2302,7 +2302,7 @@ class FloatingCelOverlayService : Service() {
                 WakeWordService.setPaused(this, false)
                 hideListeningPill()
                 faceView?.updateState(newMood = "idle", isListening = false, isMicReady = false)
-                showSpeechBubble("Mic unavailable — tap me to type instead.", autoHideMs = 4000L)
+                showSpeechBubble("Mic unavailable - tap me to type instead.", autoHideMs = 4000L)
             }
         }
     }
@@ -2535,7 +2535,7 @@ class FloatingCelOverlayService : Service() {
                 updateScreenVisionChip()
             } else {
                 pendingScreenQuestion = cleanedText
-                showSpeechBubble("Tap Allow so I can see your screen — I'll answer right after!", autoHideMs = 6000L)
+                showSpeechBubble("Tap Allow so I can see your screen - I'll answer right after!", autoHideMs = 6000L)
                 AssistantConsentActivity.launchScreenVisionConsent(this)
                 return
             }
@@ -2615,7 +2615,7 @@ class FloatingCelOverlayService : Service() {
                         includeMoodInstructions = prefs.moodMethod == "inline_tag",
                     ),
                     includeDeviceActions = true,
-                    extraInstruction = "[Floating Assistant] Reply naturally in 1 to 3 short spoken sentences with no markdown formatting. Remember earlier turns in this floating conversation. You have REAL native Android phone access via [DEVICE_ACTION] (open_app, find_files, set_alarm, set_timer, toggle_flashlight, set_volume, web_search, send_sms, make_call, open_url) — NEVER refuse phone/app/file requests; execute the appropriate [DEVICE_ACTION] immediately." +
+                    extraInstruction = "[Floating Assistant] Reply naturally in 1 to 3 short spoken sentences with no markdown formatting. Remember earlier turns in this floating conversation. You have REAL native Android phone access via [DEVICE_ACTION] (open_app, find_files, set_alarm, set_timer, toggle_flashlight, set_volume, web_search, send_sms, make_call, open_url) - NEVER refuse phone/app/file requests; execute the appropriate [DEVICE_ACTION] immediately." +
                         if (shizukuReady) " Shizuku is CONNECTED: you also have tap_screen, swipe_screen, and shell access via [DEVICE_ACTION] when asked to operate apps on screen." else "",
                 )
 
@@ -2670,7 +2670,7 @@ class FloatingCelOverlayService : Service() {
                                 expressionOverride = retryExpr,
                                 newRingMode = AssistantDotFaceView.RingMode.RETRYING_RED,
                             )
-                            showSpeechBubble("Busy — retrying ($attempt/$retryMaxLabel)...")
+                            showSpeechBubble("Busy - retrying ($attempt/$retryMaxLabel)...")
                             delay((1200L * attempt).coerceAtMost(6000L))
                         }
                     }

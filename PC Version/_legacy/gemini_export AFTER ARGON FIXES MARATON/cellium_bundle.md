@@ -5560,7 +5560,7 @@ _THINK_PAIR_RE = re.compile(
     r'<think(?:\s[^>]*)?>.*?</think\s*>', re.DOTALL | re.IGNORECASE)
 
 # The mood contract: the model puts the face key on its OWN LINE  - 
-# first line of the reply ("mood: happy"). Full-line match only, 1–3 bare
+# first line of the reply ("mood: happy"). Full-line match only, 1-3 bare
 # words, first match wins. The old value class ``[a-zA-Z_,\\s]+`` was greedy
 # across newlines, so an inline "Mood: warm And remember, ..." swallowed the
 # whole following sentence up to the next period - text lost from the bubble
@@ -9580,7 +9580,7 @@ from cellium.core.utils import *
 from cellium.core.tools import *
 
 def tts_gain_from_settings(settings) -> float:
-    """Cel voice loudness: settings ``tts_volume`` 10–200, default 100.
+    """Cel voice loudness: settings ``tts_volume`` 10-200, default 100.
 
     Over-100% uses a soft saturate (see :func:`apply_tts_gain`) so 200%
     is loud, not crunchy.
@@ -15301,7 +15301,7 @@ class AvatarView(QWidget):
             d.y += (d.ty - d.y) * k
             # Deterministic mirrored breathing - smooth sines on the shared
             # per-target phase, NOT per-frame uniform noise. Independent noise
-            # let one eye's dots randomly gang up at 3–4x the other's
+            # let one eye's dots randomly gang up at 3-4x the other's
             # amplitude (the seizure); sines keep both eyes at exactly the
             # table's force, forever in sync.
             d.x += math.sin(self._time * 7.3 + d.ph) * s
@@ -24568,7 +24568,7 @@ class _FadeCurtain(QWidget):
     """Solid veil that fades the whole stage out.
 
     A full-stage ``QGraphicsOpacityEffect`` re-renders every child (glass
-    backdrop snapshots included) on each opacity tick - measured 0.4–1 s paint
+    backdrop snapshots included) on each opacity tick - measured 0.4-1 s paint
     stalls under software rendering, enough to swallow the entire outro window.
     One fill-rect veil costs ~nothing per tick.
     """

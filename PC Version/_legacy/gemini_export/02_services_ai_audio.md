@@ -2739,7 +2739,7 @@ from cellium.core.utils import *
 from cellium.core.tools import *
 
 def tts_gain_from_settings(settings) -> float:
-    """Cel voice loudness: settings ``tts_volume`` 10–200, default 100.
+    """Cel voice loudness: settings ``tts_volume`` 10-200, default 100.
 
     Over-100% uses a soft saturate (see :func:`apply_tts_gain`) so 200%
     is loud, not crunchy.

@@ -185,7 +185,7 @@ shell because `datasets/create/version` is **403** on this key.
   `model.safetensors`, PC traffic = **JSON only**.
 - The watcher then logged
   `model from mounted cache: /kaggle/input/datasets/henrycarm/cellium-cache-juggernaut-xl-ragnarok/model.safetensors`
-  and rendered in **6–9 s** per image once warm.
+  and rendered in **6-9 s** per image once warm.
 
 ### Bugs the live runs uncovered (all fixed)
 | Bug | Fix |

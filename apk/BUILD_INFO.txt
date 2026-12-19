@@ -13,8 +13,11 @@ JDK:            OpenJDK 21.0.12
 Build tools:    36.0.0
 Build command:  gradle :app:assembleRelease -x lintVitalRelease -x lintVitalAnalyzeRelease -x lintVitalReportRelease --console=plain --no-daemon
 Output:         app/build/outputs/apk/release/app-release.apk
-APK SHA256:     00c7c02f61459b87b173910e3622adeb4773376397ebc2d8cd838bfa38cb831e
-APK bytes:      32483450
-Features:       Kolab (KCT) fifth tab: encrypted Kaggle refresh token, quota,
+APK SHA256:     db4cc2a2678c49426597dcabea7fc0fbe57a1ac3cc1dd158feeef40d54565191
+APK bytes:      32489534
+Features:       Kolab (KCT) fifth tab with encrypted Kaggle refresh token, quota,
                 box launch/stop, provider-key seed, token-protected ttyd bridge
-                + WebView OpenCode TUI; all v2612.15.1 Android features preserved.
+                + WebView OpenCode TUI; floating terminal helper text box and
+                quick keys (Ctrl+Left/Right, Delete, Home, End, Tab, Esc, arrows,
+                Ctrl+C); hide Kolab tab setting in Settings > System; all
+                v2612.15.1 Android features preserved.

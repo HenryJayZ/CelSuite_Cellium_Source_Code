@@ -1234,11 +1234,11 @@ fun VoiceAndAudioLabCard(
                 ) {
                     Text(
                         text = if (keyReady && prefs.sttApiKey.isBlank()) {
-                            "API Key Ready — auto-using your saved provider key!"
+                            "API Key Ready - auto-using your saved provider key!"
                         } else if (keyReady) {
                             "Custom STT API Key saved & ready."
                         } else {
-                            "No key found yet — paste a key below or add it in AI Providers."
+                            "No key found yet - paste a key below or add it in AI Providers."
                         },
                         style = MaterialTheme.typography.labelSmall,
                         color = if (keyReady) CelEmeraldThought else CelAmber,
@@ -1776,9 +1776,9 @@ fun AssistantAndWakeWordCard(
                     )
                     Text(
                         text = if (isDefaultAssistantBound) {
-                            "Default Assistant Active — Hold Home works anywhere & wake word runs with zero notification."
+                            "Default Assistant Active - Hold Home works anywhere & wake word runs with zero notification."
                         } else {
-                            "Not bound as Default Assistant yet — tap below to select Cel.Cellium."
+                            "Not bound as Default Assistant yet - tap below to select Cel.Cellium."
                         },
                         style = MaterialTheme.typography.labelSmall,
                         color = if (isDefaultAssistantBound) CelEmeraldThought else CelAmber,
@@ -1913,7 +1913,7 @@ fun AssistantAndWakeWordCard(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(
-                                text = if (wakeMicActive) "Live Test — Say \"Okay Cel\"" else "Wake Engine Standby (Mic Released)",
+                                text = if (wakeMicActive) "Live Test - Say \"Okay Cel\"" else "Wake Engine Standby (Mic Released)",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = if (wakeMicActive) CelEmeraldThought else CelTextSecondary,
                             )

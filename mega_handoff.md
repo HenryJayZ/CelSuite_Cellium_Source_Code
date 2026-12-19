@@ -1,4 +1,4 @@
-# Cel.Cellium — Mega Project Handoff (`v2611.21.0`)
+# Cel.Cellium - Mega Project Handoff (`v2611.21.0`)
 
 > **Historical note:** this handoff was written for `v2611.21.0`. Current release `v2612.19.0` adds the Kolab (KCT) Kaggle cloud box tab, 252-provider catalog, Arena, Illume and more.
 
@@ -12,10 +12,10 @@
 |---|---|---|
 | **In-App Display Name** | `Cel.Cellium` | Shown in top bars, onboarding, branding |
 | **Android Launcher Name** | `Cellium` | `app/src/main/res/values/strings.xml` + `metadata.json` (`"name": "Cellium"`) |
-| **Application ID** | `CelSuite.HenryJayz.Cellium` | Set in `app/build.gradle.kts` — **DO NOT CHANGE** |
+| **Application ID** | `CelSuite.HenryJayz.Cellium` | Set in `app/build.gradle.kts` - **DO NOT CHANGE** |
 | **Namespace** | `com.henny.cellium` | Keeps generated `R` class and Kotlin packages intact |
 | **Version Name / Code** | `v2611.21.0` / `versionCode = 3` | Upgraded from `v2611.20.2` per user instruction |
-| **Target / Compile / Min SDK** | `compileSdk = 36`, `targetSdk = 36`, `minSdk = 26` | Tested compatible toolchain — **DO NOT bump compileSdk** |
+| **Target / Compile / Min SDK** | `compileSdk = 36`, `targetSdk = 36`, `minSdk = 26` | Tested compatible toolchain - **DO NOT bump compileSdk** |
 | **AGP / Kotlin / KSP** | AGP `9.1.1`, Kotlin `2.2.21`, KSP `2.3.5` | Managed in `gradle/libs.versions.toml` |
 | **PC Upstream Repo** | `https://github.com/HenryJayZ/CelSuite_Cellium_Source_Code` | Reference for PC Cellium features (Note: PC repo is outside this Android workspace) |
 | **Google AI Studio Platform Sync** | Keep `MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API` in `metadata.json` | Never remove from `metadata.json` |
@@ -31,25 +31,25 @@
 4. **Never Use `./gradlew`**: In this cloud container, always use `gradle <task>` (e.g., `gradle :app:assembleRelease --console=plain`), never `./gradlew`.
 5. **No Firebase AI Logic / App Check / Direct Hardcoded API Keys**:
    - This app is a **universal BYOK + On-Device Offline AI** platform. It intentionally uses **Firebase Auth (Google Sign-In via Jetpack Credential Manager)** + **Cloud Firestore** for optional private user account backup ONLY.
-   - **DO NOT** add `firebase-ai-logic` or `firebase-appcheck` — all LLM calls go through `UniversalLlmClient.kt` (200+ cloud providers + keyless Pollinations) or `OnDeviceLlmEngine.kt` (`.gguf` / `.task`).
+   - **DO NOT** add `firebase-ai-logic` or `firebase-appcheck` - all LLM calls go through `UniversalLlmClient.kt` (200+ cloud providers + keyless Pollinations) or `OnDeviceLlmEngine.kt` (`.gguf` / `.task`).
 6. **Llamatik Version Lock**:
    - Keep `llamatik = "0.17.0"` (`com.llamatik:library-android:0.17.0`) in `gradle/libs.versions.toml`!
    - **WARNING**: `com.llamatik:core-android:2.0.0` and `2.4.0` require `compileSdk = 37` and will break `:app:checkDebugAarMetadata` on `compileSdk = 36`.
 7. **Shizuku Service Manifest Rule**:
-   - **DO NOT** declare `<service android:name=".shizuku.ShizukuShellService" />` in `AndroidManifest.xml`! `ShizukuShellService` is a Shizuku `UserService` bound dynamically via `Shizuku.bindUserService`, not an `android.app.Service` — declaring it in the manifest causes `lintVitalRelease` to fail with `Instantiatable`.
+   - **DO NOT** declare `<service android:name=".shizuku.ShizukuShellService" />` in `AndroidManifest.xml`! `ShizukuShellService` is a Shizuku `UserService` bound dynamically via `Shizuku.bindUserService`, not an `android.app.Service` - declaring it in the manifest causes `lintVitalRelease` to fail with `Instantiatable`.
 
 ---
 
 ## 2. Full Feature Inventory (All Implemented in `v2611.21.0`)
 
 ### A. 200+ AI Providers, Keyless Default & Key-First Live Model Fetcher
-- **Default Out-of-the-Box Provider**: **Pollinations AI (`preset_pollinations_free`)** — works immediately with **zero API key** so anyone can test Chat, Live, Imagine, and Arena right after install.
+- **Default Out-of-the-Box Provider**: **Pollinations AI (`preset_pollinations_free`)** - works immediately with **zero API key** so anyone can test Chat, Live, Imagine, and Arena right after install.
 - **200+ Provider Catalog (`ai/ProviderCatalog.kt` & `ai/ProviderPresets.kt`)**:
   - Searchable dropdown sheet (`ProviderSearchDropdownSheet` in `ui/chat/ChatSheets.kt`) accessible from Chat bar, Arena slots, Settings, and Onboarding.
   - Category filter chips: `All`, `Popular`, `Free`, `Frontier`, `Fast`, `Aggregator`, `Regional`, `Enterprise`, `Local`, `Offline`.
   - Common & Free/Keyless providers pinned first.
   - Supports **OpenAI-compatible**, **Anthropic**, **Google AI (Gemini native `/v1beta/models`)**, **Ollama**, **Pollinations**, and **On-Device Offline** protocols, plus **Custom Providers** (add/edit/delete).
-- **Bug Fix #1 — Key-First Live Model Fetching + ZERO Truncation**:
+- **Bug Fix #1 - Key-First Live Model Fetching + ZERO Truncation**:
   - `ProviderCatalogEntry.toEntity()`: For any provider where `requiresKey == true`, initializes `selectedModel = ""` and `cachedModelsJson = "[]"` so the app **never** pretends stale/ancient guessed models exist before pinging the user's key.
   - `UniversalLlmClient.fetchModels(...)`:
     - Rejects empty keys on keyed providers with a clear error instead of guessing.
@@ -64,13 +64,13 @@
     - `OnboardingScreen.kt` (`StartupProviderStep`): `"Ping Key & Fetch All Models"` + searchable scrollable `LazyColumn` of ALL returned models.
 
 ### B. Zero-Flash Cold Boot & Onboarding Guard
-- **Bug Fix #2 — Eliminated Split-Second Welcome/Onboarding Flash**:
+- **Bug Fix #2 - Eliminated Split-Second Welcome/Onboarding Flash**:
   - `PreferencesStore.kt` mirrors critical boot flags (`termsAccepted`, `guestMode`, `onboardingCompleted`, `activeProviderId`, `themePresetId`) synchronously into `SharedPreferences("cellium_boot_cache")` on every write and DataStore sync.
   - `ChatViewModel.kt` seeds `preferences: StateFlow<CelliumPreferences>` synchronously with `prefsStore.readCachedInitialPreferences()` and exposes `preferencesLoaded: StateFlow<Boolean>`.
-  - `CelliumApp.kt` renders a solid `visuals.voidBg` hold frame if `!prefsLoaded && !prefs.onboardingCompleted`, guaranteeing returning users NEVER see a 1–2 frame Onboarding/Welcome flash on launch.
+  - `CelliumApp.kt` renders a solid `visuals.voidBg` hold frame if `!prefsLoaded && !prefs.onboardingCompleted`, guaranteeing returning users NEVER see a 1-2 frame Onboarding/Welcome flash on launch.
 
 ### C. Full Local-First Room SQLite + Optional Private Google Account Sync
-- **Bug Fix #3 — Save ALL Keys, Stats, Preferences & Data to Google Account**:
+- **Bug Fix #3 - Save ALL Keys, Stats, Preferences & Data to Google Account**:
   - **Local-First**: Everything works 100% locally in Guest Mode via Room SQLite (`CelliumDatabase.kt`) + DataStore (`PreferencesStore.kt`).
   - **Optional Google Sign-In**: Uses Jetpack `CredentialManager` (`GetSignInWithGoogleOption`) in `core/AuthManager.kt` + Firebase Auth (never anonymous auth).
   - **Bidirectional Cloud Sync (`data/sync/CloudSyncManager.kt`)**:
@@ -105,7 +105,7 @@
   - Editing either a user bubble or Cel's bubble **explicitly prompts** whether to **Create a new branch** or **Edit in place**.
   - Branch sibling switcher (`< 1/2 >`) navigates between parallel conversation branches seamlessly.
 - **Composer Power Features (`ui/chat/ChatComposer.kt`)**:
-  - **`+` Attachment Menu**: Separate **Image Picker** (Android Photo Picker — zero storage permission) and **Raw File Upload** (`OpenDocument` reading text/code/JSON/PDF metadata into prompt context).
+  - **`+` Attachment Menu**: Separate **Image Picker** (Android Photo Picker - zero storage permission) and **Raw File Upload** (`OpenDocument` reading text/code/JSON/PDF metadata into prompt context).
   - **GBoard / Clipboard Rich Image Paste**: `contentReceiver` / clipboard paste support so images pasted from keyboards like Google GBoard attach directly to the prompt.
   - **Slash Command Menu (`/`)**: Instant popup of customizable Prompt Templates (`PromptTemplateEntity`) + built-in tool commands (`/search`, `/url`, etc.).
 - **Web Search & URL Reader (`ai/WebToolsClient.kt`)**:
@@ -113,13 +113,13 @@
 - **Per-Reply Telemetry & Session Management**:
   - Token speed (`tok/s`), latency (`ms`/`s`), token estimate, and estimated USD cost per reply.
   - Sessions drawer: Full-text content search, Pin, Archive, Auto-Title generation, Export Markdown / JSON, and Full App JSON Backup/Restore (`data/local/AppBackupManager.kt`).
-- **Arena Mode — 2-AI Group Chat (`ui/arena/ArenaController.kt`, `ui/arena/ArenaScreen.kt`)**:
+- **Arena Mode - 2-AI Group Chat (`ui/arena/ArenaController.kt`, `ui/arena/ArenaScreen.kt`)**:
   - Pick **AI A** (Provider + Model + Persona) and **AI B** (Provider + Model + Persona).
   - Send a topic/message and watch the 2 AIs converse back-and-forth automatically; **Pause / Resume / Stop** at any time; inject user messages mid-conversation whenever desired; persisted as `isArena = true` sessions in Room & Firestore.
 
 ### F. Multi-Provider Imagine Studio + Kaggle GPU `.json` Workflow
 - **`ui/imagine/ImagineStudioScreen.kt` + `ai/MultiImagineClient.kt`**:
-  - Supports **Pollinations (Free, No Key)**, **Kaggle GPU Notebook (`kaggle.json` import — exact PC Cellium flow)**, **Hugging Face Inference**, **OpenAI DALL-E / GPT-Image**, **Stability / Replicate**, and **Custom OpenAI Image Endpoints**.
+  - Supports **Pollinations (Free, No Key)**, **Kaggle GPU Notebook (`kaggle.json` import - exact PC Cellium flow)**, **Hugging Face Inference**, **OpenAI DALL-E / GPT-Image**, **Stability / Replicate**, and **Custom OpenAI Image Endpoints**.
   - Import `kaggle.json` file directly via document picker (`username` + `key` auto-extracted & synced if signed in) + configure kernel slug & HF model ID (`stabilityai/sdxl-turbo`, etc.).
   - Gallery persisted in Room (`ArtworkEntity`) with aspect ratio, seed, negative prompt, and save/share actions.
 
@@ -250,7 +250,7 @@ Right before this handoff, we fixed the user's final **3 bugs** across backend +
   1. Run `compile_applet` (or `gradle :app:assembleDebug --console=plain`) to verify the final 6 UI/import edits compile with zero errors.
   2. If the user asks for a minified release APK again:
      - Run `gradle :app:assembleRelease --console=plain` (R8 minification + resource shrinking are already configured in `app/build.gradle.kts` & `app/proguard-rules.pro`).
-     - Copy `app/build/outputs/apk/release/app-release.apk` into `/apk/Cel.Cellium-v2611.21.0-release.apk` (note: APK is ~171 MB because it bundles native C++ `.so` libraries for both `llama.cpp` GGUF and MediaPipe GenAI across ABIs; ABI splits could shrink per-arch APKs to ~55–65 MB if requested later).
+     - Copy `app/build/outputs/apk/release/app-release.apk` into `/apk/Cel.Cellium-v2611.21.0-release.apk` (note: APK is ~171 MB because it bundles native C++ `.so` libraries for both `llama.cpp` GGUF and MediaPipe GenAI across ABIs; ABI splits could shrink per-arch APKs to ~55-65 MB if requested later).
      - Copy `debug.keystore` -> `/apk/cellium-signing.keystore` ONLY if requested (never modify the root `debug.keystore`).
 
 ---
@@ -267,4 +267,4 @@ Right before this handoff, we fixed the user's final **3 bugs** across backend +
 - **Per-ABI Release APK Splits (`arm64-v8a`)**: Reduces the ~171 MB universal APK down to ~60 MB for modern Android phones while keeping both `.gguf` and `.task` native engines intact.
 - **Encrypted Cloud Key Vault Passphrase Option**: Optional client-side AES-GCM encryption layer on top of Firestore's owner-only TLS/at-rest storage for power users.
 - **Live Streaming Markdown Renderer**: Rich code-block syntax highlighting + one-tap "Copy Code" button inside chat bubbles.
-- **PC Version Parity Check**: Remind user that `https://github.com/HenryJayZ/CelSuite_Cellium_Source_Code` is external to this Android workspace — if they want Arena Mode or other features added to the **PC** app, they should share/open the PC repository in a separate session.
+- **PC Version Parity Check**: Remind user that `https://github.com/HenryJayZ/CelSuite_Cellium_Source_Code` is external to this Android workspace - if they want Arena Mode or other features added to the **PC** app, they should share/open the PC repository in a separate session.

@@ -618,7 +618,7 @@ class OnDeviceLlmEngine(
     fun deleteLocalModel(item: RegisteredLocalModel): Boolean {
         if (_status.value.modelPath == item.uriOrPath) unloadModel()
         return if (item.isContentUri) {
-            // Unmount only — never delete the user's original file in Downloads/Documents!
+            // Unmount only - never delete the user's original file in Downloads/Documents!
             runCatching {
                 appContext.contentResolver.releasePersistableUriPermission(
                     Uri.parse(item.uriOrPath),

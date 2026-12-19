@@ -2,10 +2,10 @@
 
 All notable changes to **CelSuite - Cellium** will be documented in this file.
 
-## [v2612.19.0] — 2026-12-19 — Android parity + embedded Kolab/KCT
+## [v2612.19.0] - 2026-12-19 - Android parity + embedded Kolab/KCT
 
 ### PC parity with Android v2612.15.1+
-- **🎭 Arena — Multi-AI Group Chat:** 2–8 participants with per-slot provider/model/persona selection, streaming turns, pause/resume/stop, mid-conversation message injection, saved Arena sessions, and JSON/Markdown export.
+- **🎭 Arena - Multi-AI Group Chat:** 2-8 participants with per-slot provider/model/persona selection, streaming turns, pause/resume/stop, mid-conversation message injection, saved Arena sessions, and JSON/Markdown export.
 - **🎨 Illume Studio:** multi-provider image studio with Kaggle GPU (existing backend) + Pollinations (free), AI Horde (free keyless), HuggingFace, OpenAI Images, and Custom OpenAI-compatible endpoints; prompt enhancement, sticky style chips, size/batch/seed, and a persistent local artwork gallery with Open / Send to Chat / Copy Path / Delete.
 - **🌐 Provider Catalog:** ported Android's 252-provider catalog with category filters + search; keyless providers (Pollinations, Ollama/LM Studio/local servers, Custom) now work without an API key; live model fetching handles Google Gemini pagination, Anthropic native pagination, Pollinations and Ollama `/api/tags`, and shows all fetched models.
 - **🕸 Web tools:** parallel Google News RSS + Bing RSS + DuckDuckGo search with dedupe/ranking and Wikipedia fallback; URL reader + Wikimedia image search; `/web <query>` and `/url <url>` slash commands plus a new agent `read_url` tool and upgraded `web_search`.
@@ -14,9 +14,11 @@ All notable changes to **CelSuite - Cellium** will be documented in this file.
 - **🔎 Recent Chats full-text search:** searches message content as well as titles.
 - **☁ KCT / Kolab merged into Cellium:** embedded sidebar page hosting full KCT (Dashboard, Session, Terminal, Files, Git, Chats, Quota, Settings) alongside Cellium. Draggable/collapsible Fullscreen/Fill dock (`>` compact / `<` expand), draggable top-left KCT hamburger page menu, Ctrl+= / Ctrl+- / Ctrl+0 terminal zoom, vertically stacked informative live vitals cards, animated toggle switches for every KCT checkbox, “Focus” renamed to “Fullscreen”, breadcrumb double-slash fix (`//kaggle/working/...`), stale-box path fallback, and friendly dead-tunnel recycle handling.
 - **Version:** PC + Android both named **v2612.19.0**.
-## [Unreleased] — Kaggle cloud image generation (BYOK) + companion orb polish
+- **Cleanup:** removed all em/en dashes from the app source and docs (no AI-tell punctuation), added full-text Recent Chats search.
+- **Android terminal helper:** floating mini text box + quick keys for Ctrl+Left/Right, Delete, Home, End, Tab, Esc, arrows and Ctrl+C; Kolab tab can be hidden from Settings > System for non-Kaggle users.
+## [Unreleased] - Kaggle cloud image generation (BYOK) + companion orb polish
 
-### 2026-11-12 — Provider out-of-budget (HTTP 402) errors now readable
+### 2026-11-12 - Provider out-of-budget (HTTP 402) errors now readable
 - The reported "Mistral keys don't work (Generation Error)" traced to the
   provider's billing, not the app: `/models` returns HTTP 200 for that key, but
   every chat completion (`mistral-medium-3-5`, `mistral-large-latest`,
@@ -131,7 +133,7 @@ All notable changes to **CelSuite - Cellium** will be documented in this file.
     cartoon LoRA off realism engines. Both use the Mini App's chef recipe
     (33 steps / CFG 7.0). The Mini App's old LoRA id `627178` is genuinely
     deleted upstream, so its living Illustrious twin is used instead.
-  - **Batch** (1–4 images per run, `out_NN.png` + seeds), **✨ Enhance** button
+  - **Batch** (1-4 images per run, `out_NN.png` + seeds), **✨ Enhance** button
     (Mini-App-style quality-prefix/tag expansion), negative prompt, steps/CFG/
     size/seed - ported from the Colab Mini App, still one-click friendly.
   - **Progress lives in chat now**: tiny nameless system bubbles (no floating
@@ -238,7 +240,7 @@ All notable changes to **CelSuite - Cellium** will be documented in this file.
 ### Added
 - **Chat sessions: right-click menu** - Open / Rename / Pin / Delete on every history entry; pinned chats sort first with 📌 prefix.
 - **Session hover dates** - tooltip shows creation date and last-chat date (`created` + `last_active` are now tracked on every turn).
-- **Cel voice volume to 200%** - new "Cel voice volume (TTS)" slider in Settings → Audio (10–200%, soft-saturated past 100%); applies to Kokoro + Edge, chat + live + preview.
+- **Cel voice volume to 200%** - new "Cel voice volume (TTS)" slider in Settings → Audio (10-200%, soft-saturated past 100%); applies to Kokoro + Edge, chat + live + preview.
 - **Session-history tool summaries** - the 🕘 history panel collapses `<agent_action>` tags to one `🔧 tool - ✓ status` line and unescapes args (no more `&quot;` soup).
 
 ### Fixed

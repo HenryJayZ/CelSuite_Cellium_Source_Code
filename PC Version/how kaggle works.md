@@ -1,19 +1,19 @@
-# 🎨 How Kaggle Works in Cellium — Full Image Pipeline & Android Porting Spec
+# 🎨 How Kaggle Works in Cellium - Full Image Pipeline & Android Porting Spec
 
 > **Audience:** Henny + the AI porting Cellium to Android.
 > **Status:** verified against the live source on **2026-11-27**.
-> **Rule:** if this document and the code ever disagree, the code wins — then fix this document.
+> **Rule:** if this document and the code ever disagree, the code wins - then fix this document.
 >
 > **Source of truth (PC app):**
-> - `cellium/services/kaggle_image.py` — backend, kernel template, presets, enhancer, datasets
-> - `cellium/services/model_cache.py` — server-side model cache (Phase 5)
-> - `cellium/services/kaggle_relay.py` — warm-cache v3 watcher + ntfy relay
-> - `cellium/services/image_tool.py` — the AI-callable `generate_image` tool + img2img
-> - `cellium/ui/widgets/imagine_dialog.py` — Imagine dialog (Simple/Advanced)
-> - `cellium/ui/settings/dialog.py` — “🖼️ Image Generation” settings tab
-> - `cellium/ui/main_window.py` — chat entry points, progress bubbles, gallery, warm cache
-> - `cellium/core/config.py` — every `kaggle_*` default
-> - `cellium/services/ai_workers.py` — where the `generate_image` tool is registered
+> - `cellium/services/kaggle_image.py` - backend, kernel template, presets, enhancer, datasets
+> - `cellium/services/model_cache.py` - server-side model cache (Phase 5)
+> - `cellium/services/kaggle_relay.py` - warm-cache v3 watcher + ntfy relay
+> - `cellium/services/image_tool.py` - the AI-callable `generate_image` tool + img2img
+> - `cellium/ui/widgets/imagine_dialog.py` - Imagine dialog (Simple/Advanced)
+> - `cellium/ui/settings/dialog.py` - “🖼️ Image Generation” settings tab
+> - `cellium/ui/main_window.py` - chat entry points, progress bubbles, gallery, warm cache
+> - `cellium/core/config.py` - every `kaggle_*` default
+> - `cellium/services/ai_workers.py` - where the `generate_image` tool is registered
 
 ---
 
@@ -26,8 +26,8 @@
 4. Script mode: the complete protocol
 5. The kernel script
 6. All the image features
-7. Phase 5 — server-side model cache
-8. Warm-cache v3 — the ntfy relay
+7. Phase 5 - server-side model cache
+8. Warm-cache v3 - the ntfy relay
 9. Security, privacy, secrets
 10. Android port blueprint
 11. Error catalog
@@ -56,8 +56,8 @@ Cellium (phone/PC)                         Kaggle (cloud GPU)
 - **No model on the device.** Kaggle downloads/loads the checkpoint; only the finished image comes back.
 - **4 image presets:** DreamShaper XL Turbo v2, Nova Cartoon XL, Juggernaut XL Ragnarok, Custom.
 - **Two execution modes:**
-  - **Script mode** — default, reliable. A fresh GPU VM per job, self-terminates at the end.
-  - **Warm-cache v3** — optional. One long-running GPU kernel holds the model in VRAM and receives jobs over an `ntfy.sh` relay; ~6–9 s per image after warm-up. Costs a GPU slot the whole time.
+  - **Script mode** - default, reliable. A fresh GPU VM per job, self-terminates at the end.
+  - **Warm-cache v3** - optional. One long-running GPU kernel holds the model in VRAM and receives jobs over an `ntfy.sh` relay; ~6-9 s per image after warm-up. Costs a GPU slot the whole time.
 - **The mobile port is pure Kotlin/HTTP.** No Python, no diffusers, no local GPU. The phone only builds a JSON payload + a Python script string, polls, and downloads a JPEG.
 
 ---
@@ -69,13 +69,13 @@ Cellium (phone/PC)                         Kaggle (cloud GPU)
 | Create a Kaggle account | `kaggle.com` | The key belongs to this account. |
 | **SMS-verify the phone** | Settings → Account → Phone Verification | **GPU quota stays locked until verified.** |
 | Create a **Legacy API Key** | `kaggle.com/settings/api` → *Create Legacy API Key* → *Continue* | Downloads `kaggle.json` = `{"username": "...", "key": "..."}`. |
-| Keep the key private | — | It can push kernels and read datasets as the user. |
+| Keep the key private | - | It can push kernels and read datasets as the user. |
 
 > ⚠️ **Legacy key, not the newer Bearer “API Token”.** Cellium authenticates with HTTP **Basic** `username:key`. The `kaggle.json` format is the correct one.
 >
 > ⚠️ **Kaggle’s free GPU quota is ~30 h/week** and resets weekly (Monday). A hung kernel can burn it, so every pushed script has a hard `sessionTimeoutSeconds` cap (2700 s = 45 min for renders, 3600 s = 1 h for cache builders/watchers).
 >
-> ✅ The PC app already has Henny’s `kaggle.json` at `~/Downloads/kaggle.json` and `~/.kaggle/kaggle.json` (`chmod 600`), with the key stored in the local (gitignored) `cerebrium_settings.json`. The Android app must store its own copy in **EncryptedSharedPreferences / Keystore** — never in a shared APK, never in logs.
+> ✅ The PC app already has Henny’s `kaggle.json` at `~/Downloads/kaggle.json` and `~/.kaggle/kaggle.json` (`chmod 600`), with the key stored in the local (gitignored) `cerebrium_settings.json`. The Android app must store its own copy in **EncryptedSharedPreferences / Keystore** - never in a shared APK, never in logs.
 
 ---
 
@@ -107,7 +107,7 @@ Cellium                          ntfy.sh                         Kaggle watcher 
 ────────                         ───────                         ─────────────────────
 POST cmd topic  ───────────────►  cmd topic  ── SSE ─────────────►  consume jobs
                                   (plain text JSON)                  load model ONCE
-                                                                     render 6–9 s/image
+                                                                     render 6-9 s/image
 GET res topic   ◄───────────────  res topic  ◄── SSE/JSON poll ───  heartbeat + result
 download JPEG   ◄───────────────  attachment ◄────────────────────  raw JPEG + Filename
 ```
@@ -130,7 +130,7 @@ The watcher is a **script** kernel (not a notebook) because Kaggle validates not
 ### 3.1 Why the exact IDs matter
 
 - **Civitai *version* IDs are safe.** `https://civitai.com/api/download/models/2329740` always serves that exact file.
-- **Civitai *model* IDs are a trap.** `https://civitai.com/api/download/models/133005` serves the page’s **latest** file — which once was a 151 MB different checkpoint (`MaouBigV1.2.safetensors`), not Juggernaut XL. That then failed with `CLIPTextModel weights missing`.
+- **Civitai *model* IDs are a trap.** `https://civitai.com/api/download/models/133005` serves the page’s **latest** file - which once was a 151 MB different checkpoint (`MaouBigV1.2.safetensors`), not Juggernaut XL. That then failed with `CLIPTextModel weights missing`.
 - If a user pastes `https://civitai.com/models/<id>`, the kernel resolves it through `GET https://civitai.com/api/v1/models/<id>` and picks the best **SDXL / Illustrious** version, skipping names containing `inpaint`. Direct `/api/download/models/<id>` URLs pass straight through.
 - The Mini App’s old Nova LoRA id `627178` is genuinely gone; the preset uses `1524099`, which is alive.
 
@@ -140,7 +140,7 @@ The watcher is a **script** kernel (not a notebook) because Kaggle validates not
 - Selecting a preset in **Settings** mirrors its mode, HF repo / Civitai URL, LoRA URL, steps and guidance into the editable fields (`_on_kaggle_preset_changed`).
 - The **actual request** uses the control/settings values. This matters for `/imagine` and the AI tool: they read `kaggle_steps` / `kaggle_guidance` from settings, not directly from `MODEL_PRESETS`.
 - `build_model_config()` applies a preset only when its `mode != "custom"`. The Custom preset deliberately falls back to the manual settings.
-- **LoRA strength** default `0.9`, range `0.1–2.0` in the UI.
+- **LoRA strength** default `0.9`, range `0.1-2.0` in the UI.
 
 ### 3.3 Quality tags are *not* automatic
 
@@ -161,7 +161,7 @@ If the prompt already starts with `score_` or `masterpiece`, it is returned unch
 , detailed illustration, cinematic lighting, sharp focus, 8k, highly detailed
 ```
 
-This is the “Mini App style” deterministic enhancer — no API key required.
+This is the “Mini App style” deterministic enhancer - no API key required.
 
 ---
 
@@ -171,18 +171,18 @@ This is the “Mini App style” deterministic enhancer — no API key required.
 
 | Field | Type | Default | Meaning |
 |---|---|---|---|
-| `prompt` | string | — | Positive prompt. |
+| `prompt` | string | - | Positive prompt. |
 | `negative_prompt` | string | `""` | What to avoid. |
-| `steps` | int | `28` | 1–100 in the UI. |
+| `steps` | int | `28` | 1-100 in the UI. |
 | `width` | int | `832` | Parsed from the size preset. |
 | `height` | int | `1216` | Parsed from the size preset. |
 | `seed` | int | `-1` | `-1` = random; `>=0` = deterministic. |
-| `guidance_scale` | float | `6.5` | 0–20 in the UI. |
-| `batch` | int | `1` | 1–20 in the dialog. |
+| `guidance_scale` | float | `6.5` | 0-20 in the UI. |
+| `batch` | int | `1` | 1-20 in the dialog. |
 | `init_b64` | string | `""` | Base64 JPEG for img2img “edit last”. |
 | `denoise` | float | `0.75` | img2img strength; tool default `0.7`. |
 
-### 4.2 Step A — validate credentials
+### 4.2 Step A - validate credentials
 
 ```
 GET https://www.kaggle.com/api/v1/datasets/list?user=<username>&page=1
@@ -199,7 +199,7 @@ User-Agent: Cellium/1.0
 
 The settings test runs this on a background thread and emits a Qt signal back to the UI. Android: do it in a coroutine and update a `StateFlow`.
 
-### 4.3 Step B — make sure no previous job is active
+### 4.3 Step B - make sure no previous job is active
 
 Before pushing, the backend asks for the status of `cloud-render-w1`:
 
@@ -212,7 +212,7 @@ Content-Type: application/json
 
 If the status is `queued` or `running`, it waits (5 s poll, up to 15 min) so two jobs never fight over the same kernel slug. If the user cancels, it raises `cancelled`.
 
-### 4.4 Step C — push the kernel
+### 4.4 Step C - push the kernel
 
 ```
 POST https://www.kaggle.com/api/v1/kernels/push
@@ -254,9 +254,9 @@ Exact payload:
 {"ref": "<username>/<actual-slug>", "refNullable": "..."}
 ```
 
-Use the **returned** slug for every later status/log/output poll. The PC `_push_kernel()` currently hardcodes `cloud-render-w1`; the cache builder and warm-cache code parse `ref`. For the Android port, **always parse `ref`** — it is the robust behaviour.
+Use the **returned** slug for every later status/log/output poll. The PC `_push_kernel()` currently hardcodes `cloud-render-w1`; the cache builder and warm-cache code parse `ref`. For the Android port, **always parse `ref`** - it is the robust behaviour.
 
-### 4.5 Step D — poll status
+### 4.5 Step D - poll status
 
 ```
 POST https://www.kaggle.com/api/v1/kernels/status
@@ -298,7 +298,7 @@ Status vocabulary → normalized state:
 - status was cancelled → `cancelled`
 - otherwise → `kaggle_error` with the log tail.
 
-### 4.6 Step E — fetch outputs
+### 4.6 Step E - fetch outputs
 
 ```
 POST https://www.kaggle.com/api/v1/kernels/output
@@ -320,7 +320,7 @@ Response:
 
 - Paginate while `nextPageToken` / `next_page_token` is present.
 - Accept `fileName` or `file_name`.
-- Image filter: `^out(_\d+)?\.(jpg|jpeg|png)$` — the kernel writes `out.jpg` for batch 1 and `out_01.jpg … out_20.jpg` for batches.
+- Image filter: `^out(_\d+)?\.(jpg|jpeg|png)$` - the kernel writes `out.jpg` for batch 1 and `out_01.jpg … out_20.jpg` for batches.
 - Sort by filename; download each `url` (no auth needed; signed URL).
 - If `meta.json` exists, save it next to the first image and parse `{"seeds": [...], "seconds": N}`.
 - If the response is **not** `application/json`, treat the whole body as one raw image (binary fallback).
@@ -336,7 +336,7 @@ Response:
 
 **Default output dir:** `<UserData>/generated_images` (Android: app-specific Pictures dir, then publish to MediaStore).
 
-### 4.7 Step F — stealth wipe (optional, default ON)
+### 4.7 Step F - stealth wipe (optional, default ON)
 
 After a successful download, the backend pushes a **CPU-only** script to the same slug:
 
@@ -359,7 +359,7 @@ print('[stealth] Cloud traces cleared.')
 
 Payload differences: `enableGpu: false`, `enableInternet: false`, no dataset sources. It overwrites the notebook code and empties the output tab, leaving no prompt/image trace on Kaggle.
 
-> ⚠️ **Race caveat:** the wipe uses the same kernel slug. On the PC it runs asynchronously after the download. For Android, do it **after** the image is safely saved and **before** allowing the next job to push to the same slug — or make it a serialized step. If you fire a new render immediately, the wipe push can replace the new kernel.
+> ⚠️ **Race caveat:** the wipe uses the same kernel slug. On the PC it runs asynchronously after the download. For Android, do it **after** the image is safely saved and **before** allowing the next job to push to the same slug - or make it a serialized step. If you fire a new render immediately, the wipe push can replace the new kernel.
 
 ### 4.8 Result object
 
@@ -377,12 +377,12 @@ GenerationResult(
 
 | Scenario | Time |
 |---|---|
-| HF DreamShaper cold (pip + model download + load) | ~2–4 min |
-| Civitai 7 GB cold (download + load) | ~5–8 min |
+| HF DreamShaper cold (pip + model download + load) | ~2-4 min |
+| Civitai 7 GB cold (download + load) | ~5-8 min |
 | Mounted Phase-5 cache (no download) | much faster; model load still dominates |
-| Warm-cache v3, model already in VRAM | **6–9 s per 512×512 image** (8 steps) |
+| Warm-cache v3, model already in VRAM | **6-9 s per 512×512 image** (8 steps) |
 | Warm-cache watcher cold start (HF DreamShaper) | **~165 s** |
-| Warm-cache watcher cold start (7.1 GB Civitai mount) | **~11–12 min** (hence the 900 s warm deadline) |
+| Warm-cache watcher cold start (7.1 GB Civitai mount) | **~11-12 min** (hence the 900 s warm deadline) |
 | Kaggle queue wait | up to a few minutes; normal |
 
 ---
@@ -391,7 +391,7 @@ GenerationResult(
 
 ### 5.1 Base template
 
-The backend builds the script by `str.replace` on `__CFG_JSON__` and `__MODEL_LOADER__`. **Never use `str.format`** — the generated code contains braces/dicts. Every user string is embedded with `repr()`, so a prompt/token/URL can never break out of its string literal.
+The backend builds the script by `str.replace` on `__CFG_JSON__` and `__MODEL_LOADER__`. **Never use `str.format`** - the generated code contains braces/dicts. Every user string is embedded with `repr()`, so a prompt/token/URL can never break out of its string literal.
 
 ```python
 import json, time, subprocess, sys
@@ -657,7 +657,7 @@ if CFG.get("lora_url"):
 ### 5.6 Dependency pins (do not “modernize” blindly)
 
 - `diffusers>=0.34` (render template); the watcher uses `diffusers>=0.34,<0.35`.
-- `transformers>=4.41,<5` — Kaggle’s Python 3.13 + `transformers` 5 broke with `FLAX_WEIGHTS_NAME` ImportError.
+- `transformers>=4.41,<5` - Kaggle’s Python 3.13 + `transformers` 5 broke with `FLAX_WEIGHTS_NAME` ImportError.
 - `accelerate`, `safetensors`.
 - If you change these, re-run a live smoke test; a green build is not proof.
 
@@ -677,14 +677,14 @@ if CFG.get("lora_url"):
 | AI tool `generate_image` | Only when **⋯ More → 🎨 Enable Image Gen** is ON. |
 | Welcome chip “🎨 Generate an image” | Opens the dialog. |
 
-### 6.2 Imagine dialog — Simple vs Advanced
+### 6.2 Imagine dialog - Simple vs Advanced
 
 **Simple (default):**
 
 - ✨ Prompt
 - 🍯 Sticky style + quick-style dropdown
 - 🖼 Resolution
-- 🔢 Images (batch 1–20)
+- 🔢 Images (batch 1-20)
 - Cancel / 🎨 Generate
 
 **Advanced:**
@@ -692,7 +692,7 @@ if CFG.get("lora_url"):
 - 🤖 Model engine (4 presets)
 - ✨ Prompt enhancer (Model Hub list or “Local tags (offline)”)
 - 🚫 Negative prompt
-- ⚙️ Steps (1–100), Guidance (0–20), Seed (-1…2147483647) + “Random each time”
+- ⚙️ Steps (1-100), Guidance (0-20), Seed (-1…2147483647) + “Random each time”
 - Everything from Simple
 
 **Persistence keys** (written on close/generate):
@@ -737,7 +737,7 @@ Exact style presets:
 
 | Label | Tags appended |
 |---|---|
-| `✨ Select aesthetic style…` | — |
+| `✨ Select aesthetic style…` | - |
 | `🌸 Masterpiece Anime (Clean)` | `masterpiece, best quality, ultra-detailed anime aesthetic, expressive eyes, vibrant colors, clean lineart` |
 | `📼 Retro 90s Cel Animation (Nostalgic)` | `retro anime aesthetic, 1990s cel animation style, nostalgic color palette, retro anime screengrab, grain texture` |
 | `🧸 Chibi Kawaii (Super Cute)` | `chibi style, kawaii aesthetic, rounded soft proportions, pastel palette, super cute, adorable expression` |
@@ -745,7 +745,7 @@ Exact style presets:
 | `🌆 Cyberpunk Neon (Futuristic)` | `cyberpunk aesthetic, vibrant neon lighting, reflections, rainy night city, high-tech glow, volumetric haze` |
 | `🎨 Soft Watercolor (Dreamy)` | `soft watercolor painting, delicate brushstrokes, watercolor wash, ethereal lighting, gentle pastel tones` |
 
-> The `/imagine` command also appends the sticky prompt. The **AI tool does not** — it passes the prompt exactly as the model wrote it.
+> The `/imagine` command also appends the sticky prompt. The **AI tool does not** - it passes the prompt exactly as the model wrote it.
 
 ### 6.4 Sizes (exact list)
 
@@ -764,7 +764,7 @@ Exact style presets:
 
 Parsing rule: split on `" ("`, then split on `"x"`; fall back to `832x1216`.
 
-### 6.5 Batch (1–20)
+### 6.5 Batch (1-20)
 
 - The kernel loops `batch` times.
 - Seeds: if `seed >= 0`, each image uses `seed + i`; if `seed == -1`, each uses `(int(time.time()*1000) + i) % 2**32`.
@@ -819,11 +819,11 @@ worst quality, low quality, ugly, blurry, deformed, bad anatomy, watermark, sign
 - Triggered by the AI tool’s `edit_last: true` (e.g. *“put a clown face on the cat”*).
 - The last generated image is downscaled so its longest side is **1024 px**, JPEG quality **85**, base64 (ASCII).
 - The kernel builds `StableDiffusionXLImg2ImgPipeline(**pipe.components)` from the already-loaded pipeline.
-- `strength` = `denoise`; backend default `0.75`, tool default `0.7`; UI schema range 0.4–0.9.
+- `strength` = `denoise`; backend default `0.75`, tool default `0.7`; UI schema range 0.4-0.9.
 - The init image is embedded in `CFG["init_b64"]`; the same model/LoRA is reused.
 - Output is a normal `out.jpg`; the result replaces the chat image and updates `hub.last_image`.
 
-> **Implemented nuance:** `hub.last_image` is set by the **tool** after each `generate_image` call. Images generated through the dialog are tracked separately (`_last_generated_image_to_append`) for auto-attachment to the next user message, but they do **not** automatically become the tool’s img2img source. For Android parity, either reproduce this exactly or improve it by setting the “last image” pointer from **every** successful render — document which you choose.
+> **Implemented nuance:** `hub.last_image` is set by the **tool** after each `generate_image` call. Images generated through the dialog are tracked separately (`_last_generated_image_to_append`) for auto-attachment to the next user message, but they do **not** automatically become the tool’s img2img source. For Android parity, either reproduce this exactly or improve it by setting the “last image” pointer from **every** successful render - document which you choose.
 
 ### 6.10 AI tool: `generate_image`
 
@@ -938,13 +938,13 @@ Failures appear as a red nameless bubble with a short message (up to 600 chars) 
 - Model Source: `HuggingFace (public repo)` / `Civitai (single file URL)`
 - HF Repo ID, HF Token (masked, optional)
 - Civitai URL, Civitai Token (masked, optional)
-- LoRA URL, LoRA Strength (0.1–2.0, step 0.05)
+- LoRA URL, LoRA Strength (0.1-2.0, step 0.05)
 
 **Generation Defaults:**
 
-- Steps (1–100)
+- Steps (1-100)
 - Default Size
-- Guidance Scale (0–20)
+- Guidance Scale (0-20)
 - Default Negative Prompt
 - Output Folder + Browse + Open
 
@@ -984,7 +984,7 @@ kaggle_enhancer_model
 
 ---
 
-## 7. Phase 5 — ☁️ server-side model cache (zero model bytes on the phone)
+## 7. Phase 5 - ☁️ server-side model cache (zero model bytes on the phone)
 
 ### 7.1 Why
 
@@ -1088,7 +1088,7 @@ GET /datasets/view/<user>/<slug>
 - `200` → `totalBytes` reflects real storage.
 - `healthy` if `totalBytes >= 1,000,000` (1 MB).
 - `< 1 MB` → `⚠️ empty shell`; treat as broken.
-- `files: []` in `/datasets/view` is normal — the view endpoint does not list files. Use `GET /datasets/list/<owner>/<slug>` if you need the file list.
+- `files: []` in `/datasets/view` is normal - the view endpoint does not list files. Use `GET /datasets/list/<owner>/<slug>` if you need the file list.
 - `GET /datasets/list` is unreliable (returns 0 rows on this account). **Use `view` for discovery, not `list`.**
 
 `refresh_cache_map()` probes all Civitai presets concurrently (max 4 workers, 12 s timeout) and returns:
@@ -1128,7 +1128,7 @@ GET /datasets/view/<user>/<slug>
 | Size read back | **7,105,350,162 bytes** → `healthy: true` |
 | Render from mounted cache | `model from mounted cache: /kaggle/input/datasets/henrycarm/cellium-cache-juggernaut-xl-ragnarok/model.safetensors` |
 | App receipt | `🖼 IMAGE out_mounted1.jpg seed=7 size=64436 B` (valid 512×512 JPEG) |
-| Phone/PC traffic | JSON only — **0 model bytes** |
+| Phone/PC traffic | JSON only - **0 model bytes** |
 
 ### 7.7 Cache landmines
 
@@ -1143,7 +1143,7 @@ GET /datasets/view/<user>/<slug>
 
 ---
 
-## 8. Warm-cache v3 — the ntfy relay (optional turbo)
+## 8. Warm-cache v3 - the ntfy relay (optional turbo)
 
 ### 8.1 Why a relay
 
@@ -1152,7 +1152,7 @@ Kaggle’s public API **cannot inject prompts into a running kernel**. A persist
 - App → `cmd` topic → watcher.
 - Watcher → `res` topic → app.
 
-The watcher loads the model **once** into VRAM and renders each job in **6–9 s**.
+The watcher loads the model **once** into VRAM and renders each job in **6-9 s**.
 
 ### 8.2 Topics
 
@@ -1171,7 +1171,7 @@ POST https://ntfy.sh/<cmd-topic>
 body: {"jobs": [ {...}, {...} ], "ts": 1234567890.0}
 ```
 
-- **Plain-text body** (`data=...`), **not** `Content-Type: application/json`. ntfy parses a JSON content type as its own message struct and drops unknown fields — the publish returns 200 but the watcher receives an empty message.
+- **Plain-text body** (`data=...`), **not** `Content-Type: application/json`. ntfy parses a JSON content type as its own message struct and drops unknown fields - the publish returns 200 but the watcher receives an empty message.
 - The watcher unwraps `msg["jobs"]`; treating every envelope as one job made `job.get("id")` `None` and silently dropped the whole batch.
 - `?since=all` on the watcher SSE subscription replays the topic cache, so jobs queued while the model was still loading are not lost.
 - The watcher also has `started_ids` + `done_ids` guards so a replayed batch cannot render twice.
@@ -1231,8 +1231,8 @@ body: {"jobs": [ {...}, {...} ], "ts": 1234567890.0}
 - The app marks the cache `ready` on the first heartbeat, then **republishes pending jobs once** (the watcher may have subscribed after the app published).
 - Hard cap: **3600 s**; idle stop: **600 s**. The watcher self-kills with `os._exit(0)`.
 - The app pushes the watcher as a **script** kernel, private, GPU, internet, `sessionTimeoutSeconds: 3600`, with a **unique title/slug per start** (`cellium-warm-cache-<6hex>`); if Kaggle returns `409` (“title already in use”), it retries once with a new tag.
-- Warm deadline: **900 s**. A 7.1 GB Civitai mount + parse can take ~11–12 min; if it doesn’t warm in 15 min, the app falls back to script mode.
-- If the kernel ends/errors or the heartbeat goes stale, pending jobs are **requeued through the normal script path** — images are never lost.
+- Warm deadline: **900 s**. A 7.1 GB Civitai mount + parse can take ~11-12 min; if it doesn’t warm in 15 min, the app falls back to script mode.
+- If the kernel ends/errors or the heartbeat goes stale, pending jobs are **requeued through the normal script path** - images are never lost.
 
 ### 8.6 Quota warning
 
@@ -1252,11 +1252,11 @@ The warm cache **holds a GPU slot for the whole session** (up to 1 h). It is off
 | Metric | Value |
 |---|---|
 | Watcher ready (HF DreamShaper, cold) | **164.9 s** |
-| Render after warm-up | **6–9 s** per 512×512 image (8 steps) |
+| Render after warm-up | **6-9 s** per 512×512 image (8 steps) |
 | Jobs delivered end-to-end | **3 / 3** |
-| Downloaded files | valid 512×512 RGB JPEG, 48–71 KB |
+| Downloaded files | valid 512×512 RGB JPEG, 48-71 KB |
 | Regression suite | **112 passed / 0 failed** |
-| Phone/PC traffic | JSON only — 0 model bytes |
+| Phone/PC traffic | JSON only - 0 model bytes |
 
 ### 8.9 Warm-cache landmines
 
@@ -1277,7 +1277,7 @@ The warm cache **holds a GPU slot for the whole session** (up to 1 h). It is off
 
 1. **BYOK.** Each user’s key stays on their device. Never ship a shared Kaggle key in an APK.
 2. **Never log the key.** The PC uses masked `QLineEdit`s and never `dev_log`s the key. Android: never put `Authorization` in Logcat, crash reports, analytics, or error toasts.
-3. **Private kernels/datasets.** `isPrivate: true` on every push. The kernel script contains the prompt and possibly a Civitai/HF token — keep it private.
+3. **Private kernels/datasets.** `isPrivate: true` on every push. The kernel script contains the prompt and possibly a Civitai/HF token - keep it private.
 4. **Injection-proof script generation.** Every user value is embedded as a `repr()`-safe literal via `str.replace` on `__TOKEN__` placeholders. Never interpolate raw prompts into Python source with f-strings.
 5. **Stealth wipe.** After download, the CPU-only clean script overwrites the kernel code and empties `/kaggle/working`. Default ON. Note the same-slug race (4.7).
 6. **ntfy is public.** Topics are unguessable UUIDs but not authenticated. Do **not** put API keys, Kaggle credentials, or private user data in job JSON. Prompts and images are visible to anyone who knows the topic; treat that as acceptable only because the topic is random and short-lived.
@@ -2203,7 +2203,7 @@ object GalleryPublisher {
 |---|---|
 | Imagine glass panel | `ModalBottomSheet` with `GlassCard` background (blur via `RenderEffect` on API 31+, fallback gradient) |
 | Simple/Advanced segmented control | `SingleChoiceSegmentedButtonRow` |
-| Prompt | `OutlinedTextField` (multiline, 5–6 lines) |
+| Prompt | `OutlinedTextField` (multiline, 5-6 lines) |
 | Sticky style + quick style | `OutlinedTextField` + `ExposedDropdownMenuBox` |
 | Model engine | `ExposedDropdownMenuBox` with the 4 labels |
 | Enhancer | Dropdown + `✨ Enhance` `FilledTonalButton` with busy/retry states |
@@ -2211,7 +2211,7 @@ object GalleryPublisher {
 | Steps/Guidance | `Slider` + numeric label, or `OutlinedTextField` with validation |
 | Seed + random | `OutlinedTextField` + `Switch` |
 | Size | `ExposedDropdownMenuBox` |
-| Batch | `Slider` 1–20 + value label |
+| Batch | `Slider` 1-20 + value label |
 | Generate | Gradient `Button` (purple → pink) |
 | Progress | `StatusCard` with stage icon, text, elapsed; cancel button |
 | Result | `LazyVerticalGrid` of rounded images + seed caption; tap → fullscreen `ZoomableImage` |
@@ -2221,7 +2221,7 @@ object GalleryPublisher {
 **UX rules to preserve:**
 
 - Progress is a small in-chat bubble, not a modal spinner.
-- Stage changes are immediate; identical heartbeats are throttled (33 s on PC; 5–10 s is fine on mobile).
+- Stage changes are immediate; identical heartbeats are throttled (33 s on PC; 5-10 s is fine on mobile).
 - The finished image lands inline; the seed is visible.
 - Errors are a red bubble/card with a short message, not a crash dialog.
 - The “Enable Image Gen” toggle hides the tool from the AI entirely when off.
@@ -2265,7 +2265,7 @@ image_gen_enabled
 If you port it:
 
 - Use OkHttp `EventSource` (or a raw SSE reader) against `https://ntfy.sh/<res>/sse`.
-- Publish jobs with `RequestBody.create("text/plain", json)` — **not** JSON media type.
+- Publish jobs with `RequestBody.create("text/plain", json)` - **not** JSON media type.
 - Keep a `ConcurrentHashMap<String, Job>` for dedupe (`started`, `done`).
 - Pair metadata + attachment FIFO; sanitize JPEG bytes.
 - Heartbeat every 25 s → mark ready; republish pending once.
@@ -2296,7 +2296,7 @@ If you port it:
 | Large image | Downscaled to 1024 for img2img; no OOM |
 | Stealth ON | Kernel code/output wiped after download |
 | Cache healthy | Render mounts dataset; no 7 GB download |
-| Warm cache | Ready heartbeat; 6–9 s image; stop pill works |
+| Warm cache | Ready heartbeat; 6-9 s image; stop pill works |
 | Security | No key in Logcat, crash report, or screenshot |
 
 ### 10.16 Parity checklist
@@ -2306,7 +2306,7 @@ If you port it:
 - [ ] HF / Civitai / Custom model source + tokens
 - [ ] LoRA URL + strength, non-fatal failure
 - [ ] 10 sizes, default `832x1216 (9:16)`
-- [ ] Steps 1–100, guidance 0–20, seed -1/random, batch 1–20
+- [ ] Steps 1-100, guidance 0-20, seed -1/random, batch 1-20
 - [ ] Negative prompt default
 - [ ] Prompt + sticky + 6 quick styles
 - [ ] Local enhancer + LLM enhancer with retry/cancel
@@ -2329,10 +2329,10 @@ If you port it:
 |---|---|---|---|
 | `invalid_credentials` | 401 | Invalid Kaggle username or API key | Re-import key |
 | `no_gpu_quota` | 403 / quota text | Connected but no GPU quota (verify phone) | Verify phone / wait for weekly reset |
-| `quota` | `failureMessage` contains quota/accelerator | Weekly GPU quota exhausted (30h/wk) — resets Monday | Wait |
+| `quota` | `failureMessage` contains quota/accelerator | Weekly GPU quota exhausted (30h/wk) - resets Monday | Wait |
 | `push_failed` | Push HTTP error | Failed to push kernel: … | Retry; check key/quota |
 | `rate_limited` | 429 | Retrying in Ns… | Auto backoff |
-| `queued` | — | Waiting for GPU… | Wait |
+| `queued` | - | Waiting for GPU… | Wait |
 | `timeout` | Poll > dynamic timeout | Generation timed out (N min) | Retry; smaller batch |
 | `cancelled` | User cancel | Cancelled by user | Retry |
 | `kaggle_error` | Script error | Kaggle job failed: … + log tail | Inspect log; model URL/token |
@@ -2341,7 +2341,7 @@ If you port it:
 | `dataset_create_failed` | Cache create failed | … | Delete/recreate |
 | `dataset_version_failed` | 403 `datasets.update` | … | Delete → create |
 | `cache_push_failed` | Builder push failed | … | Retry |
-| `enhance: rate_limit` | 429 | Rate-limited — retry 1/3 in 2s… | Auto 2/4/8 |
+| `enhance: rate_limit` | 429 | Rate-limited - retry 1/3 in 2s… | Auto 2/4/8 |
 | `enhance: auth` | 401/403 | Check the provider key | Fix key |
 | `enhance: network` | Network | … | Retry |
 | `enhance: empty` | Empty completion | Enhancer returned empty text | Retry |
@@ -2408,7 +2408,7 @@ If you port it:
 11. **ntfy upload replaces the body.** Metadata must be its own message; pair FIFO.
 12. **Batch envelope.** The watcher must unwrap `msg["jobs"]`.
 13. **Late subscriber.** Use `?since=all` and republish pending on first heartbeat.
-14. **Warm deadline.** 7.1 GB mount can take ~11–12 min; don’t use a 180 s budget.
+14. **Warm deadline.** 7.1 GB mount can take ~11-12 min; don’t use a 180 s budget.
 15. **`/kernels/output` log** is often a JSON-serialized list of events; parse `{"data": ...}`.
 16. **Binary fallback** may save a JPEG with a `.png` name. Detect magic bytes (`FF D8 FF`) and name correctly.
 17. **`with_suffix(".meta.json")`** on the first image produces `<name>.meta.json`; keep the seed metadata.
@@ -2437,7 +2437,7 @@ If you port it:
 | `cellium/services/kaggle_relay.py` | `NtfyRelay`, `WATCHER_TEMPLATE`, `build_watcher_script`, `CacheManager`, `_jpeg_payload` |
 | `cellium/services/image_tool.py` | `ImageToolHub`, `image_to_b64`, `ImagineTool` |
 | `cellium/ui/widgets/imagine_dialog.py` | `STYLE_PRESETS`, `SIZES`, `ImagineDialog` |
-| `cellium/ui/settings/dialog.py` | Image Generation tab (~4180–4490), save (~5627–5648), import/test (~2814–2893), cache rows (~2921–3050) |
+| `cellium/ui/settings/dialog.py` | Image Generation tab (~4180-4490), save (~5627-5648), import/test (~2814-2893), cache rows (~2921-3050) |
 | `cellium/ui/main_window.py` | `_build_kaggle_backend`, `_on_imagine_generate`, `_handle_imagine_command`, `_kaggle_start_job`, `_on_kaggle_progress`, `_on_kaggle_finished`, `_send_generated_images`, `_init_image_tool_hub`, `_get_cache_manager`, `_imagine_via_cache` |
 | `cellium/core/config.py` | `DEFAULT_SETTINGS` `kaggle_*` |
 | `cellium/services/ai_workers.py` | `generate_image` registration + system prompt rule |

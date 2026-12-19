@@ -589,7 +589,7 @@ class ArenaController(
                 val persona = resolvePersona(p.personaId)
                 val prov = providersProvider().firstOrNull { it.id == p.providerId }?.name
                     ?: ProviderCatalog.byId(p.providerId)?.name ?: p.providerId
-                appendLine("- **AI ${p.slot} · ${persona.name}** — `${p.modelName}` ($prov)")
+                appendLine("- **AI ${p.slot} · ${persona.name}** - `${p.modelName}` ($prov)")
             }
             appendLine()
             appendLine("## Conversation")
@@ -1004,7 +1004,7 @@ class ArenaController(
                     val backoffMs = (1200L * attempt).coerceAtMost(6000L)
                     _state.value = _state.value.copy(
                         streamingContent = "",
-                        retryStatusText = "Rate limited / busy — retrying AI $slot ($attempt/$retryMaxLabel)...",
+                        retryStatusText = "Rate limited / busy - retrying AI $slot ($attempt/$retryMaxLabel)...",
                     )
                     delay(backoffMs)
                 }

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# CelSuite Cellium (Gemini Android) — Autonomous Mobile APK Builder
+# CelSuite Cellium (Gemini Android) - Autonomous Mobile APK Builder
 # Bumps date-based version (YYMM.DD.V), compiles Vite web bundle,
 # syncs assets to Android project, and runs Gradle debug assembly.
 

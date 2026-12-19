@@ -84,7 +84,7 @@ test('blocks directory traversal on /apk/ download routes and resolves /download
 test('extractVersionFromFilename and formatBytes handle edge cases cleanly', () => {
   assert.equal(extractVersionFromFilename('Cel.Cellium-v2612.3.0-release.apk'), 'v2612.3.0');
   assert.equal(extractVersionFromFilename('app-release.apk'), '');
-  assert.equal(formatBytes(0), '—');
-  assert.equal(formatBytes(NaN), '—');
+  assert.equal(formatBytes(0), '-');
+  assert.equal(formatBytes(NaN), '-');
   assert.equal(formatBytes(32505856), '31.00 MB');
 });

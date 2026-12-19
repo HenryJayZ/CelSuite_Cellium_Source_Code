@@ -184,7 +184,7 @@ class MultiImagineClient(private val context: Context) {
                         val msg = e.localizedMessage.orEmpty()
                         if (apiKey.isBlank() && (msg.contains("402") || msg.contains("503") || msg.contains("429"))) {
                             DevLogBuffer.add("WARN", "Illume", "Pollinations keyless failed ($msg); auto-falling back to AI Horde free cluster.")
-                            onStatusUpdate?.invoke("Pollinations busy — switching to free AI Horde GPU...")
+                            onStatusUpdate?.invoke("Pollinations busy - switching to free AI Horde GPU...")
                             usedProvider = "aihorde"
                             usedModel = "Auto (Fastest)"
                             fetchAiHorde(

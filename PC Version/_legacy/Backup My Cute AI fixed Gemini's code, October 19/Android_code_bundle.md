@@ -356086,7 +356086,7 @@ suspicion: `pywhispercpp` (needs C++ whisper build), `onnxruntime` + `kokoro`
 (`numpy`, `requests`, `openai`, `mistune`, `emoji`, `edge-tts`, `openwakeword`).
 - If the whole stack has recipes (or wheels): **go A** - write `pysidedeploy.spec`,
   build with buildozer in cloud CI, and the "perfect version" is done in days.
-- If 1–2 deps are unbuildable: **go C** - replace just those (e.g. server-side
+- If 1-2 deps are unbuildable: **go C** - replace just those (e.g. server-side
   STT/TTS) and keep the rest.
 - If the native stack is hopeless: **continue B** - the skeleton, converter,
   and 6 h shift loop are already wired; work through `input/cellium/` module by

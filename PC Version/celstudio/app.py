@@ -1,4 +1,4 @@
-"""CelStudio Kaggle — the application window."""
+"""CelStudio Kaggle - the application window."""
 
 from __future__ import annotations
 
@@ -109,12 +109,12 @@ ATTENTION_META = {
 }
 
 PAGE_META = (
-    ("Dashboard", "Your AI runs on Kaggle's internet — this laptop only carries a tiny control stream."),
+    ("Dashboard", "Your AI runs on Kaggle's internet - this laptop only carries a tiny control stream."),
     ("Session", "Attach, detach, or fire a headless task and come back later."),
     ("Terminal", "The real OpenCode TUI, streamed from your Kaggle box."),
     ("Files", "Browse, edit, upload, download and move anything on the box."),
-    ("Git", "Commit, push, branch and clone — the token is already on the box."),
-    ("Chats", "OpenCode conversations on the box or this PC — read, sync, export."),
+    ("Git", "Commit, push, branch and clone - the token is already on the box."),
+    ("Chats", "OpenCode conversations on the box or this PC - read, sync, export."),
     ("Quota", "Weekly accelerator hours, straight from your Kaggle account."),
     ("Settings", "Appearance, defaults and the one-time connection details."),
 )
@@ -266,7 +266,7 @@ class _FocusNavButton(QPushButton):
         self.setObjectName("focusNavBtn")
         self.setFixedSize(38, 38)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setToolTip("KCT menu — Dashboard, Session, Terminal, Files, Git, Chats, Quota, Settings")
+        self.setToolTip("KCT menu - Dashboard, Session, Terminal, Files, Git, Chats, Quota, Settings")
         self._menu_factory = None
         self._save_cb = None
         self._press_pos: QPoint | None = None
@@ -438,7 +438,7 @@ class MainWindow(QMainWindow):
         # Embedded Cellium page sets this to drive Fullscreen/Fill on the host.
         self._embedded_focus_callback = None
 
-        self.setWindowTitle("CelStudio Kaggle — KColab")
+        self.setWindowTitle("CelStudio Kaggle - KColab")
         self.resize(1380, 880)
         self.setMinimumSize(1120, 720)
 
@@ -567,7 +567,7 @@ class MainWindow(QMainWindow):
         self.fill_pause.setObjectName("fillPause")
         self.fill_pause.setCursor(Qt.PointingHandCursor)
         self.fill_pause.setToolTip(
-            "Detach the OpenCode stream while it keeps running in tmux on the box — "
+            "Detach the OpenCode stream while it keeps running in tmux on the box - "
             "zero TUI traffic while paused; Resume reattaches. "
             "An idle box-side watcher alerts on rate limits/errors."
         )
@@ -580,7 +580,7 @@ class MainWindow(QMainWindow):
         self.focus_drop.setFixedWidth(380)
         self.focus_drop.setToolTip(
             "Drop files or folders here to push them to /kaggle/working/Uploads "
-            "on the box — OpenCode sees them immediately."
+            "on the box - OpenCode sees them immediately."
         )
         self.focus_drop.paths_dropped.connect(self._upload_paths)
         self.focus_drop.browse_files.connect(self._pick_upload_files)
@@ -921,7 +921,7 @@ class MainWindow(QMainWindow):
         self.launch_btn.clicked.connect(self._launch_clicked)
         body.addWidget(self.launch_btn)
 
-        self.login_hint = QLabel("Sign in to Kaggle first — one browser popup, then it is remembered.")
+        self.login_hint = QLabel("Sign in to Kaggle first - one browser popup, then it is remembered.")
         self.login_hint.setObjectName("caption")
         self.login_hint.setWordWrap(True)
         body.addWidget(self.login_hint)
@@ -1014,8 +1014,8 @@ class MainWindow(QMainWindow):
         body.addWidget(title)
         text = QLabel(
             "OpenCode runs on Kaggle, so the model traffic never crosses your link.\n\n"
-            "• Close the lid — tmux keeps `oc` alive.\n"
-            "• Come back — attach with one click.\n"
+            "• Close the lid - tmux keeps `oc` alive.\n"
+            "• Come back - attach with one click.\n"
             "• F11 hides everything but OpenCode.\n"
             "• Files tab browses, edits and downloads anything on the box.\n"
             "• Drop files on /Uploads/ and the AI sees them instantly."
@@ -1051,7 +1051,7 @@ class MainWindow(QMainWindow):
     def _copy_console(self, console: QPlainTextEdit) -> None:
         text = console.toPlainText()
         if not text.strip():
-            self._toast("Console is empty — nothing to copy.", "info")
+            self._toast("Console is empty - nothing to copy.", "info")
             return
         QApplication.clipboard().setText(text)
         self._toast(f"Copied {len(text)} characters to the clipboard.", "info")
@@ -1103,10 +1103,10 @@ class MainWindow(QMainWindow):
         grid = QGridLayout()
         grid.setHorizontalSpacing(26)
         grid.setVerticalSpacing(6)
-        self.acc_value = QLabel("—")
-        self.sid_value = QLabel("—")
-        self.ver_value = QLabel("—")
-        self.started_value = QLabel("—")
+        self.acc_value = QLabel("-")
+        self.sid_value = QLabel("-")
+        self.ver_value = QLabel("-")
+        self.started_value = QLabel("-")
         for column, (label_text, value) in enumerate(
             (
                 ("Accelerator", self.acc_value),
@@ -1165,7 +1165,7 @@ class MainWindow(QMainWindow):
         body.addLayout(cycle_row)
         cycle_note = QLabel(
             "Saves /kaggle/working and OpenCode chats, stops the box, then starts a new "
-            "one that restores them. CPU only — GPU hours are weekly-capped."
+            "one that restores them. CPU only - GPU hours are weekly-capped."
         )
         cycle_note.setObjectName("caption")
         cycle_note.setWordWrap(True)
@@ -1193,7 +1193,7 @@ class MainWindow(QMainWindow):
 
         self.zen_box = ToggleSwitch("Don't sync Zen key")
         self.zen_box.setToolTip(
-            "Keep your personal OpenCode Zen credential off the box \u2014 it uses "
+            "Keep your personal OpenCode Zen credential off the box - it uses "
             "its own free account instead."
         )
         self.zen_box.setChecked(bool(getattr(self.cfg, "skip_opencode_zen", True)))
@@ -1227,7 +1227,7 @@ class MainWindow(QMainWindow):
         body.addLayout(checkpoint_row)
 
         self.session_note = QLabel(
-            "The terminal opens a real PTY on Kaggle. Start `oc` there — it lives inside tmux, "
+            "The terminal opens a real PTY on Kaggle. Start `oc` there - it lives inside tmux, "
             "so closing the laptop only detaches; `oc` (or this button) attaches again."
         )
         self.session_note.setObjectName("caption")
@@ -1329,7 +1329,7 @@ class MainWindow(QMainWindow):
         self.pause_btn.setObjectName("ghost")
         self.pause_btn.setCursor(Qt.PointingHandCursor)
         self.pause_btn.setToolTip(
-            "Detach the OpenCode stream while it keeps running in tmux on the box — "
+            "Detach the OpenCode stream while it keeps running in tmux on the box - "
             "zero TUI traffic while paused; Resume reattaches. "
             "An idle box-side watcher alerts on rate limits/errors."
         )
@@ -1352,7 +1352,7 @@ class MainWindow(QMainWindow):
         self.focus_btn = QPushButton("⛶  Fullscreen")
         self.focus_btn.setObjectName("ghost")
         self.focus_btn.setCursor(Qt.PointingHandCursor)
-        self.focus_btn.setToolTip("Fullscreen, OpenCode only — F11")
+        self.focus_btn.setToolTip("Fullscreen, OpenCode only - F11")
         # clicked(bool) would land in force= and cancel the toggle; drop it.
         self.focus_btn.clicked.connect(lambda: self._toggle_focus())
         toolbar.addWidget(self.focus_btn, 1)
@@ -1362,7 +1362,7 @@ class MainWindow(QMainWindow):
         self.fill_btn.setCursor(Qt.PointingHandCursor)
         self.fill_btn.setToolTip(
             "Fill the window (chrome hidden) without going fullscreen"
-            " \u2014 Alt-Tab keeps working"
+            " - Alt-Tab keeps working"
         )
         self.fill_btn.clicked.connect(lambda: self._toggle_focus(fullscreen=False))
         toolbar.addWidget(self.fill_btn, 1)
@@ -1551,7 +1551,7 @@ class MainWindow(QMainWindow):
         body.addLayout(chain_row)
         chain_note = QLabel(
             "Next build: the box uploads state, starts its own next version and runs "
-            "with your PC off. Staged here so the wiring is ready — currently disabled."
+            "with your PC off. Staged here so the wiring is ready - currently disabled."
         )
         chain_note.setObjectName("caption")
         chain_note.setWordWrap(True)
@@ -1749,7 +1749,7 @@ class MainWindow(QMainWindow):
 
     def _load_settings_ui(self) -> None:
         self.wall_combo.clear()
-        self.wall_combo.addItem("None — solid dark", "")
+        self.wall_combo.addItem("None - solid dark", "")
         for path in sorted(paths.WALLPAPER_DIR.glob("CelWeave*")):
             if path.suffix.lower() in {".png", ".jpg", ".jpeg", ".webp"}:
                 self.wall_combo.addItem(path.stem, str(path))
@@ -1859,7 +1859,7 @@ class MainWindow(QMainWindow):
         self._schedule_save()
 
     def _schedule_save(self) -> None:
-        """Debounced persistence — every tweak survives a restart."""
+        """Debounced persistence - every tweak survives a restart."""
         if not getattr(self, "_save_ready", False):
             return
         self._save_timer.start(650)
@@ -2059,7 +2059,7 @@ class MainWindow(QMainWindow):
     def _paste_clipboard(self) -> bool:
         """Paste into the live TUI, or upload to /kaggle/working/Uploads."""
         if not self.live or self.live.tunnel == "sshx":
-            self._toast("Launch a box first — pasted items land on the box.", "error")
+            self._toast("Launch a box first - pasted items land on the box.", "error")
             return False
         terminal = getattr(self, "terminal", None)
         stack = getattr(self, "stack", None)
@@ -2120,7 +2120,7 @@ class MainWindow(QMainWindow):
             self._log(f"Pasted {len(text)} characters → {uploads.REMOTE_DIR}")
             self._toast(f"Pasted text → /Uploads/ ({len(text)} chars)", "info")
         else:
-            self._toast("Clipboard is empty — copy a screenshot or text first.", "info")
+            self._toast("Clipboard is empty - copy a screenshot or text first.", "info")
             return False
 
         self._prune_clipboard(target_dir)
@@ -2130,17 +2130,17 @@ class MainWindow(QMainWindow):
     def _terminal_image_paste(self, path: str) -> None:
         """Ctrl+V over the TUI: the box has no clipboard, so upload and stage it."""
         if not self._upload_ready():
-            self._toast("Launch a box first \u2014 pasted images land on the box.", "error")
+            self._toast("Launch a box first - pasted images land on the box.", "error")
             return
         if getattr(self, "_upload_cancel", None) is not None:
-            self._toast("An upload is already running \u2014 one at a time.", "info")
+            self._toast("An upload is already running - one at a time.", "info")
             return
         name = Path(path).name
         remote = f"{uploads.REMOTE_DIR}/{name}"
         self._upload_paste_remote = remote
         self._log(f"Pasted screenshot \u2192 {remote}")
         self._toast(
-            f"Screenshot \u2192 /Uploads/{name} \u2014 its path lands in the prompt", "info"
+            f"Screenshot \u2192 /Uploads/{name} - its path lands in the prompt", "info"
         )
         self._upload_paths([path])
 
@@ -2161,11 +2161,11 @@ class MainWindow(QMainWindow):
 
     def _upload_ready(self) -> bool:
         if not self.live:
-            self._toast("Launch a box first — drops land on the Kaggle box.", "error")
+            self._toast("Launch a box first - drops land on the Kaggle box.", "error")
             return False
         if self.live.tunnel == "sshx":
             self._toast(
-                "Browser-terminal mode can’t take drops yet — launch a Cloudflare box.",
+                "Browser-terminal mode can’t take drops yet - launch a Cloudflare box.",
                 "error",
             )
             self._log(
@@ -2196,7 +2196,7 @@ class MainWindow(QMainWindow):
         if not self._upload_ready():
             return
         if self._upload_cancel is not None:
-            self._toast("An upload is already running — one at a time.", "info")
+            self._toast("An upload is already running - one at a time.", "info")
             return
         clean = [path for path in paths if path and Path(path).exists()]
         if not clean:
@@ -2245,7 +2245,7 @@ class MainWindow(QMainWindow):
         for zone in self._drop_widgets():
             zone.set_done(f"{len(names)} item(s) · {size} · {remote} on box")
         self._toast(
-            f"{', '.join(names[:3])} is on the box — your AI sees /kaggle/working/Uploads.",
+            f"{', '.join(names[:3])} is on the box - your AI sees /kaggle/working/Uploads.",
             "ok",
         )
         self._log(
@@ -2495,10 +2495,10 @@ class MainWindow(QMainWindow):
         self._select_accelerator(accelerator)
         self.hours_slider.setValue(int(max(1, min(hours, 12))))
         self._log(
-            f"Kaggle still has {version} ({status.lower()}) — resuming that run, "
+            f"Kaggle still has {version} ({status.lower()}) - resuming that run, "
             "not pushing a new version."
         )
-        self._toast("Your Kaggle run is queued — waiting for a free machine.", "info")
+        self._toast("Your Kaggle run is queued - waiting for a free machine.", "info")
         self._set_busy(True, "QUEUED")
         self.stages.setVisible(True)
         self.stages.reset()
@@ -2533,7 +2533,7 @@ class MainWindow(QMainWindow):
             self._goto(SETTINGS_INDEX)
             return
         if self.live:
-            self._toast("A box is already live — open the terminal.", "info")
+            self._toast("A box is already live - open the terminal.", "info")
             return
 
         fast = bool(getattr(self.cfg, "cpu_lane", True))
@@ -2561,12 +2561,12 @@ class MainWindow(QMainWindow):
             self._set_busy(True, "QUEUED")
             self._update_session_ui()
             self._log(
-                f"Resuming {queued.get('version')} — Kaggle already has this run queued; "
+                f"Resuming {queued.get('version')} - Kaggle already has this run queued; "
                 "no new version will be pushed."
             )
         else:
             if fast:
-                self._log("Fast CPU lane: driving the Kaggle editor — no GPU queue, no GPU hours.")
+                self._log("Fast CPU lane: driving the Kaggle editor - no GPU queue, no GPU hours.")
                 self._log("Kaggle persistence stays on, so files and chats survive the 12 h end.")
             else:
                 self._log("Launching a private Kaggle box…")
@@ -2613,7 +2613,7 @@ class MainWindow(QMainWindow):
             self._restart_pending = True
             self._queue_cancelled = True
             self._queue_event.set()
-            self._toast("Cancelling the stuck launch — restarting fresh…", "info")
+            self._toast("Cancelling the stuck launch - restarting fresh…", "info")
             self._log("Restart box: cancelling current launch…")
             return
         if self.busy:
@@ -2668,7 +2668,7 @@ class MainWindow(QMainWindow):
         self._update_session_ui()
         self._update_account_ui()
         self.stages.mark("ready")
-        self._toast("Kaggle box is live — Open terminal now streams `oc` right here 🎀", "ok")
+        self._toast("Kaggle box is live - Open terminal now streams `oc` right here 🎀", "ok")
         self._refresh_quota()
         self._lane_fail = 0
         self._lane_reason = ""
@@ -2697,8 +2697,8 @@ class MainWindow(QMainWindow):
         if not any(marker in key for marker in markers):
             return False
         self._launch_recovery += 1
-        self._log(f"Detected a stuck Kaggle editor — auto-restarting once: {message}")
-        self._toast("Kaggle's editor session is stuck — auto-restarting once…", "info")
+        self._log(f"Detected a stuck Kaggle editor - auto-restarting once: {message}")
+        self._toast("Kaggle's editor session is stuck - auto-restarting once…", "info")
         self._begin_restart()
         return True
 
@@ -2775,7 +2775,7 @@ class MainWindow(QMainWindow):
         if not self.live:
             return
         self._log(
-            "Box vitals stopped answering — the poller is backing off. "
+            "Box vitals stopped answering - the poller is backing off. "
             "The interactive lane keepalive keeps running."
         )
         if not self.busy:
@@ -2844,7 +2844,7 @@ class MainWindow(QMainWindow):
                 self._box_lost("the tunnel stopped answering")
                 return
             if self._tunnel_fail == 1:
-                self._log("The box tunnel missed a health check — rechecking next cycle.")
+                self._log("The box tunnel missed a health check - rechecking next cycle.")
             return
         self._tunnel_fail = 0
         if result.get("ok"):
@@ -2862,7 +2862,7 @@ class MainWindow(QMainWindow):
                 self._box_lost("Kaggle reports the interactive session ended")
             elif self._no_session_fail == 1:
                 self._log(
-                    "Kaggle shows no interactive session — rechecking once "
+                    "Kaggle shows no interactive session - rechecking once "
                     "before clearing the LIVE state."
                 )
             return
@@ -2922,11 +2922,11 @@ class MainWindow(QMainWindow):
             self._toast("Wait for the current task to finish first.", "info")
             return
         if not self.live:
-            self._toast("Launch a box first — checkpoints upload from the live box.", "warn")
+            self._toast("Launch a box first - checkpoints upload from the live box.", "warn")
             return
         if getattr(self.live, "tunnel", "cloudflare") == "sshx":
             self._toast(
-                "Checkpoints need the SSH tunnel — browser-terminal mode can't upload.",
+                "Checkpoints need the SSH tunnel - browser-terminal mode can't upload.",
                 "warn",
             )
             return
@@ -2978,7 +2978,7 @@ class MainWindow(QMainWindow):
             if manual:
                 self._toast(f"Checkpoint skipped: {reason}.", "info")
             return
-        self._log("Checkpoint saved — files and chats are in the private GitHub release.")
+        self._log("Checkpoint saved - files and chats are in the private GitHub release.")
         if manual:
             self._toast("Checkpoint saved to the private GitHub backup ✨", "ok")
 
@@ -3021,7 +3021,7 @@ class MainWindow(QMainWindow):
         if hasattr(self, "session_pill"):
             self.session_pill.set_state("STALE", "warn")
         self._update_session_ui()
-        self._toast("The box ended — Start is available again.", "warn")
+        self._toast("The box ended - Start is available again.", "warn")
 
     # ------------------------------------------------------------------ session ui
 
@@ -3032,22 +3032,22 @@ class MainWindow(QMainWindow):
                 target += f":{self.live.port}"
             self.host_label.setText(f"{target}  ·  {self.live.tunnel}")
             self.acc_value.setText(config.accelerator_label(self.live.accelerator))
-            self.sid_value.setText(self.live.session_id or "—")
-            self.ver_value.setText(self.live.version or "—")
+            self.sid_value.setText(self.live.session_id or "-")
+            self.ver_value.setText(self.live.version or "-")
             self.started_value.setText(
                 datetime.fromtimestamp(self.live.started_at).strftime("%Y-%m-%d %H:%M")
                 if self.live.started_at
-                else "—"
+                else "-"
             )
             self.session_pill.set_state("LIVE", "ok")
             if not self.busy:
                 self.header_pill.set_state("LIVE", "ok")
         else:
             self.host_label.setText("No box yet")
-            self.acc_value.setText("—")
-            self.sid_value.setText("—")
-            self.ver_value.setText("—")
-            self.started_value.setText("—")
+            self.acc_value.setText("-")
+            self.sid_value.setText("-")
+            self.ver_value.setText("-")
+            self.started_value.setText("-")
             self.timer_label.setText("00:00:00")
             self.timer_caption.setText("Launch a box to start the clock.")
             self.session_pill.set_state("NO BOX", "idle")
@@ -3108,7 +3108,7 @@ class MainWindow(QMainWindow):
         if hasattr(self, "session_note"):
             if self.live and self.live.tunnel == "sshx":
                 self.session_note.setText(
-                    "Browser terminal via sshx — closing the tab or laptop does not stop the "
+                    "Browser terminal via sshx - closing the tab or laptop does not stop the "
                     "shell. Reopen the same URL and run `oc`."
                 )
             else:
@@ -3121,7 +3121,7 @@ class MainWindow(QMainWindow):
         )
         self.restart_btn.setEnabled(self._restart_available())
         self.launch_btn.setText(
-            "Box is live — open the terminal"
+            "Box is live - open the terminal"
             if self.live
             else "Launch on Kaggle"
         )
@@ -3163,7 +3163,7 @@ class MainWindow(QMainWindow):
         if hasattr(self, "dash_timer"):
             self.dash_timer.setText(f"{hours:02d}:{minutes:02d}:{secs:02d}")
         if seconds <= 0:
-            self.timer_caption.setText("The box reached its timer — it is saving now.")
+            self.timer_caption.setText("The box reached its timer - it is saving now.")
         else:
             self.timer_caption.setText(
                 f"ends around {datetime.fromtimestamp(self.live.ends_at).strftime('%H:%M')}"
@@ -3173,7 +3173,7 @@ class MainWindow(QMainWindow):
         self.cfg.skip_opencode_zen = bool(checked)
         self._schedule_save()
         self._toast(
-            "Zen key stays local \u2014 boxes use their free account."
+            "Zen key stays local - boxes use their free account."
             if checked
             else "Zen key will be synced to the box.",
             "info",
@@ -3201,8 +3201,8 @@ class MainWindow(QMainWindow):
         if getattr(self, "_auto_stamp", "") == stamp:
             return
         self._auto_stamp = stamp
-        self._log(f"Auto-launch at {self.cfg.auto_launch_at} — starting a box.")
-        self._toast("Scheduled launch — starting your box.", "info")
+        self._log(f"Auto-launch at {self.cfg.auto_launch_at} - starting a box.")
+        self._toast("Scheduled launch - starting your box.", "info")
         self._start()
 
     def _cycle_settings_changed(self) -> None:
@@ -3212,7 +3212,7 @@ class MainWindow(QMainWindow):
         if self.live and self.cfg.unlimited:
             left = max(0, int(self.live.seconds_left) - self.cfg.unlimited_lead * 60)
             when = time.strftime("%H:%M", time.localtime(time.time() + left))
-            self._toast(f"Unlimited mode on — next recycle around {when}.", "info")
+            self._toast(f"Unlimited mode on - next recycle around {when}.", "info")
 
     def _maybe_cycle(self) -> None:
         """Unlimited mode: save, stop and chain a fresh box before the cap."""
@@ -3229,9 +3229,9 @@ class MainWindow(QMainWindow):
         hours = float(self.live.hours or self.cfg.default_hours)
         lane = getattr(self.live, "lane", "batch")
         self._log(
-            f"Unlimited mode: {int(self.live.seconds_left // 60)} min left — saving and recycling."
+            f"Unlimited mode: {int(self.live.seconds_left // 60)} min left - saving and recycling."
         )
-        self._toast("Unlimited mode — saving and restarting your box…", "info")
+        self._toast("Unlimited mode - saving and restarting your box…", "info")
         self._set_busy(True, "RECYCLING")
         cfg = self.cfg
 
@@ -3268,7 +3268,7 @@ class MainWindow(QMainWindow):
         self._lane_fail = 0
         self._lane_reason = ""
         QTimer.singleShot(2500, self._lane_keepalive)
-        self._toast("New box is live — unlimited mode chained the session.", "ok")
+        self._toast("New box is live - unlimited mode chained the session.", "ok")
         self._log("Unlimited mode: new box is live; files and chats restore from the last version.")
 
     def _cycle_failed(self, message: str) -> None:
@@ -3278,7 +3278,7 @@ class MainWindow(QMainWindow):
         if hasattr(self, "unlimited_box"):
             self.unlimited_box.setChecked(False)
         self._log(f"Unlimited mode stopped: {message}")
-        self._toast(f"Auto-restart failed: {message} — mode switched off.", "error")
+        self._toast(f"Auto-restart failed: {message} - mode switched off.", "error")
 
     def _connect(self) -> None:
         if not self.live:
@@ -3402,10 +3402,10 @@ class MainWindow(QMainWindow):
                 self.showMaximized()
             if fullscreen:
                 self.exit_focus.setText("\u2921   Exit Fullscreen  \u00b7  F11")
-                self._toast("Now real fullscreen \u2014 F11 to come back.", "info")
+                self._toast("Now real fullscreen - F11 to come back.", "info")
             else:
                 self.exit_focus.setText("\u2921   Exit Fullscreen  \u00b7  Alt-Tab works")
-                self._toast("Fill mode \u2014 maximized, not fullscreen.", "info")
+                self._toast("Fill mode - maximized, not fullscreen.", "info")
             self.exit_focus.show()
             self.exit_focus.raise_()
             self._place_exit()
@@ -3429,10 +3429,10 @@ class MainWindow(QMainWindow):
                 self.showMaximized()
             if fullscreen:
                 self.exit_focus.setText("\u2921   Exit Fullscreen  \u00b7  F11")
-                self._toast("Fullscreen mode \u2014 F11 or the button brings the rest back.", "info")
+                self._toast("Fullscreen mode - F11 or the button brings the rest back.", "info")
             else:
                 self.exit_focus.setText("\u2921   Exit Fullscreen  \u00b7  Alt-Tab works")
-                self._toast("Fill mode \u2014 maximized, not fullscreen. Alt-Tab still works.", "info")
+                self._toast("Fill mode - maximized, not fullscreen. Alt-Tab still works.", "info")
             self.exit_focus.show()
             self.exit_focus.raise_()
             self._place_exit()
@@ -3602,7 +3602,7 @@ class MainWindow(QMainWindow):
             "Reattach the OpenCode stream over SSH and repaint its current screen"
             if paused
             else (
-                "Detach the OpenCode stream while it keeps running in tmux on the box — "
+                "Detach the OpenCode stream while it keeps running in tmux on the box - "
                 "zero TUI traffic while paused; Resume reattaches. "
                 "An idle box-side watcher alerts on rate limits/errors."
             )
@@ -3619,13 +3619,13 @@ class MainWindow(QMainWindow):
             if paused:
                 if getattr(self.terminal, "is_detached", lambda: False)():
                     self.terminal_hint.setText(
-                        "Stream paused — TUI SSH detached, so zero TUI bytes cross the link. "
+                        "Stream paused - TUI SSH detached, so zero TUI bytes cross the link. "
                         "OpenCode keeps running in tmux; Resume reattaches. The box-side "
                         "watcher stays idle and only sends on rate limits/errors."
                     )
                 else:
                     self.terminal_hint.setText(
-                        "Stream paused — no TUI reads; clicking Resume stream continues."
+                        "Stream paused - no TUI reads; clicking Resume stream continues."
                     )
             elif self.terminal.is_running():
                 self.terminal_hint.setText(
@@ -3693,7 +3693,7 @@ class MainWindow(QMainWindow):
         if len(detail) > 180:
             detail = detail[:177].rstrip() + "…"
         self._log(f"Attention · {title}: {detail or 'no details'}")
-        self._toast(f"{title} — {detail}" if detail else title, tone)
+        self._toast(f"{title} - {detail}" if detail else title, tone)
         QApplication.alert(self, 7000)
         self._notify_desktop(title, f"{detail}\n\n{advice}" if detail else advice)
 
@@ -3757,7 +3757,7 @@ class MainWindow(QMainWindow):
                 QStyle.StandardPixmap.SP_MessageBoxWarning
             )
         tray = QSystemTrayIcon(icon, self)
-        tray.setToolTip("CelStudio Kaggle — KColab")
+        tray.setToolTip("CelStudio Kaggle - KColab")
         tray.messageClicked.connect(self._open_alert_from_notification)
         tray.activated.connect(self._tray_activated)
         tray.show()
@@ -4002,7 +4002,7 @@ class MainWindow(QMainWindow):
         else:
             antigravity_text = ""
         self._toast(
-            f"OpenCode synced — {result.get('providers', 0)} providers, "
+            f"OpenCode synced - {result.get('providers', 0)} providers, "
             f"{result.get('model', 'default model')}{keys}{creds}{antigravity_text}{github}",
             "ok",
         )

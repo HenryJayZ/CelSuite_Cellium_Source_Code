@@ -420,7 +420,7 @@ On first boot (`is_first_launch == true`), the app intercepts navigation and dis
 
 * **4GB System RAM (Baseline Galaxy A03):**
 * Default Context: strictly `1024` tokens.
-* Recommended Model Tier: 0.5B – 1.5B (e.g., Qwen2.5-Coder-0.5B / 1.5B Q4_K_M, SmolLM2-1.7B).
+* Recommended Model Tier: 0.5B - 1.5B (e.g., Qwen2.5-Coder-0.5B / 1.5B Q4_K_M, SmolLM2-1.7B).
 
 
 * **6GB System RAM:**
@@ -467,7 +467,7 @@ On first boot (`is_first_launch == true`), the app intercepts navigation and dis
 ### 10.2 Speech Bubble Float
 
 * Speech responses in overlay mode generate a rounded translucent caption bubble above Cel's head.
-* Bubble persists for exactly **15 seconds** (configurable in Live Mode Settings: 5s – 60s) before smoothly fading out via alpha animation.
+* Bubble persists for exactly **15 seconds** (configurable in Live Mode Settings: 5s - 60s) before smoothly fading out via alpha animation.
 
 ---
 

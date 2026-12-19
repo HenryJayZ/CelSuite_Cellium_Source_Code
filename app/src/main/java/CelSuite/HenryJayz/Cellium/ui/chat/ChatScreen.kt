@@ -299,7 +299,7 @@ fun ChatScreen(
                 }
                 deviceLivePartial = ""
                 if (deviceManualActive) {
-                    // User hasn't tapped Stop yet — keep listening seamlessly!
+                    // User hasn't tapped Stop yet - keep listening seamlessly!
                     launchSingleDeviceListen()
                 } else {
                     deviceStopConsumed = true
@@ -555,7 +555,7 @@ fun ChatScreen(
     val isActiveSessionOfflineQueued = ui.activeSessionId != null && ui.activeSessionId in ui.offlineQueuedSessions
     val runningBgTaskCount = remember(backgroundAgentTasks) { backgroundAgentTasks.count { it.status == "running" } }
 
-    // No redundant .statusBarsPadding() here — CelliumApp Scaffold handles safeDrawing + consumeWindowInsets
+    // No redundant .statusBarsPadding() here - CelliumApp Scaffold handles safeDrawing + consumeWindowInsets
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
@@ -1134,7 +1134,7 @@ fun ChatScreen(
                 ) {
                     Icon(Icons.Rounded.CloudOff, contentDescription = null, tint = CelAmber, modifier = Modifier.size(16.dp))
                     Text(
-                        text = "Offline, sending later — auto-sends as soon as connection returns",
+                        text = "Offline, sending later - auto-sends as soon as connection returns",
                         style = MaterialTheme.typography.labelSmall,
                         color = CelAmber,
                         modifier = Modifier.weight(1f),

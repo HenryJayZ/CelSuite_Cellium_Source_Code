@@ -393,7 +393,7 @@ def _stamp(value: float) -> str:
     try:
         return time.strftime("%Y-%m-%d %H:%M", time.localtime(float(value)))
     except (TypeError, ValueError, OSError):
-        return "—"
+        return "-"
 
 
 def tokens_total(session: dict) -> int:

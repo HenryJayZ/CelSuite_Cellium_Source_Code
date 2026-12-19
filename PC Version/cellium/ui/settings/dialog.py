@@ -1768,7 +1768,7 @@ class ModelManagerWidget(QWidget):
                 self.on_prov_selected(name)
                 if self.chat_app:
                     self.chat_app.show_toast(
-                        f"Selected {name} — paste a key or click Fetch All Models if keyless.",
+                        f"Selected {name} - paste a key or click Fetch All Models if keyless.",
                         icon="🌐",
                     )
         except Exception as exc:

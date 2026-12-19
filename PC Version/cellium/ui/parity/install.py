@@ -85,11 +85,11 @@ def install_parity(cls) -> None:
                 # fallback: insert before the stretch / status labels
                 idx = max(0, lay.count() - 5)
             entries = [
-                ("  🎭 Arena", "Multi-AI group chat — 2 to 8 models debate, pause, resume, inject, export",
+                ("  🎭 Arena", "Multi-AI group chat - 2 to 8 models debate, pause, resume, inject, export",
                  self.open_arena_view),
                 ("  🎨 Illume Studio", "Multi-provider image generation + local gallery (Pollinations, AI Horde, HuggingFace, OpenAI, Kaggle GPU)",
                  self.open_illume_view),
-                ("  ☁ Kaggle Box (KCT)", "Embedded Kolab / KCT — Kaggle box launch, terminal, files, git, chats, quota & live vitals",
+                ("  ☁ Kaggle Box (KCT)", "Embedded Kolab / KCT - Kaggle box launch, terminal, files, git, chats, quota & live vitals",
                  self.open_kolab_view),
             ]
             for offset, (label, tip, cb) in enumerate(entries):

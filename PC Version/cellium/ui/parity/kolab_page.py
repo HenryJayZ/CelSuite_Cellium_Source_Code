@@ -42,7 +42,7 @@ class KolabPage(QWidget):
         back = style_button(QPushButton("← Back to Cellium Chat"), "ghost")
         back.clicked.connect(self.back_requested.emit)
         header_lay.addWidget(back)
-        title = QLabel("☁ Kolab — Kaggle Box + OpenCode (KCT)")
+        title = QLabel("☁ Kolab - Kaggle Box + OpenCode (KCT)")
         title.setStyleSheet("color: #EAF2FF; font-size: 13px; font-weight: 800; border: none; background: transparent;")
         header_lay.addWidget(title)
         self.header_hint = QLabel("Embedded KCT · F11 Fullscreen · draggable ☰ menu in Fullscreen/Fill")

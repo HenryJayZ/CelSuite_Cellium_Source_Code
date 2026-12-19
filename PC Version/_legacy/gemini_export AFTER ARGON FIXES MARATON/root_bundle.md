@@ -179,7 +179,7 @@ view.blink_now()
   `bottom_bar`, `mid_bar`, `exclamation`, `blush`, `perm_blush`, `tear`,
   `cartoon_sweat`, `dust`).
 - Validation mirrors the archived Opus rules exactly (bounds `-500..1100` × `-500..900`,
-  kind `[A-Za-z_]{1,32}`, 1–2048 points), so anything that loaded there loads here.
+  kind `[A-Za-z_]{1,32}`, 1-2048 points), so anything that loaded there loads here.
 - 76 base expressions × 9 style modifiers = a 684-variant grid per gender.
   The 728 recovered expressions cover only 32 bases' variants; `complete_matrix()`
   fills the rest procedurally, giving 760 files per gender.
@@ -900,7 +900,7 @@ All notable changes to **CelSuite - Cellium** will be documented in this file.
 ### Added
 - **Chat sessions: right-click menu** - Open / Rename / Pin / Delete on every history entry; pinned chats sort first with 📌 prefix.
 - **Session hover dates** - tooltip shows creation date and last-chat date (`created` + `last_active` are now tracked on every turn).
-- **Cel voice volume to 200%** - new "Cel voice volume (TTS)" slider in Settings → Audio (10–200%, soft-saturated past 100%); applies to Kokoro + Edge, chat + live + preview.
+- **Cel voice volume to 200%** - new "Cel voice volume (TTS)" slider in Settings → Audio (10-200%, soft-saturated past 100%); applies to Kokoro + Edge, chat + live + preview.
 - **Session-history tool summaries** - the 🕘 history panel collapses `<agent_action>` tags to one `🔧 tool - ✓ status` line and unescapes args (no more `&quot;` soup).
 
 ### Fixed
@@ -1671,7 +1671,7 @@ On first boot (`is_first_launch == true`), the app intercepts navigation and dis
 
 * **4GB System RAM (Baseline Galaxy A03):**
 * Default Context: strictly `1024` tokens.
-* Recommended Model Tier: 0.5B – 1.5B (e.g., Qwen2.5-Coder-0.5B / 1.5B Q4_K_M, SmolLM2-1.7B).
+* Recommended Model Tier: 0.5B - 1.5B (e.g., Qwen2.5-Coder-0.5B / 1.5B Q4_K_M, SmolLM2-1.7B).
 
 
 * **6GB System RAM:**
@@ -1718,7 +1718,7 @@ On first boot (`is_first_launch == true`), the app intercepts navigation and dis
 ### 10.2 Speech Bubble Float
 
 * Speech responses in overlay mode generate a rounded translucent caption bubble above Cel's head.
-* Bubble persists for exactly **15 seconds** (configurable in Live Mode Settings: 5s – 60s) before smoothly fading out via alpha animation.
+* Bubble persists for exactly **15 seconds** (configurable in Live Mode Settings: 5s - 60s) before smoothly fading out via alpha animation.
 
 ---
 
@@ -2306,7 +2306,7 @@ Windows & Linux: Mic Privacy Indicators & Battery Optimization
  * Windows 11: Windows displays a microphone icon in the system tray (taskbar notification area) whenever any desktop app or Win32 process accesses the default audio endpoint via WASAPI or DirectSound. Unlike Android, there is no system assistant role that suppresses this tray icon for third-party software; if Cellium is listening in the background, the taskbar mic icon will remain visible.
  * Linux (Linux Mint / PipeWire / PulseAudio): Linux desktop environments (such as Cinnamon or GNOME) display a microphone icon on the system panel as long as a recording stream is registered in the audio server. Linux does not restrict background recording or require specialized assistant roles, but the panel icon will stay active whenever the audio device is in use.
 2. Battery & Performance Bottlenecks
- * Deep Sleep (C-States): On laptop hardware, continuous audio capture prevents the CPU from dropping into its lowest package C-states (deep power-saving idle). While this will not drain a laptop battery as aggressively as a smartphone, continuous 16 kHz audio streaming can reduce overall battery life by 10–15% if unoptimized.
+ * Deep Sleep (C-States): On laptop hardware, continuous audio capture prevents the CPU from dropping into its lowest package C-states (deep power-saving idle). While this will not drain a laptop battery as aggressively as a smartphone, continuous 16 kHz audio streaming can reduce overall battery life by 10-15% if unoptimized.
  * Buffer Chunking: To minimize CPU wake-ups, audio capture should never process single samples. OpenWakeWord operates on 80 ms (1280 samples at 16 kHz) chunks. Capturing audio in 80 ms blocks allows the worker thread to sleep between buffers, keeping background CPU consumption below 1.5%.
  * VAD Gating (Voice Activity Detection): Running WebRTC VAD or a simple energy threshold before the neural network saves substantial power. If room noise is below the threshold, bypass the embedding model completely; only run the OpenWakeWord inference graph when speech is detected.
 Kotlin_Android_VoiceAssist.md
@@ -5829,7 +5829,7 @@ from cellium.core.utils import *
 from cellium.core.tools import *
 
 def tts_gain_from_settings(settings) -> float:
-    """Cel voice loudness: settings ``tts_volume`` 10–200, default 100.
+    """Cel voice loudness: settings ``tts_volume`` 10-200, default 100.
 
     Over-100% uses a soft saturate (see :func:`apply_tts_gain`) so 200%
     is loud, not crunchy.

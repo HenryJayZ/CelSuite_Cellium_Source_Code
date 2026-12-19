@@ -181,7 +181,7 @@ view.blink_now()
   `bottom_bar`, `mid_bar`, `exclamation`, `blush`, `perm_blush`, `tear`,
   `cartoon_sweat`, `dust`).
 - Validation mirrors the archived Opus rules exactly (bounds `-500..1100` × `-500..900`,
-  kind `[A-Za-z_]{1,32}`, 1–2048 points), so anything that loaded there loads here.
+  kind `[A-Za-z_]{1,32}`, 1-2048 points), so anything that loaded there loads here.
 - 76 base expressions × 9 style modifiers = a 684-variant grid per gender.
   The 728 recovered expressions cover only 32 bases' variants; `complete_matrix()`
   fills the rest procedurally, giving 760 files per gender.

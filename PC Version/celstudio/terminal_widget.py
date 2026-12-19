@@ -955,7 +955,7 @@ class TerminalWidget(QWidget):
             painter.drawText(
                 QRectF(self.rect()).adjusted(0, 22, 0, 22),
                 Qt.AlignCenter,
-                "No TUI data is downloading — click Resume stream to continue.",
+                "No TUI data is downloading - click Resume stream to continue.",
             )
 
         if not self.running:

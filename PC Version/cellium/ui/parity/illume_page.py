@@ -1,4 +1,4 @@
-"""Illume Studio — multi-provider image generation + local gallery (Android parity)."""
+"""Illume Studio - multi-provider image generation + local gallery (Android parity)."""
 
 from __future__ import annotations
 
@@ -77,7 +77,7 @@ class IllumePage(QWidget):
         tbox = QVBoxLayout()
         tbox.setSpacing(1)
         tbox.addWidget(make_title("🎨 Illume Studio", 20))
-        tbox.addWidget(make_sub("Kaggle 30h/wk GPU · Pollinations · AI Horde · HuggingFace · OpenAI · Custom — every render lands in your local gallery."))
+        tbox.addWidget(make_sub("Kaggle 30h/wk GPU · Pollinations · AI Horde · HuggingFace · OpenAI · Custom - every render lands in your local gallery."))
         hdr.addLayout(tbox, stretch=1)
         btn_kcfg = style_button(QPushButton("⚙ Kaggle Settings"), "ghost")
         btn_kcfg.clicked.connect(self._open_kaggle_settings)
@@ -388,7 +388,7 @@ class IllumePage(QWidget):
             return
         try:
             self.edit_prompt.setPlainText(enhance_prompt(raw))
-            self.status_label.setText("Prompt enhanced locally — add details or Generate.")
+            self.status_label.setText("Prompt enhanced locally - add details or Generate.")
         except Exception as exc:
             self.status_label.setText(f"Enhance failed: {exc}")
 
@@ -467,7 +467,7 @@ class IllumePage(QWidget):
             backend = None
             self.status_label.setText(f"Kaggle setup error: {exc}")
         if not backend:
-            self._generation_finished("❌ Kaggle is not configured — open Kaggle Settings and add your kaggle.json / legacy API key.", error=True)
+            self._generation_finished("❌ Kaggle is not configured - open Kaggle Settings and add your kaggle.json / legacy API key.", error=True)
             return
         width, height = multi_imagine.parse_size(self.size_combo.currentText(), (832, 1216))
         seed = self._parse_seed()
@@ -512,7 +512,7 @@ class IllumePage(QWidget):
                 height=result.get("height", 0),
             )
             added += 1
-        self._generation_finished(f"✅ Rendered {added} image(s) — saved to Local Gallery.")
+        self._generation_finished(f"✅ Rendered {added} image(s) - saved to Local Gallery.")
         self.refresh_gallery()
 
     def _on_kaggle_done(self, result) -> None:
@@ -542,7 +542,7 @@ class IllumePage(QWidget):
                 added += 1
             except Exception:
                 continue
-        self._generation_finished(f"✅ Kaggle rendered {added} image(s) in {getattr(result, 'elapsed_seconds', 0):.0f}s — copied to Local Gallery.")
+        self._generation_finished(f"✅ Kaggle rendered {added} image(s) in {getattr(result, 'elapsed_seconds', 0):.0f}s - copied to Local Gallery.")
         self.refresh_gallery()
 
     def _on_worker_error(self, message: str) -> None:

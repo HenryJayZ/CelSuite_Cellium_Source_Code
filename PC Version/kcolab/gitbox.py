@@ -1,8 +1,8 @@
 """Git operations on the Kaggle box, driven over SSH.
 
 Everything is plain ``git`` (plus ``gh`` for private clones) run with
-``git -C <repo>``, so the box's own credential helper — the GitHub PAT we
-attach at boot — does the authentication. Parsing happens locally on the
+``git -C <repo>``, so the box's own credential helper - the GitHub PAT we
+attach at boot - does the authentication. Parsing happens locally on the
 output, which keeps the remote side to zero dependencies.
 """
 
@@ -277,7 +277,7 @@ def diff(alias: str, cwd: str, path: str, *, staged: bool = False) -> str:
     out = _git(alias, root, args, timeout=120, check=False)
     if len(out) > DIFF_LIMIT:
         return out[:DIFF_LIMIT] + "\n\n… diff truncated …"
-    return out or "(no text diff — new or binary file)"
+    return out or "(no text diff - new or binary file)"
 
 
 def clone(alias: str, url: str, destination: str) -> str:

@@ -517,7 +517,7 @@ class _FadeCurtain(QWidget):
     """Solid veil that fades the whole stage out.
 
     A full-stage ``QGraphicsOpacityEffect`` re-renders every child (glass
-    backdrop snapshots included) on each opacity tick - measured 0.4–1 s paint
+    backdrop snapshots included) on each opacity tick - measured 0.4-1 s paint
     stalls under software rendering, enough to swallow the entire outro window.
     One fill-rect veil costs ~nothing per tick.
     """

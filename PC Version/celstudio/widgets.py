@@ -259,7 +259,7 @@ class QuotaRing(QWidget):
         if self.total and self.used is not None:
             text = f"{self.used:.1f}h"
         else:
-            text = "—"
+            text = "-"
         painter.drawText(rect, Qt.AlignCenter, text)
 
         painter.setFont(QFont("Noto Sans", 8))

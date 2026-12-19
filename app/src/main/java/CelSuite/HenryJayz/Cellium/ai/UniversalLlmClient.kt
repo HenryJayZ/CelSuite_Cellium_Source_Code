@@ -116,7 +116,7 @@ class UniversalLlmClient {
         hasVideoAttached: Boolean = false,
     ): String = buildString {
         if (contextConfig.includePersona && persona.systemPrompt.isNotBlank()) {
-            append("[PRIMARY PERSONA — ALWAYS STAY IN CHARACTER]\n")
+            append("[PRIMARY PERSONA - ALWAYS STAY IN CHARACTER]\n")
             append("Persona Name: ${persona.name}\n")
             append(persona.systemPrompt.trim())
         } else {
@@ -135,19 +135,19 @@ class UniversalLlmClient {
 
         if (contextConfig.includeMoodInstructions && moodMethod == "inline_tag") {
             val allowed = MoodDetector.PROMPT_MOOD_LIST.joinToString(", ")
-            append("\n\n[Avatar Expression Tag — REQUIRED]\n")
+            append("\n\n[Avatar Expression Tag - REQUIRED]\n")
             append("Start EVERY response on line 1 with EXACTLY: mood: <key>\n")
             append("Choose ONLY ONE key from this list: $allowed\n")
             append("Pick the most vivid, specific emotion for THIS exact message (e.g. laughing, smug, suspicious, awkward, determined, shocked, gremlin, flirty, annoyed, deadpan, warm, excited, thinking). Do NOT default to happy or blush on every turn.")
         }
 
         if (includeChatNameTag) {
-            append("\n\n[New Chat Title Tag — FIRST TURN ONLY]\n")
+            append("\n\n[New Chat Title Tag - FIRST TURN ONLY]\n")
             append("Right after the mood line (or on line 1 if no mood tag), output EXACTLY one line: chat_name: <Short 2-5 word title for this conversation>\n")
             append("Do not put quotes around the title. Cellium strips this header automatically and names the chat.")
         }
 
-        append("\n\n[Interactive Questions & Checklists — [CelQuestion]]\n")
+        append("\n\n[Interactive Questions & Checklists - [CelQuestion]]\n")
         append("Whenever you want to ask the user structured clarifying questions, offer selectable options, or present an interactive checklist/todo before proceeding, emit a clean JSON block (no markdown fences):\n")
         append("[CelQuestion]{\"title\":\"Quick Setup\",\"questions\":[{\"id\":\"q1\",\"prompt\":\"Which style do you prefer?\",\"multiSelect\":false,\"options\":[\"Option A\",\"Option B\"],\"allowOther\":true}]}[/CelQuestion]\n")
         append("Use \"multiSelect\":true for checklists or multiple-choice preferences. The user will answer right inside the interactive card and submit their choices back to you.")
@@ -156,14 +156,14 @@ class UniversalLlmClient {
         append("Images belong strictly to the turn in which they were shared. Treat a new text-only message as a normal text turn unless it attaches new media.")
 
         if (hasVideoAttached) {
-            append("\n\n[Video Understanding & Frame Inspection — ACTIVE]\n")
+            append("\n\n[Video Understanding & Frame Inspection - ACTIVE]\n")
             append("A video is attached in this chat with metadata, audio transcript (when available), and overview keyframes.\n")
             append("If you need closer frame-by-frame visual detail for any specific moment or timestamp range (e.g. beginning, middle, ending), emit ONE block (no markdown fences) and wait for Cellium to deliver those extracted frames:\n")
             append("[CHOP_VIDEO_FRAMES]{\"video_path\":\"/exact/path/from/video/tag\",\"start_sec\":10.0,\"end_sec\":22.0,\"count\":6}[/CHOP_VIDEO_FRAMES]")
         }
 
         if (contextConfig.includeIllumeInstructions) {
-            append("\n\n[Built-In Image Generation & Keyless Web Tools — ACTIVE]\n")
+            append("\n\n[Built-In Image Generation & Keyless Web Tools - ACTIVE]\n")
             if (imageGenEnabled) {
                 if (imagineAskEngineInChat) {
                     append("1. Image Generation Engine Choice: If the user asks you to generate/draw/create an image and has NOT specified which image engine to use yet, FIRST ask them which engine they prefer using a [CelQuestion] card with options: [\"AI Horde (Free)\", \"Kaggle GPU (SDXL)\", \"Pollinations\", \"HuggingFace\", \"OpenAI Images\", \"Use Default ($defaultImagineProvider)\"] (do NOT generate the image yet until they pick, unless they already specified an engine in their message or previous turn!).\n")
@@ -181,7 +181,7 @@ class UniversalLlmClient {
         }
 
         if (includeDeviceActions || agentModeEnabled) {
-            append("\n\n[Native Android Device Actions — Full Phone Control]\n")
+            append("\n\n[Native Android Device Actions - Full Phone Control]\n")
             append("You have direct control over the user's Android phone! When asked to check time/date, battery/device status, open an app, list apps, set an alarm or timer, toggle flashlight, set volume, open a URL, dial a number, search files, or run a web search, emit one exact block (no markdown fences, ALWAYS close with [/DEVICE_ACTION]) and wait for the result:\n")
             append("[DEVICE_ACTION]{\"action\":\"get_time\"}[/DEVICE_ACTION]\n")
             append("Available JSON actions:\n")
@@ -200,7 +200,7 @@ class UniversalLlmClient {
         }
 
         if (agentModeEnabled && contextConfig.includeAgentInstructions) {
-            append("\n\n[Cel.Cellium Autonomous Agent Mode — Antigravity Mobile Execution Engine]\n")
+            append("\n\n[Cel.Cellium Autonomous Agent Mode - Antigravity Mobile Execution Engine]\n")
             append("Project Workspace Directory: $agentWorkspacePath\n")
             append("You are operating in FULL AUTONOMOUS AGENT MODE (like Google Antigravity on mobile). You have full access to the user's phone tools, storage workspace, web search, and Android actions. NEVER refuse requests by saying 'I am not a file manager' or 'I cannot access your phone'.\n")
             append("1. TASK CHECKLIST: For multi-step goals, start by emitting a concise live task plan block so Cellium renders a live progress checklist card:\n")
@@ -623,7 +623,7 @@ class UniversalLlmClient {
                     val isRateLimited = isRateLimitOrQuotaError(err)
                     if (isRateLimited && candidateKey.isNotBlank()) {
                         KeyCooldownTracker.markRateLimited(provider.id, candidateKey, 60_000L)
-                        DevLogBuffer.add("WARN", "KeyRotate", "${provider.name} key #${keyIdx + 1} hit 429/quota — 60s cooldown")
+                        DevLogBuffer.add("WARN", "KeyRotate", "${provider.name} key #${keyIdx + 1} hit 429/quota - 60s cooldown")
                     }
                     val hasMoreKeys = keyIdx < orderedKeys.lastIndex
                     val hasMoreModels = modelIdx < modelChain.lastIndex

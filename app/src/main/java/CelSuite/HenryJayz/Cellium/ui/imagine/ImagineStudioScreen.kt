@@ -543,7 +543,7 @@ fun ImagineStudioScreen(
                     }
 
                     Spacer(Modifier.height(10.dp))
-                    // ── Batch Size (1–20) + img2img Edit Last ──
+                    // ── Batch Size (1-20) + img2img Edit Last ──
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,

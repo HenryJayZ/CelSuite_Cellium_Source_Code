@@ -406,7 +406,7 @@ def await_ready(
             boot_deadline = time.monotonic() + READY_TIMEOUT
             if not running_logged:
                 running_logged = True
-                on_log("Kaggle allocated a machine — the box is booting now.")
+                on_log("Kaggle allocated a machine - the box is booting now.")
         if state in api.ENDED_STATES:
             raise KcolabError(
                 f"The box ended before its tunnel was ready ({state}).",
@@ -418,7 +418,7 @@ def await_ready(
                 queue_hint = when + 120
             elif when >= queue_hint:
                 on_log(
-                    "Kaggle's queue is platform-wide and busy — your run keeps its place. "
+                    "Kaggle's queue is platform-wide and busy - your run keeps its place. "
                     "The app will attach automatically when a VM frees up; do not launch another box."
                 )
                 queue_hint = when + 600
@@ -454,7 +454,7 @@ def start(
 
     existing = live(cfg)
     if existing:
-        on_log("A box is already running for this notebook — connecting to it.")
+        on_log("A box is already running for this notebook - connecting to it.")
         return existing
 
     # A tunnel host can be briefly unreachable (laptop just woke). Never burn a
@@ -466,7 +466,7 @@ def start(
         except api.KaggleError:
             previous_status = ""
         if previous_status in api.LIVE_STATES:
-            on_log("Kaggle still reports your previous box alive — reconnecting.")
+            on_log("Kaggle still reports your previous box alive - reconnecting.")
             return previous
 
     # A previous push may still be waiting in Kaggle's scheduler. Reuse that
@@ -479,7 +479,7 @@ def start(
         before = max(0, int(version.lstrip("v") or 0) - 1)
         on_stage("boot")
         on_log(
-            f"Kaggle still has {version} for this notebook — resuming that run "
+            f"Kaggle still has {version} for this notebook - resuming that run "
             "instead of pushing a new version."
         )
     else:
@@ -538,7 +538,7 @@ def start(
 
         on_stage("boot")
         version = _wait_version(creds, slug, before, known=reported)
-        on_log(f"Session {version} submitted — installing SSH and the tunnel on Kaggle…")
+        on_log(f"Session {version} submitted - installing SSH and the tunnel on Kaggle…")
 
         run_id = 0
         try:
@@ -590,7 +590,7 @@ def start(
             on_log("SSH is not answering yet; the tunnel may still be registering.")
 
         if _box_has_state(cfg.ssh_alias):
-            on_log("The box already has persisted chats — no restore needed.")
+            on_log("The box already has persisted chats - no restore needed.")
         else:
             restored = False
             try:
@@ -640,7 +640,7 @@ def start(
     save_state(live_session)
     on_stage("ready")
     if tunnel == "sshx":
-        on_log(f"Box live via sshx — open: {url}")
+        on_log(f"Box live via sshx - open: {url}")
     else:
         target = f"root@{host}:{port}" if tunnel != "cloudflare" else f"root@{host}"
         on_log(f"Box live via {tunnel}: {target}  (SSH alias: {cfg.ssh_alias})")
@@ -799,7 +799,7 @@ def start_interactive(
 
     existing = live(cfg)
     if existing:
-        on_log("A box is already running for this notebook — connecting to it.")
+        on_log("A box is already running for this notebook - connecting to it.")
         return existing
 
     before = api.current_version(creds, slug)
@@ -866,7 +866,7 @@ def start_interactive(
     on_stage("tunnel")
     on_log(
         f"Interactive session {lane.run_id or '?'} is "
-        + ("live — adopting it." if lane.adopted else "starting.")
+        + ("live - adopting it." if lane.adopted else "starting.")
     )
     _apply_ssh(cfg, lane.host, 0, "cloudflare")
     on_log("Waiting for SSH to answer…")
@@ -884,7 +884,7 @@ def start_interactive(
         # adopted box (e.g. app restarted before seed) should still recover.
         root_chats, mirror_chats = _box_chat_counts(cfg.ssh_alias)
         if root_chats > 0:
-            on_log("Box already has OpenCode chats — keeping them.")
+            on_log("Box already has OpenCode chats - keeping them.")
         else:
             restored = mirror_chats > 0
             if not restored:
@@ -914,7 +914,7 @@ def start_interactive(
         # across sessions. Only fall back to a version restore when the box
         # came up empty (first interactive run after a batch session).
         if _box_has_state(cfg.ssh_alias):
-            on_log("Kaggle persistence carried your chats over — no restore needed.")
+            on_log("Kaggle persistence carried your chats over - no restore needed.")
         else:
             restored = False
             try:
@@ -1007,7 +1007,7 @@ def restart(
     try:
         result = browser_lane.reset_interactive_sessions(cfg, on_log=on_log)
         if not result.get("browser"):
-            on_log("Edge debug lane is not open — no browser cleanup needed.")
+            on_log("Edge debug lane is not open - no browser cleanup needed.")
     except Exception as error:  # noqa: BLE001
         detail = error.pretty() if isinstance(error, KcolabError) else str(error)
         on_log(f"Restart browser cleanup warning: {detail}")
@@ -1354,7 +1354,7 @@ def request_flush(cfg: config.Config) -> str:
             "operation timed out",
         )
         if any(marker in low for marker in dead_tunnel_markers):
-            return "Old box tunnel already expired — no live connection to flush; continuing recycle."
+            return "Old box tunnel already expired - no live connection to flush; continuing recycle."
         return f"flush skipped: {detail or 'no output'}"
     return "OpenCode data flushed; the box will stop cleanly."
 

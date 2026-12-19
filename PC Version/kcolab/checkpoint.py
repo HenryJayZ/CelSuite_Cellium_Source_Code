@@ -163,7 +163,7 @@ echo "KCOLAB_BACKUP_OK $bytes"
     size = int(match.group(1))
     say(
         f"Checkpoint uploaded from the box ({size / 1_000_000:.1f} MB) "
-        "— zero metered traffic."
+        "- zero metered traffic."
     )
     return {"ok": True, "bytes": size}
 
@@ -235,7 +235,7 @@ fi
 
 
 WATCH_SCRIPT = r'''#!/usr/bin/env python3
-# KColab box-side zero-metered checkpoint loop — generated, do not edit.
+# KColab box-side zero-metered checkpoint loop - generated, do not edit.
 import fcntl, os, pathlib, sqlite3, subprocess, time, traceback
 
 MINUTES = __MINUTES__

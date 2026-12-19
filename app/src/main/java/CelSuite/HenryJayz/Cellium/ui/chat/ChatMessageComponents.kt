@@ -958,7 +958,7 @@ fun DocumentPreviewDialog(
             ) {
                 if (content.isBlank()) {
                     Text(
-                        text = "(Binary/native file — sent directly to capable models)",
+                        text = "(Binary/native file - sent directly to capable models)",
                         style = MaterialTheme.typography.bodySmall,
                         color = CelTextSecondary,
                     )

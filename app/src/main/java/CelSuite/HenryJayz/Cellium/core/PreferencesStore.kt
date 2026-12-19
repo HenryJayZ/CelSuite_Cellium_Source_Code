@@ -68,6 +68,7 @@ data class CelliumPreferences(
     val activeProviderId: String = "preset_pollinations_free",
     val settingsAdvancedMode: Boolean = false,
     val showAvatarAnimName: Boolean = false,
+    val showKolabTab: Boolean = true,
     val settingsVisitCountsJson: String = "{}",
 
     // Theme & Liquid Glass Visuals
@@ -294,6 +295,7 @@ class PreferencesStore(context: Context) {
         val WAKE_WORD_SHIZUKU_HIDE_DOT = booleanPreferencesKey("wake_word_shizuku_hide_dot")
         val SETTINGS_ADVANCED_MODE = booleanPreferencesKey("settings_advanced_mode")
         val SHOW_AVATAR_ANIM_NAME = booleanPreferencesKey("show_avatar_anim_name")
+        val SHOW_KOLAB_TAB = booleanPreferencesKey("show_kolab_tab")
         val SETTINGS_VISIT_COUNTS_JSON = stringPreferencesKey("settings_visit_counts_json")
         val FLOATING_IDLE_PEEK_ENABLED = booleanPreferencesKey("floating_idle_peek_enabled")
         val IMAGE_GEN_ENABLED = booleanPreferencesKey("image_gen_enabled")
@@ -384,6 +386,7 @@ class PreferencesStore(context: Context) {
             activeProviderId = p[Keys.ACTIVE_PROVIDER_ID] ?: "preset_pollinations_free",
             settingsAdvancedMode = p[Keys.SETTINGS_ADVANCED_MODE] ?: false,
             showAvatarAnimName = p[Keys.SHOW_AVATAR_ANIM_NAME] ?: false,
+            showKolabTab = p[Keys.SHOW_KOLAB_TAB] ?: true,
             settingsVisitCountsJson = p[Keys.SETTINGS_VISIT_COUNTS_JSON] ?: "{}",
             mainThemeMode = p[Keys.MAIN_THEME_MODE] ?: "cellium",
             normalThemeTone = p[Keys.NORMAL_THEME_TONE] ?: "system",
@@ -642,6 +645,12 @@ class PreferencesStore(context: Context) {
     suspend fun updateParticlesEnabled(enabled: Boolean) { dataStore.edit { it[Keys.PARTICLES_ENABLED] = enabled } }
     suspend fun updateHighFpsMode(enabled: Boolean) { dataStore.edit { it[Keys.HIGH_FPS] = enabled } }
     suspend fun updateFloatingMiniCel(enabled: Boolean) { dataStore.edit { it[Keys.FLOATING_MINI_CEL] = enabled } }
+    suspend fun updateShowKolabTab(enabled: Boolean) {
+        dataStore.edit {
+            it[Keys.SHOW_KOLAB_TAB] = enabled
+            it[Keys.PREFS_UPDATED_AT_MS] = System.currentTimeMillis()
+        }
+    }
     suspend fun updateCodeWordWrap(enabled: Boolean) {
         dataStore.edit {
             it[Keys.CODE_WORD_WRAP] = enabled

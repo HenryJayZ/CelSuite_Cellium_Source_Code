@@ -11,4 +11,4 @@ class KcolabError(RuntimeError):
         self.hint = hint
 
     def pretty(self) -> str:
-        return f"{self} — {self.hint}" if self.hint else str(self)
+        return f"{self} - {self.hint}" if self.hint else str(self)

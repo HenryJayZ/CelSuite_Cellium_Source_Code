@@ -2,15 +2,15 @@
 
 Only the files OpenCode needs are sent:
 
-* ``opencode.json`` — providers, models and API keys (SandBase included).
-* ``cli.json`` — TUI theme/settings.
-* ``auth.json`` — provider OAuth/API credentials.
-* ``antigravity.json`` + ``antigravity-accounts.json`` — the Google
+* ``opencode.json`` - providers, models and API keys (SandBase included).
+* ``cli.json`` - TUI theme/settings.
+* ``auth.json`` - provider OAuth/API credentials.
+* ``antigravity.json`` + ``antigravity-accounts.json`` - the Google
   Antigravity plugin setup and its Gmail account pool.
-* ``AGENTS.md`` — Henny's instructions, placed in /kaggle/working.
+* ``AGENTS.md`` - Henny's instructions, placed in /kaggle/working.
 
 They land under ``/root``, which is *ephemeral* on Kaggle and is never part of
-``/kaggle/working`` — so provider keys are not saved into a notebook version.
+``/kaggle/working`` - so provider keys are not saved into a notebook version.
 ``AGENTS.md`` is the exception: it lives in ``/kaggle/working`` so OpenCode finds
 it automatically and Kaggle persists it with the notebook outputs.
 """
@@ -521,11 +521,11 @@ def push(
     model = str(cfg.get("model") or "")
     if providers == 0:
         say(
-            "No OpenCode providers found locally — the box TUI has no models yet. "
+            "No OpenCode providers found locally - the box TUI has no models yet. "
             "Add ~/.config/opencode/opencode.json or sign in on the box."
         )
     elif not AUTH_PATH.exists():
-        say("No local OpenCode auth.json — sign in inside the box TUI if a model asks.")
+        say("No local OpenCode auth.json - sign in inside the box TUI if a model asks.")
     github = _setup_github(alias, say)
     say(
         f"OpenCode ready on the box: {providers} providers · model {model} · "

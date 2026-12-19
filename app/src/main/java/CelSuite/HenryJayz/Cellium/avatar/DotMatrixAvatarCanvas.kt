@@ -84,7 +84,7 @@ private fun sampleBout(curve: FloatArray, tSec: Float, cycleS: Float): Float {
 
 /**
  * Authentic Cerebellium Dot-Matrix Avatar Canvas (ported directly from cellium/ui/avatar/widget.py).
- * Never joins points into polylines — every data point is rendered as a glowing rounded dot square
+ * Never joins points into polylines - every data point is rendered as a glowing rounded dot square
  * with 20% spring morphing, harmonic breathing, eyelid fade-mask blink, touch repulsion, and talk sync.
  */
 @Composable

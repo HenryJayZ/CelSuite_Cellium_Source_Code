@@ -72,7 +72,7 @@ object CommandGuard {
         return CommandAssessment(
             command = cmd,
             tier = CommandSafetyTier.CAUTION,
-            reason = "Modifies state or chains commands — review before executing.",
+            reason = "Modifies state or chains commands - review before executing.",
         )
     }
 

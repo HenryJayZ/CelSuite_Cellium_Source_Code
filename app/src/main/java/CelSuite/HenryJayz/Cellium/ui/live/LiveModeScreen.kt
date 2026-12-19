@@ -440,7 +440,7 @@ fun LiveModeScreen(
 
     val isSynthLive = prefs.liveTtsEngine == CelliumTtsEngine.ENGINE_SYNTH
 
-    // Live Typing Input — Synth starts with input ready, and Keyboard button ALWAYS toggles ON/OFF + summons IME!
+    // Live Typing Input - Synth starts with input ready, and Keyboard button ALWAYS toggles ON/OFF + summons IME!
     var showTypingInput by remember(isSynthLive) { mutableStateOf(isSynthLive) }
     var oneShotImmersiveKeyboard by remember { mutableStateOf(false) }
     var typingFocusNonce by remember { mutableIntStateOf(0) }
@@ -1011,7 +1011,7 @@ fun LiveModeScreen(
                     val retryable = error == SpeechRecognizer.ERROR_NO_MATCH ||
                         error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT ||
                         error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY
-                    // If we already captured speech in the buffer or partial, NEVER drop it — let the 2.5s grace timer finish!
+                    // If we already captured speech in the buffer or partial, NEVER drop it - let the 2.5s grace timer finish!
                     if (deviceSpeechBuffer.isNotEmpty() || deviceLatestPartial.isNotBlank()) {
                         if (error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY) {
                             deviceRearmJob?.cancel()
@@ -1217,7 +1217,7 @@ fun LiveModeScreen(
             LivePhase.IDLE -> CelTextSecondary
         }
 
-        // Foreground layout — Cel's dot-matrix face lives inside weight(1f) ABOVE the chat bubble so
+        // Foreground layout - Cel's dot-matrix face lives inside weight(1f) ABOVE the chat bubble so
         // the chat bubble NEVER covers Cel's face, gracefully framing around her!
         Column(
             modifier = Modifier
@@ -1672,7 +1672,7 @@ fun LiveModeScreen(
                             }
                         }
 
-                        // Keyboard / Type Bar Toggle (Liquid Glass — now toggles & pops up IME reliably!)
+                        // Keyboard / Type Bar Toggle (Liquid Glass - now toggles & pops up IME reliably!)
                         LiquidGlassCircleButton(
                             onClick = {
                                 viewModel.soundEngine.playClick()

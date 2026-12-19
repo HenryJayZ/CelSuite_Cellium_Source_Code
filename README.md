@@ -1,6 +1,6 @@
 # Cellium for Android
 
-**A Made Easy LLM Bridge** — ported natively to **Android (Kotlin + Jetpack Compose)** with Liquid Glass neon-violet aesthetics, Cloud Firestore sync, Google Sign-In, Firebase AI Logic (Gemini), and the full 3,800-expression Cerebellium dot-matrix companion engine.
+**A Made Easy LLM Bridge** - ported natively to **Android (Kotlin + Jetpack Compose)** with Liquid Glass neon-violet aesthetics, Cloud Firestore sync, Google Sign-In, Firebase AI Logic (Gemini), and the full 3,800-expression Cerebellium dot-matrix companion engine.
 
 ## Features
 - **Kolab / KCT:** Launch/attach a private Kaggle cloud box with an in-app OpenCode terminal, provider seeding, quota, and phone-friendly bridge.

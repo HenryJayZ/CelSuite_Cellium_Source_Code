@@ -85,7 +85,7 @@ object ProviderPresets {
             format = "GGUF",
             sizeLabel = "~398 MB",
             ramNeededMb = 750,
-            description = "Ultra-fast llama.cpp GGUF model that runs smoothly on 3–4 GB RAM Android phones.",
+            description = "Ultra-fast llama.cpp GGUF model that runs smoothly on 3-4 GB RAM Android phones.",
             fileName = "qwen2.5-0.5b-instruct-q4_k_m.gguf",
             downloadUrl = "https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/qwen2.5-0.5b-instruct-q4_k_m.gguf",
         ),

@@ -28,7 +28,7 @@ from cellium.ui.parity.styles import GHOST_BTN, INPUT_STYLE, PRIMARY_BTN, make_s
 class ProviderCatalogDialog(QDialog):
     def __init__(self, existing_defs: dict | None = None, parent=None):
         super().__init__(parent)
-        self.setWindowTitle("Provider Catalog — 252 providers")
+        self.setWindowTitle("Provider Catalog - 252 providers")
         self.setModal(True)
         self.resize(820, 640)
         self.setStyleSheet(

@@ -199,6 +199,13 @@ fun CelliumApp(
 
     var currentTab by rememberSaveable { mutableStateOf(CelliumTab.CHAT) }
     var subOverlay by remember { mutableStateOf<SubOverlay>(SubOverlay.None) }
+    val visibleTabs = CelliumTab.entries.filter { it != CelliumTab.KOLAB || prefs.showKolabTab }
+    LaunchedEffect(prefs.showKolabTab) {
+        if (!prefs.showKolabTab && currentTab == CelliumTab.KOLAB) {
+            subOverlay = SubOverlay.None
+            currentTab = CelliumTab.CHAT
+        }
+    }
     var requestedSettingsCategory by remember { mutableStateOf<String?>(null) }
     var requestedSettingsNonce by remember { mutableLongStateOf(0L) }
 
@@ -288,7 +295,7 @@ fun CelliumApp(
                             containerColor = navBg,
                             tonalElevation = 0.dp,
                         ) {
-                            CelliumTab.entries.forEach { tab ->
+                            visibleTabs.forEach { tab ->
                                 NavigationBarItem(
                                     selected = currentTab == tab,
                                     onClick = {
@@ -329,7 +336,7 @@ fun CelliumApp(
                             containerColor = navBg,
                             modifier = Modifier.fillMaxHeight(),
                         ) {
-                            CelliumTab.entries.forEach { tab ->
+                            visibleTabs.forEach { tab ->
                                 NavigationRailItem(
                                     selected = currentTab == tab,
                                     onClick = {

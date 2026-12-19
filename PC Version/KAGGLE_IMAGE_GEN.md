@@ -63,7 +63,7 @@ tag list using that dedicated model (falls back to local tags if unset/offline).
   the model ONCE into VRAM, generates each job to `/kaggle/working/
   out_<id>.png`, and the app pulls images via `/kernels/output` every 4 s.
   While ready, `/imagine` (and batches up to 20) queue to the notebook  - 
-  **~15–20 s first image, ~8–13 s each after**. If the heartbeat goes stale
+  **~15-20 s first image, ~8-13 s each after**. If the heartbeat goes stale
   >90 s or the kernel ends, pending jobs **auto-requeue through the normal
   script path** (images are never lost). Stop with `/imagine-stop-cache`  - 
   the notebook also self-kills at its cap/idle timer. ⚠️ It holds a GPU slot
@@ -212,9 +212,9 @@ Per Civitai preset row: `☁️ not cached` / `☁️ cached · 6.71 GB` /
 | Metric | Value |
 |---|---|
 | Watcher ready (HF DreamShaper XL Turbo, cold) | **164.9 s** (model download + load) |
-| Render latency after warm-up | **6–9 s** per 512×512 image (8 steps) |
-| Jobs delivered end-to-end | **3 / 3** (`out_smoke0/1/2.jpg`, seeds 1000–1002) |
-| Downloaded files | valid **512×512 RGB JPEG**, 48–71 KB |
+| Render latency after warm-up | **6-9 s** per 512×512 image (8 steps) |
+| Jobs delivered end-to-end | **3 / 3** (`out_smoke0/1/2.jpg`, seeds 1000-1002) |
+| Downloaded files | valid **512×512 RGB JPEG**, 48-71 KB |
 | Regression suite | **112 passed / 0 failed** (incl. the new Phase 5 case) |
 | PC traffic | JSON only - **0 model bytes** |
 
@@ -256,5 +256,5 @@ The app ships exactly **three AI models** + a manual Custom mode:
 | **Civitai *model* id** | `/api/download/models/133005` serves the page's *latest* file - a 151 MB `MaouBigV1.2.safetensors`, not Juggernaut XL (it then failed with "CLIPTextModel weights missing") | the presets use **version ids** (`1759168`), and the watcher resolves model ids through `/api/v1/models/<id>` → best SDXL version |
 | **Kaggle renames kernels** | the push response's `ref` can differ from the requested slug → every later status/log poll looked at a kernel that never existed | parse `ref` / `refNullable` out of the push response |
 | **`files: []` in `/datasets/view`** | the view endpoint does not list dataset files | use `GET /datasets/list/<owner>/<slug>` for the file list |
-| **Warm deadline** | mounting + parsing a 7.1 GB SDXL checkpoint on Kaggle takes **~11–12 min** - the old 180 s budget always gave up and fell back to script mode | the warm budget is now **900 s**; once warm, every further job answers in **6–9 s** |
+| **Warm deadline** | mounting + parsing a 7.1 GB SDXL checkpoint on Kaggle takes **~11-12 min** - the old 180 s budget always gave up and fell back to script mode | the warm budget is now **900 s**; once warm, every further job answers in **6-9 s** |
 | **Wrong endpoint = fake "dead model"** | `/api/v1/models/<versionId>` 404s for *version* ids (it only knows *model* ids) - probing it made a perfectly alive Nova look deleted | probe the **download** endpoint (`/api/download/models/<versionId>`) and `/api/v1/model-versions/<versionId>`; only the LoRA id `627178` is really gone |

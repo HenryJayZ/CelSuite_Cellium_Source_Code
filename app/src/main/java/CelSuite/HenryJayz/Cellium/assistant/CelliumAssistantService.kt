@@ -692,7 +692,7 @@ private class BitmapMarkupCanvasView(
 
 /**
  * Gemini-style transparent Assistant overlay right over the current app (v2611.26.1):
- * - 4a–4f: Drawing ALWAYS ON (no Circle button); drawing cancels STT, crops cleanly to multi-crop
+ * - 4a-4f: Drawing ALWAYS ON (no Circle button); drawing cancels STT, crops cleanly to multi-crop
  *   thumbnail strip above input box, unselects full screenshot by default, NEVER auto-sends.
  * - 4g: Plays user's selected/custom start-up sound (22 presets + custom audio).
  * - 4h/4n: Cancels ALL in-flight generation, STT & TTS immediately on close/hide/Go Live.
@@ -868,7 +868,7 @@ class CelliumVoiceInteractionSession(context: Context) : VoiceInteractionSession
         val overlay = ScreenCropOverlayView(
             context = uiContext,
             onDrawingStarted = {
-                // 4b: Drawing NEVER transcribes — immediately cancel any active/pending STT
+                // 4b: Drawing NEVER transcribes - immediately cancel any active/pending STT
                 cancelListeningQuietly()
             },
             onRegionCropped = { normRect ->
@@ -2154,7 +2154,7 @@ class CelliumVoiceInteractionSession(context: Context) : VoiceInteractionSession
                         if (cleaned.isNotBlank()) {
                             askCel(cleaned)
                         } else {
-                            // #21: Never nag "Didn't catch that" — silently stay armed until real speech or close!
+                            // #21: Never nag "Didn't catch that" - silently stay armed until real speech or close!
                             mainHandler.postDelayed({
                                 if (isVisible && !isTypingMode && askJob?.isActive != true) {
                                     startListening()
@@ -2234,7 +2234,7 @@ class CelliumVoiceInteractionSession(context: Context) : VoiceInteractionSession
                         }
                     }
                     override fun onBeginningOfSpeech() {
-                        // User resumed speaking during the 2.2s breath grace window — cancel pending flush!
+                        // User resumed speaking during the 2.2s breath grace window - cancel pending flush!
                         deviceSilenceFlushJob?.cancel()
                         deviceSilenceFlushJob = null
                     }
@@ -2323,7 +2323,7 @@ class CelliumVoiceInteractionSession(context: Context) : VoiceInteractionSession
             }.onFailure {
                 isListening = false
                 faceView?.updateState(newMood = "idle", isListening = false, isMicReady = false)
-                showBubble("Mic unavailable — type below or switch STT in Settings.")
+                showBubble("Mic unavailable - type below or switch STT in Settings.")
             }
         }
     }
@@ -2403,7 +2403,7 @@ class CelliumVoiceInteractionSession(context: Context) : VoiceInteractionSession
             cropCount > 0 && usedFullScreenThisTurn ->
                 "[User attached full screen + $cropCount circled cropped region(s). Focus closely on the cropped regions!] $cleanedUserText"
             cropCount > 0 ->
-                "[User circled and cropped $cropCount specific region(s) from their screen — answer specifically about these cropped image(s)!] $cleanedUserText"
+                "[User circled and cropped $cropCount specific region(s) from their screen - answer specifically about these cropped image(s)!] $cleanedUserText"
             else -> cleanedUserText
         }
 
@@ -2528,7 +2528,7 @@ class CelliumVoiceInteractionSession(context: Context) : VoiceInteractionSession
                                 expressionOverride = retryExpr,
                                 newRingMode = AssistantDotFaceView.RingMode.RETRYING_RED,
                             )
-                            showBubble("Busy — retrying ($attempt/$retryMaxLabel)...")
+                            showBubble("Busy - retrying ($attempt/$retryMaxLabel)...")
                             delay((1200L * attempt).coerceAtMost(6000L))
                         }
                     }
@@ -2698,7 +2698,7 @@ class CelliumVoiceInteractionSession(context: Context) : VoiceInteractionSession
                                 moodRelaxRunnable = r
                                 mainHandler.postDelayed(r, ExpressionDirector.holdDurationMsForMood(mood))
 
-                                // #8: Hands-free voice loop — keep listening after Cel finishes speaking unless user typed!
+                                // #8: Hands-free voice loop - keep listening after Cel finishes speaking unless user typed!
                                 handsFreeRearmRunnable?.let { mainHandler.removeCallbacks(it) }
                                 if (isVisible && !isMinimized && !isTypingMode && !usedKeyboardThisTurn) {
                                     val rearm = Runnable {

@@ -49,7 +49,7 @@ class DropZone(QFrame):
         self.setMinimumHeight(88)
         self.setToolTip(
             "Drop files or folders here to push them to /kaggle/working/Uploads "
-            "on the box — OpenCode sees them immediately. Ctrl+V pastes the "
+            "on the box - OpenCode sees them immediately. Ctrl+V pastes the "
             "clipboard (screenshot or text) here too."
         )
         self._busy = False

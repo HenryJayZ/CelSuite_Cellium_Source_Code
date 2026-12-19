@@ -115,7 +115,7 @@ class VitalTile(QFrame):
         )
         head.addWidget(self.name)
         head.addStretch(1)
-        self.value = QLabel("—")
+        self.value = QLabel("-")
         self.value.setStyleSheet(
             "color: #FFFFFF; font-family: 'DejaVu Sans Mono'; font-size: 12pt;"
             " font-weight: 800; border: none; background: transparent;"
@@ -169,7 +169,7 @@ class VitalsCard(GlassCard):
         title.setObjectName("h2")
         head.addWidget(title)
         head.addStretch(1)
-        self.pill = StatusPill("—", "idle")
+        self.pill = StatusPill("-", "idle")
         self.pill.setMaximumHeight(22)
         head.addWidget(self.pill, 0, Qt.AlignmentFlag.AlignVCenter)
         self.body.addLayout(head)
@@ -223,10 +223,10 @@ class VitalsCard(GlassCard):
             QTimer.singleShot(200, self.poll)
 
     def reset(self) -> None:
-        self.pill.set_state("—", "idle")
+        self.pill.set_state("-", "idle")
         self.meta.setText("launch a box to see live resources")
         for metric in self.metrics.values():
-            metric["value"].setText("—")
+            metric["value"].setText("-")
             metric["bar"].setValue(0)
             metric["spark"].reset()
             metric["detail"].setText("waiting for box…")
@@ -330,8 +330,8 @@ class VitalsCard(GlassCard):
                 detail += f" · {temp}°C"
             self._detail("gpu", detail)
         else:
-            self._set("gpu", 0, "—")
-            self._detail("gpu", "No NVIDIA GPU attached — CPU-only box (0 GPU hours used)")
+            self._set("gpu", 0, "-")
+            self._detail("gpu", "No NVIDIA GPU attached - CPU-only box (0 GPU hours used)")
 
         disk_total = float(disk.get("total") or 0)
         disk_used = float(disk.get("used") or 0)
@@ -364,4 +364,4 @@ class VitalsCard(GlassCard):
             return
         metric["detail"].setText(text)
         metric["detail"].setToolTip(text)
-        metric["tile"].setToolTip(f"{metric['tile'].name.text()} — {text}")
+        metric["tile"].setToolTip(f"{metric['tile'].name.text()} - {text}")

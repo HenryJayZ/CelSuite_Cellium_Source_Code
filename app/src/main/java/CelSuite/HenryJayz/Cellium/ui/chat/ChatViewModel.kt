@@ -579,7 +579,7 @@ class CelliumViewModel(application: Application) : AndroidViewModel(application)
         if (nextUrl != null) {
             _uiState.value = _uiState.value.copy(
                 offlineQueuedSessions = currentOfflineQueuedSessionIds(),
-                retryStatusText = "Back online — reading queued URL(s)...",
+                retryStatusText = "Back online - reading queued URL(s)...",
             )
             processOnlineUrlFetch(
                 sessionId = nextUrl.sessionId,
@@ -595,7 +595,7 @@ class CelliumViewModel(application: Application) : AndroidViewModel(application)
         } ?: return
         _uiState.value = _uiState.value.copy(
             offlineQueuedSessions = currentOfflineQueuedSessionIds(),
-            retryStatusText = "Back online — sending queued message...",
+            retryStatusText = "Back online - sending queued message...",
         )
         runAssistantGeneration(
             sessionId = next.sessionId,
@@ -876,7 +876,7 @@ class CelliumViewModel(application: Application) : AndroidViewModel(application)
                 val prefs = preferences.value
                 if (prefs.shizukuAutoGuard && ramMb >= prefs.ramGuardThresholdMb && !autoGuardTriggeredForPeak) {
                     autoGuardTriggeredForPeak = true
-                    MemoryGuardService.start(appContext, "RAM ${ramMb}MB >= ${prefs.ramGuardThresholdMb}MB — Anti-Kill Active")
+                    MemoryGuardService.start(appContext, "RAM ${ramMb}MB >= ${prefs.ramGuardThresholdMb}MB - Anti-Kill Active")
                     shizukuBridge.applyAntiKillProtection(reason = "RAM ${ramMb}MB threshold")
                 } else if (ramMb < (prefs.ramGuardThresholdMb * 0.75).toInt()) {
                     autoGuardTriggeredForPeak = false
@@ -1496,7 +1496,7 @@ class CelliumViewModel(application: Application) : AndroidViewModel(application)
             return
         }
 
-        // /compact — summarizes conversation history and sets a fresh compact boundary
+        // /compact - summarizes conversation history and sets a fresh compact boundary
         if (trimmed.equals("/compact", ignoreCase = true) || trimmed.startsWith("/compact ", ignoreCase = true)) {
             val extraFocus = trimmed.removePrefix("/compact").trim()
             runCompactCommand(extraFocus)
@@ -2245,7 +2245,7 @@ class CelliumViewModel(application: Application) : AndroidViewModel(application)
                         _uiState.value = _uiState.value.copy(
                             streamingContent = "",
                             streamingThought = "",
-                            retryStatusText = "Rate limited / busy — retrying ($attempt/$retryMaxLabel)...",
+                            retryStatusText = "Rate limited / busy - retrying ($attempt/$retryMaxLabel)...",
                         )
                         var slept = 0L
                         while (slept < backoffMs) {
@@ -3279,7 +3279,7 @@ class CelliumViewModel(application: Application) : AndroidViewModel(application)
                             val retryable = prov.protocol != "on_device" && UniversalLlmClient.isRetryableError(e)
                             if (!retryable || (!isUnlimitedLiveRetries && attempt >= maxRetries)) throw e
                             attempt++
-                            onStageChanged("Busy — retrying ($attempt/$liveRetryMaxLabel)...")
+                            onStageChanged("Busy - retrying ($attempt/$liveRetryMaxLabel)...")
                             delay((1300L * attempt).coerceAtMost(5000L))
                         }
                     }
@@ -3640,7 +3640,7 @@ class CelliumViewModel(application: Application) : AndroidViewModel(application)
                 }
             }
             onAttached(archiveFile)
-            showBanner("Agent Mode enabled — ${archiveFile.fileName} is ready for autonomous extraction.")
+            showBanner("Agent Mode enabled - ${archiveFile.fileName} is ready for autonomous extraction.")
         }
     }
 
@@ -3917,7 +3917,7 @@ class CelliumViewModel(application: Application) : AndroidViewModel(application)
                 }
                 prefsStore.updateActiveProviderId(ProviderPresets.ID_ON_DEVICE)
                 soundEngine.playPop()
-                showBanner("${item.displayName} is already loaded — opening Chat.")
+                showBanner("${item.displayName} is already loaded - opening Chat.")
                 onLoadedNavigateToChat?.invoke()
             }
             return
@@ -4004,7 +4004,7 @@ class CelliumViewModel(application: Application) : AndroidViewModel(application)
             val freedMb = onDeviceEngine.reclaimInternalRam(includeShizuku = shizukuConnected)
             val avail = onDeviceEngine.availableDeviceRamMb()
             if (!shizukuConnected) {
-                val warn = "Shizuku is NOT connected — only cleared Cellium's own RAM (~${freedMb} MB; ${avail} MB device free). Start & authorize Shizuku in Agent & Shizuku to free your phone's full RAM."
+                val warn = "Shizuku is NOT connected - only cleared Cellium's own RAM (~${freedMb} MB; ${avail} MB device free). Start & authorize Shizuku in Agent & Shizuku to free your phone's full RAM."
                 showSettingsFeedback(warn, isError = true)
             } else {
                 val msg = if (freedMb > 0) {

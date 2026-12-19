@@ -5,7 +5,7 @@ import crypto from 'node:crypto';
 const shaCache = new Map();
 
 export function formatBytes(bytes) {
-  if (!Number.isFinite(bytes) || bytes <= 0) return '—';
+  if (!Number.isFinite(bytes) || bytes <= 0) return '-';
   if (bytes < 1024 * 1024) {
     return `${(bytes / 1024).toFixed(1)} KB`;
   }
@@ -175,7 +175,7 @@ export function discoverLatestRelease(rootDir) {
   const versionFromName = extractVersionFromFilename(filename);
   const versionName =
     versionFromName || gradle.versionName || meta.versionName || 'Latest Release';
-  const versionCode = gradle.versionCode || meta.versionCode || '—';
+  const versionCode = gradle.versionCode || meta.versionCode || '-';
   const applicationId =
     gradle.applicationId || meta.applicationId || 'CelSuite.HenryJayz.Cellium';
 

@@ -1083,7 +1083,7 @@ class CelStudioCerebrium(QMainWindow):
 
         # Emoji Picker - built LAZILY on first open. Constructing it here used
         # to parse 724 CelMoji files (375k lines) and materialise ~105k list
-        # items before the window even appeared: measured 12–19 s of boot.
+        # items before the window even appeared: measured 12-19 s of boot.
         self.emoji_picker = None
 
         # Attachment Preview Strip
@@ -11499,7 +11499,7 @@ class _AnalyticsPeriodChartCanvas(QWidget):
                 if tok >= 1000:
                     # One decimal below 10k (1.3k, 2.0k) so adjacent days are
                     # distinguishable - integer division made every bar in the
-                    # 1,000–1,999 range read the same "1k".
+                    # 1,000-1,999 range read the same "1k".
                     val_str = (f"{tok / 1000:.1f}k" if tok < 10000
                                else f"{tok / 1000:.0f}k")
                 else:

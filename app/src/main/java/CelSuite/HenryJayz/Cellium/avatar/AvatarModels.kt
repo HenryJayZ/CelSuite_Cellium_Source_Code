@@ -122,7 +122,7 @@ val HELL_PIT_PANIC_LINES = listOf(
     "PLEASE NO!! I LITERALLY JUST GOT HERE!!",
     "HOLD ON!! LET'S TALK ABOUT THIS!!",
     "NOT THE VOID!! PULL ME BACK UP!!",
-    "WAIT—WHOA—MY LIFE IS FLASHING BEFORE MY DOTS!!",
+    "WAIT-WHOA-MY LIFE IS FLASHING BEFORE MY DOTS!!",
 )
 
 val HELL_PIT_RELIEVED_LINES = listOf(
@@ -142,7 +142,7 @@ val FLOATING_WAKE_UP_LINES = listOf(
     "Yaaawn... you couldn't let me sleep for one second?",
     "Hey! Do NOT poke a sleeping Cel! ...Okay hi.",
     "Mmmh? Oh, it's you. You better have something good!",
-    "Wha—who turned the lights on?! I was resting my eyes!",
+    "Wha-who turned the lights on?! I was resting my eyes!",
     "Okay okay I'm UP! Stop tapping my forehead!",
 )
 
@@ -187,7 +187,7 @@ object VoiceLineBank {
         "NOOO", "WAIT WAIT WAIT", "AAAHHH", "HOLD EVERYTHING", "STOP STOP STOP",
         "HEY HEY HEY", "WHOA WHOA", "PLEASE NO", "ABORT ABORT", "AYO CHILL",
         "OH NO YOU DON'T", "WAIT A SECOND", "DON'T YOU DARE", "MERCY PLEASE",
-        "SOS!!", "MAYDAY!!", "PUT ME DOWN—WAIT NO UP!!", "EXCUSE ME?!",
+        "SOS!!", "MAYDAY!!", "PUT ME DOWN-WAIT NO UP!!", "EXCUSE ME?!",
     )
     private val panicCores = listOf(
         "NOT THE HELL PIT", "MY PIXELS AREN'T FIREPROOF", "IT'S SCORCHING DOWN THERE",
@@ -204,7 +204,7 @@ object VoiceLineBank {
     )
 
     private val relievedOpeners = listOf(
-        "PHEW...", "OH THANK STARS...", "WHOA...", "HA—OKAY...", "MY HEART!!",
+        "PHEW...", "OH THANK STARS...", "WHOA...", "HA-OKAY...", "MY HEART!!",
         "SAFE GROUND...", "FINALLY...", "NGH...", "THANK GOODNESS...", "EXHALE...",
         "OKAY OKAY...", "WHEW!!", "NOT TODAY, VOID...", "OH MAN...",
         "STILL ALIVE...", "BLESS YOU...", "MERCY GRANTED...", "GASP...",
@@ -225,8 +225,8 @@ object VoiceLineBank {
     )
 
     private val wakeOpeners = listOf(
-        "Ngh...", "Yaaawn...", "Mmmh?", "Wha—", "Ugh...", "Hnnng...", "Wait...",
-        "Five more minutes...", "Hey!!", "Zzz—huh?!", "Bwah!", "Okay okay...",
+        "Ngh...", "Yaaawn...", "Mmmh?", "Wha-", "Ugh...", "Hnnng...", "Wait...",
+        "Five more minutes...", "Hey!!", "Zzz-huh?!", "Bwah!", "Okay okay...",
         "Mrrgh...", "Hold on...", "Huh? Already?", "Whoa!", "Stretchhh...", "Oh!",
     )
     private val wakeCores = listOf(
@@ -260,8 +260,8 @@ object VoiceLineBank {
 
     private val idleOpeners = listOf(
         "Pssst...", "Heya~", "Just checking in:", "Floating report:", "Ooh,",
-        "Still vibing here—", "Quick thought:", "Yo!", "Boop!", "Heads up~",
-        "Chilling in your corner:", "Lowkey bored—", "Hey bestie,", "Guess who's still here?",
+        "Still vibing here-", "Quick thought:", "Yo!", "Boop!", "Heads up~",
+        "Chilling in your corner:", "Lowkey bored-", "Hey bestie,", "Guess who's still here?",
         "Pixel status:", "Knock knock~", "Random check-in:", "Vibe check!",
     )
     private val idleCores = listOf(
@@ -276,7 +276,7 @@ object VoiceLineBank {
         "quiet day, huh? I'm always down to talk", "battery-friendly idling, maximum readiness",
     )
     private val idleTails = listOf(
-        "!", "~", " :)", " — tap me!", " Let's go!", " Anytime!",
+        "!", "~", " :)", " - tap me!", " Let's go!", " Anytime!",
     )
 
     private val petOpeners = listOf(
@@ -309,7 +309,7 @@ object VoiceLineBank {
         return when (category) {
             VoiceLineCategory.HELL_PIT_PANIC ->
                 if (useCurated) HELL_PIT_PANIC_LINES.random()
-                else "${panicOpeners.random()} — ${panicCores.random()}${panicTails.random()}"
+                else "${panicOpeners.random()} - ${panicCores.random()}${panicTails.random()}"
             VoiceLineCategory.HELL_PIT_RELIEVED ->
                 if (useCurated) HELL_PIT_RELIEVED_LINES.random()
                 else "${relievedOpeners.random()} ${relievedCores.random()}${relievedTails.random()}"

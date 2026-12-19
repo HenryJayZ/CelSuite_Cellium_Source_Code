@@ -378,7 +378,7 @@ class KaggleImageEngine(
         return dir
     }
 
-    /** Step A — Validate Kaggle Legacy API credentials against /datasets/list. */
+    /** Step A - Validate Kaggle Legacy API credentials against /datasets/list. */
     suspend fun validateCredentials(username: String, apiKey: String): Pair<Boolean, String> = withContext(Dispatchers.IO) {
         val u = username.trim()
         val k = apiKey.trim()
@@ -549,11 +549,11 @@ class KaggleImageEngine(
                     modelCfg = modelCfg.copy(datasetSlug = if (probe.healthy) probe.slug else "")
                 }
 
-                // Step B — wait if a previous job is still active on cloud-render-w1
+                // Step B - wait if a previous job is still active on cloud-render-w1
                 onProgress(KaggleProgress("checking_status", "Checking Kaggle GPU slot..."))
                 waitForIdleSlug(username, auth, DEFAULT_KERNEL_SLUG, onProgress)
 
-                // Step C — build Python script & push private GPU kernel
+                // Step C - build Python script & push private GPU kernel
                 val script = buildRenderKernelScript(request, modelCfg)
                 val datasetSources = if (modelCfg.datasetSlug.isNotBlank()) {
                     listOf("$username/${modelCfg.datasetSlug}")
@@ -571,12 +571,12 @@ class KaggleImageEngine(
                     datasetSources = datasetSources,
                     sessionTimeoutSeconds = 2700,
                     onRateLimit = { waitSec ->
-                        onProgress(KaggleProgress("rate_limited", "Kaggle rate limit — retrying in ${waitSec}s..."))
+                        onProgress(KaggleProgress("rate_limited", "Kaggle rate limit - retrying in ${waitSec}s..."))
                     },
                 )
                 DevLogBuffer.add("INFO", "KaggleGPU", "Pushed kernel $username/$actualSlug (cache=${datasetSources.isNotEmpty()})")
 
-                // Step D — poll status every 5s + log tail every 30s
+                // Step D - poll status every 5s + log tail every 30s
                 val batch = request.batch.coerceIn(1, 20)
                 val timeoutSec = max(900L, batch * 90L + 360L)
                 val pollStartMs = System.currentTimeMillis()
@@ -646,7 +646,7 @@ class KaggleImageEngine(
                 }
                 if (!completed) throw CancellationException("Render cancelled.")
 
-                // Step E — download outputs (paginated) + meta.json + MediaStore publish
+                // Step E - download outputs (paginated) + meta.json + MediaStore publish
                 onProgress(KaggleProgress("downloading", "Downloading rendered JPEG(s)..."))
                 val outResult = downloadOutputs(
                     username = username,
@@ -660,7 +660,7 @@ class KaggleImageEngine(
                     runCatching { publishToMediaStore(file) }
                 }
 
-                // Step F — serialized CPU-only Stealth Wipe (0 GPU quota) AFTER files are safely saved
+                // Step F - serialized CPU-only Stealth Wipe (0 GPU quota) AFTER files are safely saved
                 if (prefs.kaggleAutoClean) {
                     runCatching {
                         pushStealthWipe(username, auth, actualSlug)

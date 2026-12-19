@@ -2,6 +2,6 @@ App: Cel.Cellium
 Version: v2612.19.0 (versionCode 19)
 Package: CelSuite.HenryJayz.Cellium
 APK: Cel.Cellium-v2612.19.0-release.apk
-Size: 32483450 bytes
-SHA256: 00c7c02f61459b87b173910e3622adeb4773376397ebc2d8cd838bfa38cb831e
+Size: 32489534 bytes
+SHA256: db4cc2a2678c49426597dcabea7fc0fbe57a1ac3cc1dd158feeef40d54565191
 Built: 2026-12-19

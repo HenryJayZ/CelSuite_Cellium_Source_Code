@@ -1,4 +1,4 @@
-"""Arena — 2 to 8 AI group chat for Cellium PC (Android parity)."""
+"""Arena - 2 to 8 AI group chat for Cellium PC (Android parity)."""
 
 from __future__ import annotations
 
@@ -253,8 +253,8 @@ class ArenaPage(QWidget):
         hdr.addWidget(back)
         title_box = QVBoxLayout()
         title_box.setSpacing(1)
-        title_box.addWidget(make_title("🎭 Arena — Multi-AI Group Chat", 20))
-        title_box.addWidget(make_sub("2–8 AIs debate, brainstorm and build on each other. Pause, resume, inject a message, or export the transcript."))
+        title_box.addWidget(make_title("🎭 Arena - Multi-AI Group Chat", 20))
+        title_box.addWidget(make_sub("2-8 AIs debate, brainstorm and build on each other. Pause, resume, inject a message, or export the transcript."))
         hdr.addLayout(title_box, stretch=1)
         self.btn_new = style_button(QPushButton("✦ New Arena"), "ghost")
         self.btn_new.clicked.connect(self._new_session)
@@ -647,7 +647,7 @@ class ArenaPage(QWidget):
             chunks.append(
                 "<div style='color:#9B8AB8; text-align:center; padding:34px 12px;'>"
                 "🎭 <b>Welcome to Arena</b><br>"
-                "Add 2–8 AIs above, then send a topic to start the group chat.<br>"
+                "Add 2-8 AIs above, then send a topic to start the group chat.<br>"
                 "You can pause/resume, inject a message mid-conversation, or export JSON/Markdown."
                 "</div>"
             )
@@ -721,7 +721,7 @@ class ArenaPage(QWidget):
         self._append_message({"role": "user", "speaker": "You", "content": text, "color": "#60A5FA"})
         self.input.clear()
         self._save_sessions()
-        self.status_label.setText("Message injected — AIs will respond next.")
+        self.status_label.setText("Message injected - AIs will respond next.")
 
     def _append_message(self, msg: dict) -> None:
         msg.setdefault("ts", int(time.time() * 1000))
@@ -734,7 +734,7 @@ class ArenaPage(QWidget):
         self._paused = not self._paused
         if self._paused:
             self.btn_pause.setText("▶ Resume")
-            self.status_label.setText("Arena paused — current stream finishes, then waits.")
+            self.status_label.setText("Arena paused - current stream finishes, then waits.")
         else:
             self.btn_pause.setText("⏸ Pause")
             self.status_label.setText("Arena resumed.")
@@ -786,7 +786,7 @@ class ArenaPage(QWidget):
             return
         max_turns = int((getattr(self.mw, "settings", {}) or {}).get("arena_max_turns", 16) or 16)
         if self._turn_count >= max_turns:
-            self._finish_running(f"Arena paused after {max_turns} AI turns — press Start / Continue or inject a message.")
+            self._finish_running(f"Arena paused after {max_turns} AI turns - press Start / Continue or inject a message.")
             return
         if not self._cards:
             self._finish_running("No participants.")
@@ -821,10 +821,10 @@ class ArenaPage(QWidget):
             for c in self._cards if c.slot != slot
         ]
         system = (
-            f"You are {speaker}, one participant in Cellium Arena — a multi-AI group chat. "
+            f"You are {speaker}, one participant in Cellium Arena - a multi-AI group chat. "
             f"Other participants: {', '.join(others) or 'none'}.\n"
             f"Your persona: {self.persona_prompt(cfg.get('persona', 'default'))}\n"
-            "Style: conversational, insightful, concise (2–4 short paragraphs). "
+            "Style: conversational, insightful, concise (2-4 short paragraphs). "
             "Address other AIs by their slot name when replying to them. "
             "Do not prefix your answer with your own name. Keep the discussion moving and avoid repeating what was already said."
         )
@@ -845,7 +845,7 @@ class ArenaPage(QWidget):
         if not messages or messages[-1]["role"] != "user":
             messages.append({
                 "role": "user",
-                "content": f"Continue the discussion as {speaker}. Respond to the latest points in 2–4 concise paragraphs.",
+                "content": f"Continue the discussion as {speaker}. Respond to the latest points in 2-4 concise paragraphs.",
             })
         return messages
 
@@ -883,13 +883,13 @@ class ArenaPage(QWidget):
         self._next_idx = (self._next_idx + 1) % max(1, len(self._cards))
         self._save_sessions()
         if self._paused:
-            self.status_label.setText("Arena paused — press Resume to continue.")
+            self.status_label.setText("Arena paused - press Resume to continue.")
             self._render_transcript()
             return
         if self._stop_requested:
             self._finish_running("Arena stopped.")
             return
-        self.status_label.setText(f"Turn {self._turn_count} done — next: AI {self._cards[self._next_idx].slot}")
+        self.status_label.setText(f"Turn {self._turn_count} done - next: AI {self._cards[self._next_idx].slot}")
         self._schedule_next_turn(700)
 
     def _on_turn_cancelled(self, text: str, cfg: dict, speaker: str) -> None:

@@ -773,7 +773,7 @@ class CelliumSttEngine(context: Context) {
 
             val text = res.getOrNull().orEmpty()
             if (res.isSuccess && text.isBlank() && keepListeningOnBlank && !manualStopOnly && !manualStopRequested) {
-                // Blank/noise-only transcription — seamlessly stay armed waiting for real speech!
+                // Blank/noise-only transcription - seamlessly stay armed waiting for real speech!
                 continue
             }
             releaseAudioResources()

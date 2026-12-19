@@ -12,7 +12,9 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -78,10 +80,12 @@ import CelSuite.HenryJayz.Cellium.ui.theme.CelTextPrimary
 import CelSuite.HenryJayz.Cellium.ui.theme.CelTextSecondary
 import CelSuite.HenryJayz.Cellium.ui.theme.CelViolet
 import CelSuite.HenryJayz.Cellium.ui.theme.CelVoid
+import CelSuite.HenryJayz.Cellium.ui.theme.JetBrainsMono
 import CelSuite.HenryJayz.Cellium.ui.theme.LocalCelliumVisuals
+import org.json.JSONObject
 
 /**
- * Kolab — the phone-side KCT companion. Launch or attach to a Kaggle box and
+ * Kolab - the phone-side KCT companion. Launch or attach to a Kaggle box and
  * open the real OpenCode TUI through the box's token-protected web bridge.
  */
 @Composable
@@ -545,6 +549,91 @@ private fun ProvidersDialog(
     )
 }
 
+private data class TerminalQuickKey(
+    val label: String,
+    val key: String,
+    val code: String,
+    val keyCode: Int,
+    val ctrl: Boolean = false,
+    val shift: Boolean = false,
+    val alt: Boolean = false,
+)
+
+private val TERMINAL_QUICK_KEYS = listOf(
+    TerminalQuickKey("Esc", "Escape", "Escape", 27),
+    TerminalQuickKey("Tab", "Tab", "Tab", 9),
+    TerminalQuickKey("Ctrl+←", "ArrowLeft", "ArrowLeft", 37, ctrl = true),
+    TerminalQuickKey("Ctrl+→", "ArrowRight", "ArrowRight", 39, ctrl = true),
+    TerminalQuickKey("Del", "Delete", "Delete", 46),
+    TerminalQuickKey("Home", "Home", "Home", 36),
+    TerminalQuickKey("End", "End", "End", 35),
+    TerminalQuickKey("↑", "ArrowUp", "ArrowUp", 38),
+    TerminalQuickKey("↓", "ArrowDown", "ArrowDown", 40),
+    TerminalQuickKey("←", "ArrowLeft", "ArrowLeft", 37),
+    TerminalQuickKey("→", "ArrowRight", "ArrowRight", 39),
+    TerminalQuickKey("Ctrl+C", "c", "KeyC", 67, ctrl = true),
+)
+
+private fun injectTerminalText(webView: WebView?, raw: String, submit: Boolean) {
+    if (webView == null) return
+    if (raw.isEmpty() && !submit) return
+    val payload = JSONObject.quote(raw)
+    val submitFlag = if (submit) "true" else "false"
+    val js = """
+        (function(txt, submit){
+          function pressEnter(ta) {
+            var init = {key:'Enter', code:'Enter', keyCode:13, which:13, bubbles:true, cancelable:true};
+            ta.dispatchEvent(new KeyboardEvent('keydown', init));
+            ta.dispatchEvent(new KeyboardEvent('keyup', init));
+          }
+          try {
+            var ta = document.querySelector('.xterm-helper-textarea');
+            if (!ta) return 'no-textarea';
+            ta.focus();
+            if (txt.length > 0) {
+              try {
+                var dt = new DataTransfer();
+                dt.setData('text/plain', txt);
+                ta.dispatchEvent(new ClipboardEvent('paste', {clipboardData: dt, bubbles:true, cancelable:true}));
+              } catch (pasteErr) {
+                try {
+                  ta.value = txt;
+                  ta.dispatchEvent(new InputEvent('input', {data: txt, inputType: 'insertText', bubbles:true}));
+                } catch (inputErr) {}
+              }
+            }
+            if (submit) setTimeout(function(){ pressEnter(ta); }, 80);
+            return 'ok';
+          } catch (err) { return 'err:' + err; }
+        })($payload, $submitFlag);
+    """.trimIndent()
+    webView.evaluateJavascript(js, null)
+}
+
+private fun injectTerminalKey(webView: WebView?, key: TerminalQuickKey) {
+    if (webView == null) return
+    val keyLit = JSONObject.quote(key.key)
+    val codeLit = JSONObject.quote(key.code)
+    val js = """
+        (function(){
+          try {
+            var ta = document.querySelector('.xterm-helper-textarea') || document.activeElement;
+            if (!ta) return 'no-target';
+            ta.focus();
+            var init = {
+              key: $keyLit, code: $codeLit, keyCode: ${key.keyCode}, which: ${key.keyCode},
+              ctrlKey: ${key.ctrl}, shiftKey: ${key.shift}, altKey: ${key.alt}, metaKey: false,
+              bubbles: true, cancelable: true
+            };
+            ta.dispatchEvent(new KeyboardEvent('keydown', init));
+            ta.dispatchEvent(new KeyboardEvent('keyup', init));
+            return 'ok';
+          } catch (err) { return 'err:' + err; }
+        })();
+    """.trimIndent()
+    webView.evaluateJavascript(js, null)
+}
+
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
 private fun KolabTerminal(
@@ -556,6 +645,9 @@ private fun KolabTerminal(
     BackHandler(onBack = onClose)
     val context = LocalContext.current
     var loading by remember { mutableStateOf(true) }
+    var helperOpen by rememberSaveable { mutableStateOf(true) }
+    var helperText by rememberSaveable { mutableStateOf("") }
+    var webViewRef by remember { mutableStateOf<WebView?>(null) }
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -565,6 +657,7 @@ private fun KolabTerminal(
             modifier = Modifier.fillMaxSize(),
             factory = {
                 WebView(context).apply {
+                    webViewRef = this
                     layoutParams = ViewGroup.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT,
                         ViewGroup.LayoutParams.MATCH_PARENT,
@@ -595,6 +688,7 @@ private fun KolabTerminal(
                     loadUrl(url)
                 }
             },
+            update = { webViewRef = it },
         )
         if (loading) {
             Box(
@@ -618,6 +712,132 @@ private fun KolabTerminal(
                 .background(Color(0xAA0A0716)),
         ) {
             Icon(Icons.Rounded.Close, contentDescription = "Close terminal", tint = CelTextPrimary)
+        }
+        if (!loading) {
+            if (helperOpen) {
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .padding(10.dp)
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(Color(0xEE080D1A))
+                        .border(1.dp, CelViolet.copy(alpha = 0.48f), RoundedCornerShape(18.dp))
+                        .padding(10.dp)
+                        .testTag("kolab_terminal_helper"),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = "Terminal helper",
+                            color = CelLavender,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = "Type here, then Insert or Send. Quick keys fix mobile Ctrl/Delete shortcuts.",
+                            color = CelTextMuted,
+                            style = MaterialTheme.typography.labelSmall,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        TextButton(
+                            onClick = { helperOpen = false },
+                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                        ) {
+                            Text("Hide", color = CelTextMuted, style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        TERMINAL_QUICK_KEYS.forEach { qk ->
+                            OutlinedButton(
+                                onClick = { injectTerminalKey(webViewRef, qk) },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                                modifier = Modifier.height(32.dp),
+                                shape = RoundedCornerShape(10.dp),
+                            ) {
+                                Text(
+                                    text = qk.label,
+                                    color = CelLavender,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                )
+                            }
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        OutlinedTextField(
+                            value = helperText,
+                            onValueChange = { helperText = it },
+                            modifier = Modifier.weight(1f),
+                            placeholder = {
+                                Text(
+                                    text = "Mini text box for fast typing...",
+                                    color = CelTextMuted,
+                                    style = MaterialTheme.typography.bodySmall,
+                                )
+                            },
+                            textStyle = MaterialTheme.typography.bodySmall.copy(
+                                fontFamily = JetBrainsMono,
+                                color = CelTextPrimary,
+                            ),
+                            maxLines = 3,
+                            shape = RoundedCornerShape(12.dp),
+                        )
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(3.dp),
+                        ) {
+                            TextButton(
+                                onClick = { injectTerminalText(webViewRef, helperText, submit = false) },
+                                enabled = helperText.isNotEmpty(),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                            ) {
+                                Text("Insert", color = CelLavender, style = MaterialTheme.typography.labelMedium)
+                            }
+                            Button(
+                                onClick = {
+                                    val text = helperText
+                                    helperText = ""
+                                    injectTerminalText(webViewRef, text, submit = true)
+                                },
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                                modifier = Modifier.height(34.dp),
+                                shape = RoundedCornerShape(10.dp),
+                            ) {
+                                Text("Send", color = Color.White, style = MaterialTheme.typography.labelMedium)
+                            }
+                        }
+                    }
+                }
+            } else {
+                TextButton(
+                    onClick = { helperOpen = true },
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(12.dp)
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(Color(0xDD080D1A))
+                        .border(1.dp, CelViolet.copy(alpha = 0.5f), RoundedCornerShape(18.dp))
+                        .testTag("kolab_terminal_helper_open"),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                ) {
+                    Text("Keyboard helper", color = CelLavender, style = MaterialTheme.typography.labelMedium)
+                }
+            }
         }
     }
 }

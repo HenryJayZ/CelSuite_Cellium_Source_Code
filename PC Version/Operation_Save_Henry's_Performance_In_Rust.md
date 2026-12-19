@@ -2,7 +2,7 @@
 
 > **Read this first in any new session.** The mission: systematically migrate Henny's
 > Python/PySide6 projects toward Rust, starting with the bottlenecks, not the widgets.
-> Flagship context: **Cellium ~105,000 lines of Python (>1M tokens)** — that scale is a
+> Flagship context: **Cellium ~105,000 lines of Python (>1M tokens)** - that scale is a
 > strategy, not a rewrite target. This file lives in `Projects/Python/Cellium/` so every
 > future chat inherits the plan instantly.
 > Do NOT commit secrets to this file, ever.
@@ -17,9 +17,9 @@
    production Rust GUI app (GPUI). The skills transfer. This is not a cold start.
 3. **PySide6 is the cage.** Long-lived PySide apps get slower to build, package (Nuitka =
    multi-GB toolchains), and scale. In Rust, one `cargo build --release` ships a single
-   self-contained binary — no runtime, no venv, no installer wizard.
+   self-contained binary - no runtime, no venv, no installer wizard.
 4. **Examples of speed wins won already:** the Horizon engine runs Minecraft in Rust at
-   interactive rates on an Intel HD 4600 — Python "inspired ports" die on that hardware.
+   interactive rates on an Intel HD 4600 - Python "inspired ports" die on that hardware.
 
 ## 2. Inventory (fill this in per project)
 
@@ -31,27 +31,27 @@
 Detect hot spots yourself: `python3 -c` + `cProfile`, measure startup time, memory, and
 package size *before* touching anything. No measurement = no migration.
 
-## 3. The ladder (in order — never skip a rung)
+## 3. The ladder (in order - never skip a rung)
 
-**Rung 1 — PyO3 bridge (default first move).** Keep the PySide6 UI. Extract the 10-20%
+**Rung 1 - PyO3 bridge (default first move).** Keep the PySide6 UI. Extract the 10-20%
 of code that burns 90% of CPU (parsers, crypto, media, networking, DB/walking) into a
 Rust crate (`pyo3` + ` maturin`/`setuptools-rust`). Call it from Python like a normal
 library. Result: instant speedups, zero UI rewrite, one new cargo dep.
 
-**Rung 2 — One Rust-native rewrite (prove it).** Pick the *smallest* user-facing tool,
+**Rung 2 - One Rust-native rewrite (prove it).** Pick the *smallest* user-facing tool,
 rewrite fully in Rust. For tools/utilities: **egui** (fewest lines, immediate mode, GPU
 via wgpu). This validates the skill transfer and a packaging story (CI like the Horizon
 launcher: build on push, publish signed release).
 
-**Rung 3 — Production-class apps: GPUI.** Big, polished, long-lived apps with heavy
+**Rung 3 - Production-class apps: GPUI.** Big, polished, long-lived apps with heavy
 lists/tables/text (the Zed engine = what the Horizon launcher runs on). Fewer mistakes
-in big projects, steepest learning curve — you already run one, so you have a teacher.
+in big projects, steepest learning curve - you already run one, so you have a teacher.
 
-**Rung 4 — Qt-brand people: Slint.** Declarative `.slint` markup ≈ QML, Rust logic
+**Rung 4 - Qt-brand people: Slint.** Declarative `.slint` markup ≈ QML, Rust logic
 underneath, first-party Python/C++/JS bindings too (so it's also a bridge, not a leap).
 Pick this when the UI has to look designed, not assembled.
 
-**Rung 5 — Web-flavored UI: Tauri / Dioxus.** If the app is mostly tables/forms/
+**Rung 5 - Web-flavored UI: Tauri / Dioxus.** If the app is mostly tables/forms/
 markdown/editors of documents, keep HTML/CSS/JS front ends and put everything
 behind a Rust core (Tauri) or go full-Rust React-style (Dioxus).
 
@@ -63,7 +63,7 @@ behind a Rust core (Tauri) or go full-Rust React-style (Dioxus).
    screens in vertical slices (one view fully working beats ten half-done).
 4. Ship dual: `--standalone` folder + portable single file, versioned
    `YYM.DD.V` (YYM = 2-digit year + month, DD = day, V = build #).
-5. CI builds the binary (no local 30-min cargo on the i5 — cloud builds it, Henny
+5. CI builds the binary (no local 30-min cargo on the i5 - cloud builds it, Henny
    downloads artifacts, same as the Horizon game/launcher flow).
 6. Update this file with what actually happened (dates, numbers, failures).
 
@@ -79,7 +79,7 @@ behind a Rust core (Tauri) or go full-Rust React-style (Dioxus).
   PyInstaller; central venv at `~/Documents/Projects/Python/venv`; Flatpak is the
   nuclear option (never).
 - **Use env vars, not flags, for machine settings**; paths with spaces must be quoted;
-  never `rm -rf` — move to Trash and let Henny empty it.
+  never `rm -rf` - move to Trash and let Henny empty it.
 
 ## 6. Next moves (in order)
 

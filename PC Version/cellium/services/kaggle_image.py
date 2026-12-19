@@ -147,7 +147,7 @@ def build_model_config(settings: dict, preset_name: str = "", **overrides) -> Mo
             setattr(mc, k, v)
     # PHASE 5: mount the healthy server-side cache for the chosen preset, so
     # the kernel reads /kaggle/input/<slug>/model.safetensors instead of
-    # downloading from Civitai (30–60s render instead of ~6 min).
+    # downloading from Civitai (30-60s render instead of ~6 min).
     try:
         from cellium.services.model_cache import cached_slug_for_preset
         pick = preset_name or settings.get("kaggle_preset", "")

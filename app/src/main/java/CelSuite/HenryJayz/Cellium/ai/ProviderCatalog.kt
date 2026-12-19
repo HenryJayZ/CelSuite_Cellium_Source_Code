@@ -30,7 +30,7 @@ data class ProviderCatalogEntry(
 
 /**
  * 210+ AI Provider Catalog for Cel.Cellium Android.
- * Keyed providers NEVER hardcode stale model presets — models are always live-fetched from the user's API key.
+ * Keyed providers NEVER hardcode stale model presets - models are always live-fetched from the user's API key.
  */
 object ProviderCatalog {
 

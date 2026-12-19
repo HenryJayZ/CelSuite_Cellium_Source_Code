@@ -1252,7 +1252,7 @@ _THINK_PAIR_RE = re.compile(
     r'<think(?:\s[^>]*)?>.*?</think\s*>', re.DOTALL | re.IGNORECASE)
 
 # The mood contract: the model puts the face key on its OWN LINE  - 
-# first line of the reply ("mood: happy"). Full-line match only, 1–3 bare
+# first line of the reply ("mood: happy"). Full-line match only, 1-3 bare
 # words, first match wins. The old value class ``[a-zA-Z_,\\s]+`` was greedy
 # across newlines, so an inline "Mood: warm And remember, ..." swallowed the
 # whole following sentence up to the next period - text lost from the bubble

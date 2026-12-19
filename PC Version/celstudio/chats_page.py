@@ -3,7 +3,7 @@
 Reads the SQLite store on the box (``kcolab.chats``) or this PC's local
 OpenCode database, renders a transcript as HTML, exports Markdown and can
 push/pull a whole chat between the two machines using OpenCode's native JSON
-export/import (zero model tokens — only compressed bytes cross SSH). Pushing
+export/import (zero model tokens - only compressed bytes cross SSH). Pushing
 from the PC defaults to a compact real session: every turn and full thinking
 are kept, giant tool blobs and image payloads are trimmed, then the slim JSON
 is xz/LZMA-compressed so a 44 MB PC chat reaches the box in ~2 MB instead of
@@ -178,7 +178,7 @@ class ChatsPage(QWidget):
         title.setObjectName("h2")
         head.addWidget(title)
         head.addStretch(1)
-        self.count_label = QLabel("—")
+        self.count_label = QLabel("-")
         self.count_label.setObjectName("caption")
         head.addWidget(self.count_label)
         self.refresh_btn = QPushButton("⟳")
@@ -235,7 +235,7 @@ class ChatsPage(QWidget):
         self.title_label = QLabel("Pick a conversation")
         self.title_label.setObjectName("h2")
         head.addWidget(self.title_label, 1)
-        self.model_pill = StatusPill("—", "idle")
+        self.model_pill = StatusPill("-", "idle")
         head.addWidget(self.model_pill)
         self.details_box = ToggleSwitch("details")
         self.details_box.setToolTip("Show full reasoning and tool outputs")
@@ -322,7 +322,7 @@ class ChatsPage(QWidget):
             self.sessions_view.blockSignals(True)
             self.sessions_view.clear()
             self.sessions_view.blockSignals(False)
-            self.count_label.setText("—")
+            self.count_label.setText("-")
             self.db_label.setText("")
             self._update_pill()
             self._placeholder("Pick a conversation.")
@@ -347,7 +347,7 @@ class ChatsPage(QWidget):
             self.sessions_view.blockSignals(True)
             self.sessions_view.clear()
             self.sessions_view.blockSignals(False)
-            self.count_label.setText("—")
+            self.count_label.setText("-")
             self.db_label.setText("")
             self._placeholder("Launch a box to read its OpenCode chats.")
             self._set_enabled()
@@ -390,12 +390,12 @@ class ChatsPage(QWidget):
         if box_source:
             self.sync_btn.setText("Pull to PC")
             self.sync_btn.setToolTip(
-                "Pull a new indexed fork to this PC — the box chat and any existing PC copy stay intact (xz over SSH)"
+                "Pull a new indexed fork to this PC - the box chat and any existing PC copy stay intact (xz over SSH)"
             )
         else:
             self.sync_btn.setText("Push to box")
             self.sync_btn.setToolTip(
-                "Default: import a compact but real OpenCode chat on the Kaggle box — "
+                "Default: import a compact but real OpenCode chat on the Kaggle box - "
                 "every turn and full thinking kept, giant tool blobs trimmed, "
                 "xz/LZMA-compressed over SSH (no full sync)"
                 if self.ssh_ok
@@ -432,7 +432,7 @@ class ChatsPage(QWidget):
     def _placeholder(self, text: str) -> None:
         self._placeholder_html(text)
         self.title_label.setText("Pick a conversation")
-        self.model_pill.set_state("—", "idle")
+        self.model_pill.set_state("-", "idle")
         self.meta_label.setText(
             "Chats are read from the box's OpenCode database."
             if self.source == "box"
@@ -649,13 +649,13 @@ class ChatsPage(QWidget):
             name = result.get("title") or title
             if source == "box":
                 line = (
-                    f"Pulled to PC as new fork: “{name}” — {_mb(raw_bytes)} raw, "
+                    f"Pulled to PC as new fork: “{name}” - {_mb(raw_bytes)} raw, "
                     f"{_mb(wire_bytes)} xz over SSH"
                 )
                 self._loaded["pc"] = False
             else:
                 line = (
-                    f"Pushed to the box: “{name}” — {_mb(compact_bytes)} compact, "
+                    f"Pushed to the box: “{name}” - {_mb(compact_bytes)} compact, "
                     f"{_mb(wire_bytes)} xz over SSH"
                 )
                 messages = int(result.get("messages") or 0)
@@ -779,7 +779,7 @@ class ChatsPage(QWidget):
                 chunks.append("</div>")
             else:
                 note = message.get("text") or role
-                chunks.append(f"<div class='turn note'>— {esc(note)} —</div>")
+                chunks.append(f"<div class='turn note'>- {esc(note)} -</div>")
         if not messages:
             chunks.append("<div class='note'>This conversation has no readable turns.</div>")
         return "".join(chunks)

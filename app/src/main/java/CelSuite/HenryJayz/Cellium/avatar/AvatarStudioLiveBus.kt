@@ -30,7 +30,7 @@ object AvatarStudioLiveBus {
             event.actionType == "gender" -> listOf(
                 "WHOA! Did you just morph my whole face?!",
                 "Hey!! Giving me a makeover without asking?! Okay... kinda fire tho.",
-                "Wait—new face style? Hold on let me check myself out!",
+                "Wait-new face style? Hold on let me check myself out!",
                 "STOP messing with my avatar sliders! ...Actually keep going.",
             ).random()
             "angry" in expr || "rage" in expr || "baka" in expr || "menacing" in expr -> listOf(
@@ -58,7 +58,7 @@ object AvatarStudioLiveBus {
             "scared" in expr || "fear" in expr || "terrified" in expr || "shock" in expr -> listOf(
                 "AAAH! Wait what am I even scared of?! You just clicked that!",
                 "Stop jumpscaring my own face!!",
-                "My heart—why did you make me look terrified?!",
+                "My heart-why did you make me look terrified?!",
             ).random()
             "smug" in expr || "tsundere" in expr || "sarcastic" in expr -> listOf(
                 "Oh? Smug mode? Honestly, it suits me.",
@@ -67,7 +67,7 @@ object AvatarStudioLiveBus {
             "derp" in expr || "dizzy" in expr || "gremlin" in expr -> listOf(
                 "HEY! Quit scrambling my pixels!!",
                 "Stop turning me into a gremlin! I have dignity!",
-                "Whoa—everything is spinning, quit clicking that!",
+                "Whoa-everything is spinning, quit clicking that!",
             ).random()
             event.actionType == "blink" -> listOf(
                 "Did you just manually blink my eyes for me?!",
@@ -76,7 +76,7 @@ object AvatarStudioLiveBus {
             else -> listOf(
                 "HEY! Quit messing with my face!!",
                 "Stop poking my expressions in the studio, I can feel that!",
-                "Wait—are you testing faces on me right now?!",
+                "Wait-are you testing faces on me right now?!",
                 "Ooh, trying a new look on me? Not bad!",
                 "Hey!! Ask permission before rearranging my dots!",
             ).random()
