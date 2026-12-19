@@ -340,7 +340,7 @@ class WebSearchTool(AgentTool):
     def __init__(self):
         super().__init__(
             "web_search",
-            "Search the live web (news + Bing + DuckDuckGo + Wikipedia fallback) for current information",
+            "Search the live web (Exa, Tavily, Parallel, Firecrawl, TinyFish + news/Bing/DuckDuckGo + Wikipedia fallback) for current information",
             {"type": "object", "properties": {"query": {"type": "string", "description": "Search query"}, "num_results": {"type": "integer", "description": "Number of results", "default": 5}}, "required": ["query"]}
         )
 

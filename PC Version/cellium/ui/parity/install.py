@@ -159,7 +159,7 @@ def install_parity(cls) -> None:
         existing = {c for c, _d in base}
         extras = [
             ("/compact", "📦 Compact this conversation (save context tokens)"),
-            ("/web", "🌐 Search the live web (news + Bing + DuckDuckGo)"),
+            ("/web", "🌐 Search the live web (Exa, Tavily, Parallel, Firecrawl, TinyFish + news/Bing/DDG)"),
             ("/url", "🔗 Read a URL and ask Cel about its content"),
         ]
         for cmd, desc in extras:

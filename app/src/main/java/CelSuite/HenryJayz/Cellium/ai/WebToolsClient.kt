@@ -14,8 +14,12 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import CelSuite.HenryJayz.Cellium.core.CelliumHttp
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
+import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
 import java.net.URLDecoder
@@ -50,6 +54,16 @@ class WebToolsClient {
         readSec = 20L,
         followRedirects = true,
     )
+    private val jsonMedia = "application/json; charset=utf-8".toMediaType()
+    private val webAgent = "Cel.Cellium-Android/2612.19.3 (https://github.com/HenryJayZ)"
+
+    private companion object {
+        const val MCP_EXA = "https://mcp.exa.ai/mcp"
+        const val MCP_FIRECRAWL = "https://mcp.firecrawl.dev/v2/mcp"
+        const val MCP_PARALLEL = "https://search.parallel.ai/mcp"
+        const val MCP_TINYFISH = "https://agent.tinyfish.ai/mcp"
+        const val TAVILY_URL = "https://api.tavily.com/search"
+    }
 
     private val stopWords = setOf(
         "the", "and", "for", "with", "that", "this", "from", "about", "what", "when",
@@ -64,14 +78,45 @@ class WebToolsClient {
         }
 
         val perSourceLimit = (maxResults + 2).coerceIn(6, 10)
-        val (newsHits, bingHits, ddgHtmlHits) = coroutineScope {
+        val providersEnabled = System.getenv("CELLIUM_WEB_PROVIDERS")?.trim()?.lowercase() !in
+            setOf("0", "false", "off", "no")
+        val rowsBySource = coroutineScope {
             val newsDef = async { searchGoogleNewsRss(cleanQuery, perSourceLimit) }
             val bingDef = async { searchBingWebRss(cleanQuery, perSourceLimit) }
             val ddgDef = async { searchDuckDuckGoHtml(cleanQuery, perSourceLimit) }
-            Triple(newsDef.await(), bingDef.await(), ddgDef.await())
+            val exaDef = async { if (providersEnabled) searchExa(cleanQuery, perSourceLimit) else emptyList() }
+            val tavilyDef = async { if (providersEnabled) searchTavily(cleanQuery, perSourceLimit) else emptyList() }
+            val parallelDef = async { if (providersEnabled) searchParallel(cleanQuery, perSourceLimit) else emptyList() }
+            val firecrawlDef = async { if (providersEnabled) searchFirecrawl(cleanQuery, perSourceLimit) else emptyList() }
+            val tinyfishDef = async { if (providersEnabled) searchTinyfish(cleanQuery, perSourceLimit) else emptyList() }
+            listOf(
+                "news" to newsDef.await(),
+                "bing" to bingDef.await(),
+                "ddg" to ddgDef.await(),
+                "exa" to exaDef.await(),
+                "tavily" to tavilyDef.await(),
+                "parallel" to parallelDef.await(),
+                "firecrawl" to firecrawlDef.await(),
+                "tinyfish" to tinyfishDef.await(),
+            ).toMap()
         }
+        val newsHits = rowsBySource["news"].orEmpty()
+        val bingHits = rowsBySource["bing"].orEmpty()
+        val ddgHtmlHits = rowsBySource["ddg"].orEmpty()
 
-        val rawPool = ArrayList<Pair<WebSearchResult, Int>>(newsHits.size + bingHits.size + ddgHtmlHits.size)
+        val rawPool = ArrayList<Pair<WebSearchResult, Int>>()
+        val providerWeights = linkedMapOf(
+            "exa" to 23,
+            "tavily" to 22,
+            "parallel" to 22,
+            "firecrawl" to 20,
+            "tinyfish" to 19,
+        )
+        for ((kind, weight) in providerWeights) {
+            rowsBySource[kind].orEmpty().take(3).forEachIndexed { idx, hit ->
+                rawPool.add(hit to (weight - idx.coerceAtMost(8)))
+            }
+        }
         newsHits.forEachIndexed { idx, hit -> rawPool.add(hit to (14 - idx.coerceAtMost(8))) }
         bingHits.forEachIndexed { idx, hit -> rawPool.add(hit to (12 - idx.coerceAtMost(8))) }
         ddgHtmlHits.forEachIndexed { idx, hit -> rawPool.add(hit to (11 - idx.coerceAtMost(8))) }
@@ -82,13 +127,43 @@ class WebToolsClient {
         }
 
         if (rawPool.isNotEmpty()) {
-            val ranked = rankAndDedupe(cleanQuery, rawPool, maxResults)
-            DevLogBuffer.add(
-                "INFO",
-                "WebTools",
-                "Parallel search '$cleanQuery' -> ${ranked.size} results (news=${newsHits.size}, bing=${bingHits.size}, ddg=${ddgHtmlHits.size})",
-            )
-            return@withContext Result.success(ranked)
+            val ranked = rankAndDedupe(cleanQuery, rawPool, maxOf(maxResults * 3, 24))
+            val chosen = ArrayList<WebSearchResult>()
+            val seenUrls = HashSet<String>()
+            fun normUrl(url: String): String = url.trim().lowercase().substringBefore("#").trimEnd('/')
+            val providerBudget = minOf(5, maxResults)
+            for (kind in providerWeights.keys) {
+                if (chosen.size >= providerBudget) break
+                for (hit in rowsBySource[kind].orEmpty()) {
+                    val norm = normUrl(hit.url)
+                    if (norm.isBlank() || !seenUrls.add(norm)) continue
+                    chosen.add(hit)
+                    break
+                }
+            }
+            for (hit in ranked) {
+                if (chosen.size >= maxResults) break
+                val norm = normUrl(hit.url)
+                if (norm.isBlank() || !seenUrls.add(norm)) continue
+                chosen.add(hit)
+            }
+            if (chosen.isNotEmpty()) {
+                DevLogBuffer.add(
+                    "INFO",
+                    "WebTools",
+                    "Parallel search '$cleanQuery' -> ${chosen.size} results (exa=${rowsBySource["exa"]?.size ?: 0}, tavily=${rowsBySource["tavily"]?.size ?: 0}, parallel=${rowsBySource["parallel"]?.size ?: 0}, firecrawl=${rowsBySource["firecrawl"]?.size ?: 0}, tinyfish=${rowsBySource["tinyfish"]?.size ?: 0}, news=${newsHits.size}, bing=${bingHits.size}, ddg=${ddgHtmlHits.size})",
+                )
+                return@withContext Result.success(chosen)
+            }
+            val rankedOnly = ranked
+            if (rankedOnly.isNotEmpty()) {
+                DevLogBuffer.add(
+                    "INFO",
+                    "WebTools",
+                    "Parallel search '$cleanQuery' -> ${rankedOnly.size} results (classic indices)",
+                )
+                return@withContext Result.success(rankedOnly)
+            }
         }
 
         // Last resort: Wikipedia API only when all live web indices returned 0 results
@@ -100,6 +175,232 @@ class WebToolsClient {
 
         DevLogBuffer.add("ERROR", "WebTools", "All search tiers returned 0 hits for '$cleanQuery'")
         Result.success(emptyList())
+    }
+
+    private fun providerHit(title: String, url: String, snippet: String, provider: String): WebSearchResult? {
+        val cleanUrl = url.trim()
+        if (!cleanUrl.startsWith("http://") && !cleanUrl.startsWith("https://")) return null
+        val cleanTitle = stripHtml(title).trim().ifBlank { cleanUrl }.take(240)
+        val cleanSnippet = stripHtml(snippet).replace(Regex("\\s+"), " ").trim().take(380)
+        return WebSearchResult(cleanTitle, cleanUrl, "[$provider] $cleanSnippet".trim())
+    }
+
+    private fun parseMcpPayload(text: String): JSONObject? {
+        val trimmed = text.trim()
+        if (trimmed.startsWith("{")) return runCatching { JSONObject(trimmed) }.getOrNull()
+        for (line in trimmed.lineSequence()) {
+            if (!line.startsWith("data:")) continue
+            val raw = line.removePrefix("data:").trim()
+            if (raw.isEmpty() || raw == "[DONE]") continue
+            val obj = runCatching { JSONObject(raw) }.getOrNull() ?: continue
+            if (obj.optInt("id", -1) == 1 && (obj.has("result") || obj.has("error"))) return obj
+        }
+        return null
+    }
+
+    private fun callMcpTool(
+        url: String,
+        toolName: String,
+        arguments: JSONObject,
+        headers: Map<String, String> = emptyMap(),
+    ): JSONObject? {
+        return try {
+            val params = JSONObject().apply {
+                put("name", toolName)
+                put("arguments", arguments)
+            }
+            val body = JSONObject().apply {
+                put("jsonrpc", "2.0")
+                put("id", 1)
+                put("method", "tools/call")
+                put("params", params)
+            }
+            val builder = Request.Builder()
+                .url(url)
+                .header("User-Agent", webAgent)
+                .header("Content-Type", "application/json")
+                .header("Accept", "application/json, text/event-stream")
+            for ((k, v) in headers) builder.header(k, v)
+            val req = builder.post(body.toString().toRequestBody(jsonMedia)).build()
+            client.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return null
+                val payload = parseMcpPayload(resp.body?.string().orEmpty()) ?: return null
+                if (payload.has("error") && !payload.isNull("error")) return null
+                val result = payload.optJSONObject("result") ?: return null
+                if (result.optBoolean("isError", false)) return null
+                result
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun mcpText(result: JSONObject?): String {
+        val content = result?.optJSONArray("content") ?: return ""
+        for (i in 0 until content.length()) {
+            val item = content.optJSONObject(i) ?: continue
+            if (item.optString("type") == "text") {
+                val text = item.optString("text")
+                if (text.isNotBlank()) return text
+            }
+        }
+        return ""
+    }
+
+    private fun parseExaText(text: String, maxResults: Int): List<WebSearchResult> {
+        val out = ArrayList<WebSearchResult>()
+        val urlRx = Regex("^URL:\\s*(\\S+)\\s*$", RegexOption.MULTILINE)
+        val titleRx = Regex("^Title:\\s*(.+)$", RegexOption.MULTILINE)
+        val bodyRx = Regex("^(?:Highlights|Text):[ \\t]*\\n?([\\s\\S]*)", RegexOption.MULTILINE)
+        for (block in text.split(Regex("\\n\\s*---\\s*\\n"))) {
+            if (out.size >= maxResults) break
+            val url = urlRx.find(block)?.groupValues?.get(1)?.trim().orEmpty()
+            if (url.isBlank()) continue
+            val title = titleRx.find(block)?.groupValues?.get(1)?.trim().orEmpty()
+            val body = bodyRx.find(block)?.groupValues?.get(1)?.trim().orEmpty()
+            providerHit(title, url, body, "Exa")?.let { out.add(it) }
+        }
+        return out
+    }
+
+    private fun searchExa(query: String, maxResults: Int): List<WebSearchResult> {
+        return try {
+            val key = System.getenv("EXA_API_KEY")?.trim().orEmpty()
+            val url = if (key.isNotBlank()) "$MCP_EXA?exaApiKey=${URLEncoder.encode(key, "UTF-8")}" else MCP_EXA
+            val args = JSONObject().apply {
+                put("query", query)
+                put("numResults", maxResults.coerceIn(1, 10))
+            }
+            val result = callMcpTool(url, "web_search_exa", args)
+            parseExaText(mcpText(result), maxResults)
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    private fun searchFirecrawl(query: String, maxResults: Int): List<WebSearchResult> {
+        return try {
+            val key = System.getenv("FIRECRAWL_API_KEY")?.trim().orEmpty()
+            val headers = if (key.isNotBlank()) mapOf("Authorization" to "Bearer $key") else emptyMap()
+            val args = JSONObject().apply {
+                put("query", query)
+                put("limit", maxResults.coerceIn(1, 10))
+            }
+            val text = mcpText(callMcpTool(MCP_FIRECRAWL, "firecrawl_search", args, headers))
+            if (text.isBlank()) return emptyList()
+            val root = JSONObject(text)
+            val arr = root.optJSONObject("data")?.optJSONArray("web")
+                ?: root.optJSONArray("web")
+                ?: JSONArray()
+            val out = ArrayList<WebSearchResult>()
+            for (i in 0 until arr.length()) {
+                if (out.size >= maxResults) break
+                val row = arr.optJSONObject(i) ?: continue
+                val snippet = row.optString("description").ifBlank { row.optString("snippet") }
+                providerHit(row.optString("title"), row.optString("url"), snippet, "Firecrawl")?.let { out.add(it) }
+            }
+            out
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    private fun searchParallel(query: String, maxResults: Int): List<WebSearchResult> {
+        return try {
+            val key = System.getenv("PARALLEL_API_KEY")?.trim().orEmpty()
+            val headers = if (key.isNotBlank()) mapOf("Authorization" to "Bearer $key") else emptyMap()
+            val args = JSONObject().apply {
+                put("objective", query)
+                put("search_queries", JSONArray().put(query))
+            }
+            val result = callMcpTool(MCP_PARALLEL, "web_search", args, headers)
+            var arr = result?.optJSONObject("structuredContent")?.optJSONArray("results")
+            if (arr == null) {
+                val text = mcpText(result)
+                if (text.isNotBlank()) {
+                    arr = runCatching { JSONObject(text).optJSONArray("results") }.getOrNull()
+                }
+            }
+            val out = ArrayList<WebSearchResult>()
+            val rows = arr ?: return emptyList()
+            for (i in 0 until rows.length()) {
+                if (out.size >= maxResults) break
+                val row = rows.optJSONObject(i) ?: continue
+                val excerpts = row.optJSONArray("excerpts")
+                val snippetParts = ArrayList<String>()
+                if (excerpts != null) {
+                    for (j in 0 until minOf(2, excerpts.length())) {
+                        val ex = excerpts.optString(j)
+                        if (ex.isNotBlank()) snippetParts.add(ex)
+                    }
+                }
+                val published = row.optString("publish_date").trim()
+                var snippet = snippetParts.joinToString("\n")
+                if (published.isNotBlank()) snippet = "($published) $snippet".trim()
+                providerHit(row.optString("title"), row.optString("url"), snippet, "Parallel")?.let { out.add(it) }
+            }
+            out
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    private fun searchTavily(query: String, maxResults: Int): List<WebSearchResult> {
+        return try {
+            val key = System.getenv("TAVILY_API_KEY")?.trim().orEmpty()
+            val body = JSONObject().apply {
+                put("query", query)
+                put("search_depth", "basic")
+                put("chunks_per_source", 3)
+                put("max_results", maxResults.coerceIn(1, 8))
+            }
+            val builder = Request.Builder()
+                .url(TAVILY_URL)
+                .header("User-Agent", webAgent)
+                .header("Content-Type", "application/json")
+                .header("X-Client-Name", "cel.cellium")
+            if (key.isNotBlank()) builder.header("Authorization", "Bearer $key")
+            else builder.header("X-Tavily-Access-Mode", "keyless")
+            val req = builder.post(body.toString().toRequestBody(jsonMedia)).build()
+            client.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return emptyList()
+                val root = JSONObject(resp.body?.string().orEmpty())
+                val arr = root.optJSONArray("results") ?: JSONArray()
+                val out = ArrayList<WebSearchResult>()
+                for (i in 0 until arr.length()) {
+                    if (out.size >= maxResults) break
+                    val row = arr.optJSONObject(i) ?: continue
+                    val snippet = row.optString("content").ifBlank { row.optString("snippet") }
+                    providerHit(row.optString("title"), row.optString("url"), snippet, "Tavily")?.let { out.add(it) }
+                }
+                out
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    private fun searchTinyfish(query: String, maxResults: Int): List<WebSearchResult> {
+        return try {
+            val key = System.getenv("TINYFISH_API_KEY")?.trim().orEmpty()
+            val headers = if (key.isNotBlank()) mapOf("X-API-Key" to key)
+            else mapOf("X-TinyFish-Access-Mode" to "keyless")
+            val args = JSONObject().put("query", query)
+            val text = mcpText(callMcpTool(MCP_TINYFISH, "search", args, headers))
+            if (text.isBlank()) return emptyList()
+            val root = JSONObject(text)
+            val arr = root.optJSONArray("results") ?: return emptyList()
+            val out = ArrayList<WebSearchResult>()
+            for (i in 0 until arr.length()) {
+                if (out.size >= maxResults) break
+                val row = arr.optJSONObject(i) ?: continue
+                val snippet = row.optString("snippet").ifBlank { row.optString("content") }
+                providerHit(row.optString("title"), row.optString("url"), snippet, "TinyFish")?.let { out.add(it) }
+            }
+            out
+        } catch (_: Exception) {
+            emptyList()
+        }
     }
 
     private fun rankAndDedupe(
@@ -299,7 +600,7 @@ class WebToolsClient {
         val url = "https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=$encoded&srlimit=$maxResults&format=json"
         val req = Request.Builder()
             .url(url)
-            .header("User-Agent", "Cel.Cellium-Android/2612.15.1 (https://github.com/HenryJayZ)")
+            .header("User-Agent", "Cel.Cellium-Android/2612.19.3 (https://github.com/HenryJayZ)")
             .get()
             .build()
         client.newCall(req).execute().use { resp ->
@@ -337,7 +638,7 @@ class WebToolsClient {
                 "&prop=imageinfo&iiprop=url|mime&iiurlwidth=960&format=json"
             val req = Request.Builder()
                 .url(apiUrl)
-                .header("User-Agent", "Cel.Cellium-Android/2612.15.1 (https://github.com/HenryJayZ)")
+                .header("User-Agent", "Cel.Cellium-Android/2612.19.3 (https://github.com/HenryJayZ)")
                 .get()
                 .build()
             val hits = mutableListOf<WebImageResult>()
@@ -377,7 +678,7 @@ class WebToolsClient {
                 destDir.mkdirs()
                 val req = Request.Builder()
                     .url(imageUrl)
-                    .header("User-Agent", "Cel.Cellium-Android/2612.15.1 (https://github.com/HenryJayZ)")
+                    .header("User-Agent", "Cel.Cellium-Android/2612.19.3 (https://github.com/HenryJayZ)")
                     .get()
                     .build()
                 val bytes = client.newCall(req).execute().use { resp ->

@@ -2,6 +2,16 @@
 
 All notable changes to **CelSuite - Cellium** will be documented in this file.
 
+## [v2612.19.3] - 2026-12-19 - AI-native /web search providers
+
+### Added
+- **AI-native `/web` search on PC and Android:** `/web <query>` and the agent `web_search` tool now query Exa, Tavily, Parallel, Firecrawl and TinyFish in parallel with Google News RSS, Bing RSS and DuckDuckGo HTML. All five providers work keyless by default, optional `EXA_API_KEY`, `TAVILY_API_KEY`, `PARALLEL_API_KEY`, `FIRECRAWL_API_KEY` and `TINYFISH_API_KEY` environment variables unlock their keyed modes, and results are merged, deduplicated, ranked and labeled with `[Exa]`, `[Tavily]`, `[Parallel]`, `[Firecrawl]` or `[TinyFish]`.
+- **Provider diversity in results:** the default 8-result `/web` response keeps at least one result from each working AI provider and fills the remaining slots from the ranked classic feeds, so one feed cannot drown out the others.
+
+### Changed
+- Android versionCode 22 / v2612.19.3, PC v2612.19.3.
+- Includes the v2612.19.2 KCT NEWER merge, split incremental backups, faster restore, thread-safe Files downloads and mobile Tailscale parity.
+
 ## [v2612.19.2] - 2026-12-19 - Mobile Tailscale tunnel and faster incremental backups
 
 ### KCT / Kolab (new archive baseline)

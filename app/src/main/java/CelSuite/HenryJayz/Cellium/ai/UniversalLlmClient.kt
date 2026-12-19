@@ -367,7 +367,7 @@ class UniversalLlmClient {
     private fun fetchPollinationsTextModels(provider: ProviderProfileEntity): Result<List<String>> = runCatching {
         val reqBuilder = Request.Builder()
             .url("https://text.pollinations.ai/models")
-            .header("User-Agent", "Cel.Cellium-Android/2612.19.2")
+            .header("User-Agent", "Cel.Cellium-Android/2612.19.3")
             .get()
         if (provider.apiKey.isNotBlank()) {
             reqBuilder.header("Authorization", "Bearer ${provider.apiKey.trim()}")
@@ -411,7 +411,7 @@ class UniversalLlmClient {
             }
             val req = Request.Builder()
                 .url(url)
-                .header("User-Agent", "Cel.Cellium-Android/2612.19.2")
+                .header("User-Agent", "Cel.Cellium-Android/2612.19.3")
                 .get()
                 .build()
             client.newCall(req).execute().use { resp ->
@@ -562,7 +562,7 @@ class UniversalLlmClient {
                             .url(endpoint)
                             .header("Content-Type", "application/json")
                             .header("Accept", "application/json")
-                            .header("User-Agent", "Cel.Cellium-Android/2612.19.2")
+                            .header("User-Agent", "Cel.Cellium-Android/2612.19.3")
                             .post(payload.toRequestBody(mediaTypeJson))
                         if (needsAuth && key.isNotBlank()) rb.header("Authorization", "Bearer $key")
                         probeClient.newCall(rb.build()).execute().use { resp ->
@@ -917,7 +917,7 @@ class UniversalLlmClient {
         val req = Request.Builder()
             .url(endpoint)
             .post(payload.toRequestBody(mediaTypeJson))
-            .header("User-Agent", "Cel.Cellium-Android/2612.19.2")
+            .header("User-Agent", "Cel.Cellium-Android/2612.19.3")
             .header("Accept", "text/event-stream")
             .build()
 
@@ -1371,7 +1371,7 @@ class UniversalLlmClient {
 
     private fun applyAuthHeaders(builder: Request.Builder, provider: ProviderProfileEntity) {
         val key = provider.apiKey.trim()
-        builder.header("User-Agent", "Cel.Cellium-Android/2612.19.2")
+        builder.header("User-Agent", "Cel.Cellium-Android/2612.19.3")
         if (provider.protocol == "anthropic") {
             if (key.isNotEmpty()) builder.header("x-api-key", key)
             builder.header("anthropic-version", "2023-06-01")

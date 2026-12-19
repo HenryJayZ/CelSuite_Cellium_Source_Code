@@ -215,7 +215,7 @@ fun ChatComposerBar(
         listOf(
             SlashOption("/compact", "Compact Context", "Summarize history into a clean fresh boundary", Icons.Rounded.Compress, "/compact"),
             SlashOption("/illume ", "Illume Art", "Generate artwork directly into Chat", Icons.Rounded.Palette, "/illume "),
-            SlashOption("/web ", "Web Search", "Search live web & attach citations", Icons.Rounded.Language, "/web "),
+            SlashOption("/web ", "Web Search", "Search live web (Exa, Tavily, Parallel, Firecrawl, TinyFish + news)", Icons.Rounded.Language, "/web "),
             SlashOption("/url ", "Read Webpage", "Extract article text from any URL", Icons.Rounded.Link, "/url https://"),
             SlashOption("/agent ", "Shizuku Shell", "Run guarded Android command", Icons.Rounded.Terminal, "/agent "),
             SlashOption("/arena", "Open Arena Mode", "Launch 2-AI group chat", Icons.Rounded.Forum, "/arena", isArenaShortcut = true),

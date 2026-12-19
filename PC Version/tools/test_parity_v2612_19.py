@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""v2612.19.2 parity + KCT regression tests (offline/mocked, temp-isolated)."""
+"""v2612.19.3 parity + KCT regression tests (offline/mocked, temp-isolated)."""
 
 from __future__ import annotations
 
@@ -108,24 +108,74 @@ def test_web_tools():
     expect(web_tools.strip_html("<p>Hello <b>world</b></p><script>evil()</script>") == "Hello world",
            "strip_html failed")
 
-    orig = (web_tools._search_google_news, web_tools._search_bing_rss, web_tools._search_ddg_html, web_tools._search_ddg_lite)
+    orig = (
+        web_tools._search_google_news, web_tools._search_bing_rss,
+        web_tools._search_ddg_html, web_tools._search_ddg_lite,
+        web_tools._search_exa, web_tools._search_firecrawl,
+        web_tools._search_parallel, web_tools._search_tavily,
+        web_tools._search_tinyfish,
+    )
     try:
         web_tools._search_google_news = lambda q, n: [
-            {"title": "Celium v2612.19.2 released", "url": "https://example.com/a", "snippet": "[News] (2026-12-19) release notes"},
+            {"title": "Celium v2612.19.3 released", "url": "https://example.com/a", "snippet": "[News] (2026-12-19) release notes"},
         ]
         web_tools._search_bing_rss = lambda q, n: [
-            {"title": "Celium v2612.19.2 released", "url": "https://example.com/a", "snippet": "duplicate"},
+            {"title": "Celium v2612.19.3 released", "url": "https://example.com/a", "snippet": "duplicate"},
             {"title": "Other result", "url": "https://example.com/b", "snippet": "something else"},
         ]
         web_tools._search_ddg_html = lambda q, n: []
         web_tools._search_ddg_lite = lambda q, n: []
+        for _name in ("exa", "firecrawl", "parallel", "tavily", "tinyfish"):
+            setattr(web_tools, f"_search_{_name}", lambda q, n, t=16.0: [])
         rows = web_tools.search_web("celium release", max_results=5)
         expect(len(rows) == 2, f"dedupe/ranking wrong: {rows}")
         expect(rows[0]["url"] == "https://example.com/a", "ranking failed")
         formatted = web_tools.format_search_results(rows)
         expect("1. Celium" in formatted and "https://example.com/a" in formatted, "format failed")
+
+        # Provider response parsers (Exa markdown blocks + MCP SSE envelope).
+        exa_rows = web_tools._parse_exa_text(
+            "Title: Exa one\nURL: https://example.com/e1\nPublished: N/A\n"
+            "Highlights:\nUseful Exa snippet.\n\n---\n\n"
+            "Title: Exa two\nURL: https://example.com/e2\nText:\nSecond body.",
+            5,
+        )
+        expect(
+            len(exa_rows) == 2
+            and exa_rows[0]["url"] == "https://example.com/e1"
+            and exa_rows[0]["snippet"].startswith("[Exa] "),
+            f"Exa parser failed: {exa_rows}",
+        )
+
+        class _SseResp:
+            headers = {"Content-Type": "text/event-stream"}
+            text = 'event: message\ndata: {"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"sse body"}]}}\n'
+
+        expect(
+            web_tools._mcp_text(web_tools._mcp_json(_SseResp())["result"]) == "sse body",
+            "MCP SSE parser failed",
+        )
+
+        # AI-native providers (Exa/Tavily/Parallel/Firecrawl/TinyFish) merge in.
+        web_tools._search_exa = lambda q, n, t=16.0: [
+            {"title": "Exa Celium result", "url": "https://example.com/exa", "snippet": "[Exa] semantic hit", "source": "exa"},
+        ]
+        web_tools._search_tavily = lambda q, n, t=16.0: [
+            {"title": "Tavily Celium result", "url": "https://example.com/tavily", "snippet": "[Tavily] research hit", "source": "tavily"},
+        ]
+        rows2 = web_tools.search_web("celium release", max_results=6)
+        urls2 = [r.get("url") for r in rows2]
+        expect("https://example.com/exa" in urls2 and "https://example.com/tavily" in urls2,
+               f"AI provider results missing: {urls2}")
+        expect(any("[Exa]" in r.get("snippet", "") for r in rows2), "Exa provider tag missing")
     finally:
-        (web_tools._search_google_news, web_tools._search_bing_rss, web_tools._search_ddg_html, web_tools._search_ddg_lite) = orig
+        (
+            web_tools._search_google_news, web_tools._search_bing_rss,
+            web_tools._search_ddg_html, web_tools._search_ddg_lite,
+            web_tools._search_exa, web_tools._search_firecrawl,
+            web_tools._search_parallel, web_tools._search_tavily,
+            web_tools._search_tinyfish,
+        ) = orig
 
     # URL reader against a local HTTP server (real requests path).
     payload = "<html><head><style>x{}</style></head><body><h1>Hello Test</h1><script>bad()</script><p>Readable body.</p></body></html>"
@@ -181,7 +231,7 @@ def test_backup():
     ut.save_json(ut.F_ILLUME, {"version": 1, "artworks": [{"id": "art1", "path": "/tmp/x.png", "prompt": "x"}]})
 
     payload = backup.export_backup(dict(ut.load_json(ut.F_SETTINGS, {})), include_api_keys=False)
-    expect(payload["formatVersion"] == 2 and payload["appVersion"] == "v2612.19.2", "backup metadata wrong")
+    expect(payload["formatVersion"] == 2 and payload["appVersion"] == "v2612.19.3", "backup metadata wrong")
     expect("user_custom_keys" not in payload["settings"], "secret leaked without option")
     expect("sessions" in payload and "s1" in payload["sessions"], "sessions not exported")
     full = backup.export_backup(dict(ut.load_json(ut.F_SETTINGS, {})), include_api_keys=True)
@@ -190,7 +240,7 @@ def test_backup():
     # Import a keyless backup over existing local keys: existing secrets survive.
     incoming = {
         "formatVersion": 2,
-        "appVersion": "v2612.19.2",
+        "appVersion": "v2612.19.3",
         "includesApiKeys": False,
         "settings": {"selected_model": "m2", "theme": "dark"},
         "sessions": {"s2": {"title": "Imported", "memory": [{"role": "user", "content": "hi"}]}},
@@ -507,7 +557,7 @@ def test_pc_ui_parity():
     try:
         w = CelStudioCerebrium()
         w.resize(1280, 800); w.show(); app.processEvents()
-        expect(getattr(w, "app_version", "") == "v2612.19.2", "PC version constant not applied")
+        expect(getattr(w, "app_version", "") == "v2612.19.3", "PC version constant not applied")
         expect(all(hasattr(w, a) for a in ("_parity_nav_arena", "_parity_nav_illume", "_parity_nav_kolab")),
                "sidebar parity buttons missing")
         cmds = [c for c, _d in w._SLASH_COMMANDS]
@@ -572,7 +622,7 @@ def test_pc_ui_parity():
                 app.processEvents()
             except Exception:
                 pass
-    ok("PC UI: v2612.19.2, sidebar, slash cmds, Model Hub full catalog, Settings tab, Arena, Illume gallery, embedded KCT")
+    ok("PC UI: v2612.19.3, sidebar, slash cmds, Model Hub full catalog, Settings tab, Arena, Illume gallery, embedded KCT")
 
 
 def main():

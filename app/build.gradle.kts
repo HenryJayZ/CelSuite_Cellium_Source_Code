@@ -14,8 +14,8 @@ android {
         applicationId = "CelSuite.HenryJayz.Cellium"
         minSdk = 26
         targetSdk = 36
-        versionCode = 21
-        versionName = "v2612.19.2"
+        versionCode = 22
+        versionName = "v2612.19.3"
 
     }
 

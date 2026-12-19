@@ -41,7 +41,7 @@ warnings.filterwarnings(
     category=UserWarning,
 )
 
-APP_VERSION = "v2612.19.2"
+APP_VERSION = "v2612.19.3"
 
 # ============================================================
 # GLOBAL REAL-TIME LOGGING SYSTEM - Immediate stdout/stderr flush
