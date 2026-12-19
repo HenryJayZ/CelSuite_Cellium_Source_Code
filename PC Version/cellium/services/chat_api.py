@@ -128,7 +128,7 @@ def _build_openai_headers(route: dict, stream: bool = True) -> dict:
     headers = {
         "Content-Type": "application/json",
         "Accept": "text/event-stream" if stream else "application/json",
-        "User-Agent": "Cel.Cellium-PC/2612.19.3",
+        "User-Agent": "Cel.Cellium-PC/2612.19.4",
     }
     if route.get("is_copilot"):
         headers.update(copilot_headers(route["api_key"]))
@@ -263,7 +263,7 @@ def _anthropic_stream(route: dict, messages: list[dict], settings: dict, on_delt
         "anthropic-version": "2023-06-01",
         "content-type": "application/json",
         "accept": "text/event-stream",
-        "User-Agent": "Cel.Cellium-PC/2612.19.3",
+        "User-Agent": "Cel.Cellium-PC/2612.19.4",
     }
     timeout = max(10, int(get_network_timeout(settings, 60)))
     if stop_event is not None and stop_event.is_set():

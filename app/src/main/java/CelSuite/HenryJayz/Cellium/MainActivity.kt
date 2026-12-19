@@ -28,11 +28,13 @@ class MainActivity : ComponentActivity() {
     private val viewModel: CelliumViewModel by viewModels()
     private val openChatNonceFlow = kotlinx.coroutines.flow.MutableStateFlow(0L)
     private val openLiveNonceFlow = kotlinx.coroutines.flow.MutableStateFlow(0L)
+    private val openKolabNonceFlow = kotlinx.coroutines.flow.MutableStateFlow(0L)
 
     companion object {
         const val EXTRA_OPEN_SESSION_ID = "CelSuite.HenryJayz.Cellium.OPEN_SESSION_ID"
         const val EXTRA_OPEN_CHAT_TAB = "CelSuite.HenryJayz.Cellium.OPEN_CHAT_TAB"
         const val EXTRA_OPEN_LIVE_TAB = "CelSuite.HenryJayz.Cellium.OPEN_LIVE_TAB"
+        const val EXTRA_OPEN_KOLAB_TAB = "CelSuite.HenryJayz.Cellium.OPEN_KOLAB_TAB"
 
         @Volatile
         var isForeground: Boolean = false
@@ -53,6 +55,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             val openChatNonce by openChatNonceFlow.collectAsStateWithLifecycle()
             val openLiveNonce by openLiveNonceFlow.collectAsStateWithLifecycle()
+            val openKolabNonce by openKolabNonceFlow.collectAsStateWithLifecycle()
             val visualPrefs by remember(viewModel) {
                 viewModel.preferences
                     .map { p ->
@@ -76,6 +79,7 @@ class MainActivity : ComponentActivity() {
                     viewModel = viewModel,
                     externalChatOpenNonce = openChatNonce,
                     externalLiveOpenNonce = openLiveNonce,
+                    externalKolabOpenNonce = openKolabNonce,
                 )
             }
         }
@@ -111,12 +115,15 @@ class MainActivity : ComponentActivity() {
         val targetSessionId = explicitSession?.takeIf { it.isNotBlank() } ?: notifSession
         val forceChatTab = intent.getBooleanExtra(EXTRA_OPEN_CHAT_TAB, false)
         val forceLiveTab = intent.getBooleanExtra(EXTRA_OPEN_LIVE_TAB, false)
+        val forceKolabTab = intent.getBooleanExtra(EXTRA_OPEN_KOLAB_TAB, false)
         if (!targetSessionId.isNullOrBlank()) {
             viewModel.openSessionFromExternal(targetSessionId)
             CelliumNotificationManager.clearSessionNotification(this, targetSessionId)
             openChatNonceFlow.value = System.currentTimeMillis()
         } else if (forceLiveTab) {
             openLiveNonceFlow.value = System.currentTimeMillis()
+        } else if (forceKolabTab) {
+            openKolabNonceFlow.value = System.currentTimeMillis()
         } else if (forceChatTab) {
             openChatNonceFlow.value = System.currentTimeMillis()
         }

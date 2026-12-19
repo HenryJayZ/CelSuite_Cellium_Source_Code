@@ -37,6 +37,7 @@ class KolabStore(context: Context) {
         val tunnel: String = "cloudflare",
         val bridgeUrl: String = "",
         val bridgeUser: String = "",
+        val watchNotify: Boolean = true,
     )
 
     fun isConfigured(): Boolean = loadSecrets().refreshToken.isNotBlank()
@@ -85,6 +86,7 @@ class KolabStore(context: Context) {
         tunnel = prefs.getString(S_TUNNEL, "cloudflare").orEmpty().ifBlank { "cloudflare" },
         bridgeUrl = prefs.getString(S_URL, "").orEmpty(),
         bridgeUser = prefs.getString(S_BRIDGE_USER_TEXT, "").orEmpty(),
+        watchNotify = prefs.getBoolean(S_WATCH_NOTIFY, true),
     )
 
     fun saveSettings(settings: Settings) {
@@ -95,6 +97,7 @@ class KolabStore(context: Context) {
             .putString(S_TUNNEL, if (settings.tunnel == "tailscale") "tailscale" else "cloudflare")
             .putString(S_URL, settings.bridgeUrl.trim())
             .putString(S_BRIDGE_USER_TEXT, settings.bridgeUser.trim())
+            .putBoolean(S_WATCH_NOTIFY, settings.watchNotify)
             .apply()
     }
 
@@ -196,5 +199,6 @@ class KolabStore(context: Context) {
         private const val S_URL = "bridge_url"
         private const val S_BRIDGE_USER_TEXT = "bridge_user_text"
         private const val S_SESSION_ID = "session_id"
+        private const val S_WATCH_NOTIFY = "watch_notify"
     }
 }

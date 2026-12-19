@@ -5,6 +5,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import androidx.core.content.ContextCompat
 import CelSuite.HenryJayz.Cellium.core.SecureKaggleStore
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -38,6 +39,7 @@ data class KolabUiState(
     val sessionId: Long = 0L,
     val providersReady: Boolean = false,
     val terminalOpen: Boolean = false,
+    val watchNotify: Boolean = true,
 )
 
 /**
@@ -67,6 +69,7 @@ class KolabController(private val context: Context) {
             bridgeUser = settings.bridgeUser,
             sessionId = store.loadSessionId(),
             providersReady = secrets.opencodeAuth.isNotBlank() || secrets.opencodeConfig.isNotBlank(),
+            watchNotify = settings.watchNotify,
         )
     }
 
@@ -84,6 +87,7 @@ class KolabController(private val context: Context) {
                 )
             }
             refreshQuota()
+            if (state.watchNotify && state.bridgeUrl.isNotBlank()) startWatchService()
         }
     }
 
@@ -158,6 +162,20 @@ class KolabController(private val context: Context) {
         store.saveSettings(store.loadSettings().copy(tunnel = safe))
     }
 
+    fun setWatchNotify(enabled: Boolean) {
+        state = state.copy(watchNotify = enabled)
+        store.saveSettings(store.loadSettings().copy(watchNotify = enabled))
+        if (enabled) {
+            if (state.busy || state.bridgeUrl.isNotBlank()) startWatchService()
+        } else {
+            stopWatchService()
+        }
+        appendLog(
+            if (enabled) "OpenCode done / question alerts enabled for this box."
+            else "OpenCode alerts paused."
+        )
+    }
+
     fun saveProviderConfig(config: String, auth: String, cli: String) {
         store.saveProviderConfig(config, auth, cli)
         state = state.copy(
@@ -194,6 +212,7 @@ class KolabController(private val context: Context) {
         }
         if (state.bridgeUrl.isNotBlank()) {
             state = state.copy(terminalOpen = true)
+            if (state.watchNotify) startWatchService()
             return
         }
         scope.launch {
@@ -203,6 +222,7 @@ class KolabController(private val context: Context) {
                 logs = listOf("Minting a Kaggle access token…"),
                 stage = "saving",
             )
+            if (state.watchNotify) startWatchService(version = "")
             try {
                 val token = token()
                 val settings = store.loadSettings()
@@ -337,13 +357,16 @@ class KolabController(private val context: Context) {
                 }
                 if (ready) {
                     state = state.copy(busy = false)
+                    if (state.watchNotify) startWatchService()
                 } else if (state.error.isBlank()) {
                     state = state.copy(
                         busy = false,
                         stage = "timeout",
                         error = "The box is still booting after 30 minutes. Check the run on Kaggle.",
                     )
+                    if (state.bridgeUrl.isBlank()) stopWatchService()
                 }
+                if (!ready && state.bridgeUrl.isBlank()) stopWatchService()
                 refreshQuota()
             } catch (error: Exception) {
                 state = state.copy(
@@ -351,6 +374,7 @@ class KolabController(private val context: Context) {
                     stage = "error",
                     error = error.message ?: "Kolab launch failed.",
                 )
+                if (state.bridgeUrl.isBlank()) stopWatchService()
                 appendLog("Launch failed: ${error.message ?: "unknown error"}")
             }
         }
@@ -359,6 +383,7 @@ class KolabController(private val context: Context) {
     fun stop() {
         if (state.busy) return
         if (!state.configured) return
+        stopWatchService()
         scope.launch {
             state = state.copy(busy = true, error = "", stage = "stopping")
             try {
@@ -412,11 +437,31 @@ class KolabController(private val context: Context) {
     }
 
     fun signOut() {
+        stopWatchService()
         store.clearAll()
         state = KolabUiState()
     }
 
     fun bridgePassword(): String = store.loadSecrets().bridgePass
+
+    private fun startWatchService(version: String = state.kernelVersion) {
+        if (!state.watchNotify) return
+        val intent = Intent(context.applicationContext, KolabWatchService::class.java).apply {
+            putExtra(KolabWatchService.EXTRA_SLUG, state.notebookSlug)
+            putExtra(KolabWatchService.EXTRA_VERSION, version)
+        }
+        runCatching {
+            ContextCompat.startForegroundService(context.applicationContext, intent)
+        }
+    }
+
+    private fun stopWatchService() {
+        runCatching {
+            context.applicationContext.stopService(
+                Intent(context.applicationContext, KolabWatchService::class.java)
+            )
+        }
+    }
 
     private suspend fun token(): String {
         val refresh = store.loadSecrets().refreshToken

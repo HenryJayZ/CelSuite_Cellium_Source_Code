@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""v2612.19.3 parity + KCT regression tests (offline/mocked, temp-isolated)."""
+"""v2612.19.4 parity + KCT regression tests (offline/mocked, temp-isolated)."""
 
 from __future__ import annotations
 
@@ -117,10 +117,10 @@ def test_web_tools():
     )
     try:
         web_tools._search_google_news = lambda q, n: [
-            {"title": "Celium v2612.19.3 released", "url": "https://example.com/a", "snippet": "[News] (2026-12-19) release notes"},
+            {"title": "Celium v2612.19.4 released", "url": "https://example.com/a", "snippet": "[News] (2026-12-19) release notes"},
         ]
         web_tools._search_bing_rss = lambda q, n: [
-            {"title": "Celium v2612.19.3 released", "url": "https://example.com/a", "snippet": "duplicate"},
+            {"title": "Celium v2612.19.4 released", "url": "https://example.com/a", "snippet": "duplicate"},
             {"title": "Other result", "url": "https://example.com/b", "snippet": "something else"},
         ]
         web_tools._search_ddg_html = lambda q, n: []
@@ -231,7 +231,7 @@ def test_backup():
     ut.save_json(ut.F_ILLUME, {"version": 1, "artworks": [{"id": "art1", "path": "/tmp/x.png", "prompt": "x"}]})
 
     payload = backup.export_backup(dict(ut.load_json(ut.F_SETTINGS, {})), include_api_keys=False)
-    expect(payload["formatVersion"] == 2 and payload["appVersion"] == "v2612.19.3", "backup metadata wrong")
+    expect(payload["formatVersion"] == 2 and payload["appVersion"] == "v2612.19.4", "backup metadata wrong")
     expect("user_custom_keys" not in payload["settings"], "secret leaked without option")
     expect("sessions" in payload and "s1" in payload["sessions"], "sessions not exported")
     full = backup.export_backup(dict(ut.load_json(ut.F_SETTINGS, {})), include_api_keys=True)
@@ -240,7 +240,7 @@ def test_backup():
     # Import a keyless backup over existing local keys: existing secrets survive.
     incoming = {
         "formatVersion": 2,
-        "appVersion": "v2612.19.3",
+        "appVersion": "v2612.19.4",
         "includesApiKeys": False,
         "settings": {"selected_model": "m2", "theme": "dark"},
         "sessions": {"s2": {"title": "Imported", "memory": [{"role": "user", "content": "hi"}]}},
@@ -557,7 +557,7 @@ def test_pc_ui_parity():
     try:
         w = CelStudioCerebrium()
         w.resize(1280, 800); w.show(); app.processEvents()
-        expect(getattr(w, "app_version", "") == "v2612.19.3", "PC version constant not applied")
+        expect(getattr(w, "app_version", "") == "v2612.19.4", "PC version constant not applied")
         expect(all(hasattr(w, a) for a in ("_parity_nav_arena", "_parity_nav_illume", "_parity_nav_kolab")),
                "sidebar parity buttons missing")
         cmds = [c for c, _d in w._SLASH_COMMANDS]
@@ -622,7 +622,7 @@ def test_pc_ui_parity():
                 app.processEvents()
             except Exception:
                 pass
-    ok("PC UI: v2612.19.3, sidebar, slash cmds, Model Hub full catalog, Settings tab, Arena, Illume gallery, embedded KCT")
+    ok("PC UI: v2612.19.4, sidebar, slash cmds, Model Hub full catalog, Settings tab, Arena, Illume gallery, embedded KCT")
 
 
 def main():

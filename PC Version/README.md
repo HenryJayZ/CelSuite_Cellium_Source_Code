@@ -32,7 +32,7 @@
 
 All desktop packages and mobile clients are built automatically in the cloud via GitHub Actions.
 
-👉 **[Download the Latest Release (v2612.19.3)](https://github.com/HenryJayZ/CelSuite_Cellium_Source_Code/releases/latest)**
+👉 **[Download the Latest Release (v2612.19.4)](https://github.com/HenryJayZ/CelSuite_Cellium_Source_Code/releases/latest)**
 
 | Platform | Edition | Format | Compression | Description |
 | :--- | :--- | :--- | :--- | :--- |
@@ -84,7 +84,7 @@ User Voice / Text Input                       Cellium Core Engine
 ## 🛠️ Quick Setup
 
 ### 📱 Android Setup:
-1. Download `Cel.Cellium-v2612.19.3-arm64-v8a-release.apk` from the Releases page.
+1. Download `Cel.Cellium-v2612.19.4-arm64-v8a-release.apk` from the Releases page.
 2. Install the APK on your device (grant microphone and overlay permissions).
 3. Enter your API key in **Model Hub** or message `/key <gemini_api_key>` in chat.
 

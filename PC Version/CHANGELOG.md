@@ -2,6 +2,18 @@
 
 All notable changes to **CelSuite - Cellium** will be documented in this file.
 
+## [v2612.19.4] - 2026-12-19 - OpenCode done and question notifications on Android
+
+### Added
+- **Pocket OpenCode alerts (Android):** start a task on your Kaggle box, pocket the phone, and get a vibration plus notification when OpenCode finishes, asks a question, needs tool permission, hits an error, or the Kaggle box session ends.
+- **Meter-friendly design:** the box-side bootstrap subscribes to OpenCode's local `/api/event` stream and prints one tiny `KOLAB_OPENCODE_ALERT` JSON line only on a state change. The Android foreground watcher keeps the existing Kaggle log stream open (30s alive lines, long-poll with 300s idle window, no PC required).
+- **Kolab control:** new "Vibrate when OpenCode stops or asks" switch in the Box card (default on), notification permission prompt, distinct vibration patterns per alert kind, and tapping an alert opens the Kolab tab directly.
+- **Box event translation:** detects `session.execution.started/succeeded/failed/interrupted`, `form.created` / question requests, and `permission.asked`, while ignoring subagent completion noise and duplicate prompts.
+
+### Changed
+- Android versionCode 23 / v2612.19.4, PC v2612.19.4.
+- Includes all v2612.19.3 features: AI-native keyless `/web` search (Exa, Tavily, Parallel, Firecrawl, TinyFish + news/Bing/DDG), plus v2612.19.2 KCT, backup and Files download fixes.
+
 ## [v2612.19.3] - 2026-12-19 - AI-native /web search providers
 
 ### Added

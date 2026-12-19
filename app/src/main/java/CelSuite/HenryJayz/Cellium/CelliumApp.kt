@@ -108,6 +108,7 @@ fun CelliumApp(
     viewModel: CelliumViewModel,
     externalChatOpenNonce: Long = 0L,
     externalLiveOpenNonce: Long = 0L,
+    externalKolabOpenNonce: Long = 0L,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -227,6 +228,13 @@ fun CelliumApp(
         if (externalLiveOpenNonce > 0L) {
             subOverlay = SubOverlay.None
             currentTab = CelliumTab.LIVE
+        }
+    }
+
+    LaunchedEffect(externalKolabOpenNonce) {
+        if (externalKolabOpenNonce > 0L) {
+            subOverlay = SubOverlay.None
+            currentTab = CelliumTab.KOLAB
         }
     }
 

@@ -9,6 +9,7 @@
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
@@ -166,6 +167,16 @@
             android:name=".assistant.CelliumAgentTaskService"
             android:exported="false"
             android:foregroundServiceType="dataSync" />
+
+        <!-- Low-data foreground watcher for OpenCode done / question alerts -->
+        <service
+            android:name=".kolab.KolabWatchService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync|specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Watches the user's remote OpenCode task for completion or input prompts" />
+        </service>
 
         <!-- Direct Reply receiver for WhatsApp-style bundled chat notifications -->
         <receiver

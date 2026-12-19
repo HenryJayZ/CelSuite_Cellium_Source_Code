@@ -24,7 +24,7 @@ UA = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
     "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 )
-UA_BOT = "Cel.Cellium-PC/2612.19.3 (+https://github.com/HenryJayZ)"
+UA_BOT = "Cel.Cellium-PC/2612.19.4 (+https://github.com/HenryJayZ)"
 DEFAULT_TIMEOUT = 14
 
 _STOP_WORDS = {

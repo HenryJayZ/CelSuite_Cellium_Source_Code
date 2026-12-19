@@ -1,12 +1,17 @@
 package CelSuite.HenryJayz.Cellium.kolab
 
+import android.Manifest
 import android.annotation.SuppressLint
+import android.content.pm.PackageManager
 import android.graphics.Color as AndroidColor
+import android.os.Build
 import android.view.ViewGroup
 import android.webkit.HttpAuthHandler
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -46,6 +51,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -69,6 +75,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.content.ContextCompat
 import CelSuite.HenryJayz.Cellium.ui.components.GlassCard
 import CelSuite.HenryJayz.Cellium.ui.theme.CelAmber
 import CelSuite.HenryJayz.Cellium.ui.theme.CelCyanTear
@@ -96,6 +103,24 @@ fun KolabScreen(modifier: Modifier = Modifier) {
     val state = controller.state
     var showCredentials by rememberSaveable { mutableStateOf(false) }
     var showProviders by rememberSaveable { mutableStateOf(false) }
+    val notifPermLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (!granted) controller.setWatchNotify(false)
+    }
+    val toggleWatch: (Boolean) -> Unit = { enabled ->
+        controller.setWatchNotify(enabled)
+        if (
+            enabled &&
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS,
+            ) != PackageManager.PERMISSION_GRANTED
+        ) {
+            runCatching { notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) }
+        }
+    }
 
     if (state.terminalOpen && state.bridgeUrl.isNotBlank()) {
         KolabTerminal(
@@ -133,6 +158,7 @@ fun KolabScreen(modifier: Modifier = Modifier) {
                 state = state,
                 controller = controller,
                 onOpenProviders = { showProviders = true },
+                onToggleWatch = toggleWatch,
             )
             if (state.bridgeUrl.isNotBlank()) {
                 TerminalCard(
@@ -292,6 +318,7 @@ private fun BoxCard(
     state: KolabUiState,
     controller: KolabController,
     onOpenProviders: () -> Unit,
+    onToggleWatch: (Boolean) -> Unit,
 ) {
     var slug by remember(state.notebookSlug) { mutableStateOf(state.notebookSlug) }
     GlassCard {
@@ -342,6 +369,26 @@ private fun BoxCard(
             style = MaterialTheme.typography.labelSmall,
             color = CelTextMuted,
         )
+        Spacer(Modifier.height(10.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    text = "Vibrate when OpenCode stops or asks",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = CelTextPrimary,
+                )
+                Text(
+                    text = "Tiny low-data Kaggle log stream · no PC needed",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = CelTextMuted,
+                )
+            }
+            Switch(
+                checked = state.watchNotify,
+                onCheckedChange = onToggleWatch,
+                modifier = Modifier.testTag("kolab_watch_notify"),
+            )
+        }
         Spacer(Modifier.height(10.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("Session", style = MaterialTheme.typography.labelSmall, color = CelTextMuted)
