@@ -32,7 +32,7 @@
 
 All desktop packages and mobile clients are built automatically in the cloud via GitHub Actions.
 
-👉 **[Download the Latest Release (v2610.09.0)](https://github.com/HenryCarm/CelSuite_Cellium/releases/latest)**
+👉 **[Download the Latest Release (v2612.19.0)](https://github.com/HenryJayZ/CelSuite_Cellium_Source_Code/releases/latest)**
 
 | Platform | Edition | Format | Compression | Description |
 | :--- | :--- | :--- | :--- | :--- |
@@ -48,6 +48,10 @@ All desktop packages and mobile clients are built automatically in the cloud via
 
 ## ✨ Key Features
 
+- ☁ **Kolab / KCT Embedded:** Launch and drive a private Kaggle box with a real OpenCode TUI, files, git, chats, quota, live box vitals, draggable floating Fullscreen/Fill controls, and persistent box-side checkpoints — right inside Cellium.
+- 🎭 **Arena Multi-AI Group Chat:** 2–8 AIs debate/brainstorm with pause/resume, mid-conversation injection, persona switching, saved arenas and JSON/Markdown export.
+- 🎨 **Illume Studio:** Multi-provider image studio (Kaggle GPU, Pollinations, AI Horde, HuggingFace, OpenAI, Custom) with prompt enhancement, batch/seed, sticky styles and a local gallery.
+- 🌐 **252-Provider Catalog:** Key-first live model fetching plus keyless Pollinations/AI Horde/local endpoints, web search + URL reader, custom prompt templates and full JSON backup/restore.
 - 🌀 **1,520 Procedural Dot-Matrix Expressions:** 760 Female + 760 Male animations with real-time synchronized blinking, eye tracking, and emotional reactions across 10 modifier styles.
 - 📞 **CelAS Live Voice Companion:** Full-screen voice calls with real-time mic-energy metering (VAD), live transcripts, and animated avatar mouth synchronization.
 - 🧠 **Collapsible Reasoning Accordions:** Dynamic `<think>` token extraction with interactive 1-click folding cards that keep chat histories neat and readable.
@@ -80,7 +84,7 @@ User Voice / Text Input                       Cellium Core Engine
 ## 🛠️ Quick Setup
 
 ### 📱 Android Setup:
-1. Download `HenryJayZ.CelSuite.Cellium-v2610.09.0.apk` from the Releases page.
+1. Download `Cel.Cellium-v2612.19.0-release.apk` from the Releases page.
 2. Install the APK on your device (grant microphone and overlay permissions).
 3. Enter your API key in **Model Hub** or message `/key <gemini_api_key>` in chat.
 

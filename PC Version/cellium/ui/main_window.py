@@ -2937,11 +2937,17 @@ class CelStudioCerebrium(QMainWindow):
                     return True
             return False
 
+        try:
+            from cellium.core.provider_catalog import provider_requires_key
+        except Exception:
+            def provider_requires_key(_name, _defs=None):
+                return True
         for prov_name, p_data in PROVIDER_DEFS.items():
             _has_key = bool(keys.get(prov_name))
+            _keyless = not provider_requires_key(prov_name, PROVIDER_DEFS)
             if not _has_key and prov_name == "GitHub Copilot":
                 _has_key = bool(copilot_github_token(self.settings))
-            if _has_key:
+            if _has_key or _keyless:
                 models_list = discovered_map.get(prov_name) or p_data.get("default_models", [])
                 seen_prov = set()
                 for m in models_list:
@@ -3617,8 +3623,16 @@ class CelStudioCerebrium(QMainWindow):
                 title = f"Branched: {base}"
                 ses["title"] = title
 
-            if filter_text and filter_text.lower() not in title.lower():
-                continue
+            if filter_text:
+                needle = filter_text.lower()
+                if needle not in title.lower():
+                    # Parity with Android: full-text search across message content too.
+                    hay = " ".join(
+                        str(m.get("content", "") or "") for m in ses.get("memory", [])
+                        if isinstance(m, dict)
+                    ).lower()
+                    if needle not in hay:
+                        continue
             if not hasattr(self, "_filtered_hist_items"):
                 self._filtered_hist_items = []
             self._filtered_hist_items.append((sid, ses, title))
@@ -6445,14 +6459,16 @@ class CelStudioCerebrium(QMainWindow):
         pill = self.input_pill
         top_left = pill.mapToGlobal(QPoint(0, 0))
         width = max(300, min(440, pill.width() - 24))
-        height = min(260, lst.count() * self._SLASH_ROW_H + 12)
+        scr = self.screen()
+        avail = scr.availableGeometry() if scr is not None else None
+        full_height = lst.count() * self._SLASH_ROW_H + 12
+        max_height = (avail.height() - 16) if avail is not None else 720
+        height = max(self._SLASH_ROW_H + 12, min(full_height, max_height))
         fr.setFixedSize(width, height)
         lst.setFixedHeight(height - 12)
 
         x = top_left.x() + 12
         y = top_left.y() - height - 10
-        scr = self.screen()
-        avail = scr.availableGeometry() if scr is not None else None
         if avail is not None:
             if y < avail.top() + 8:
                 y = top_left.y() + pill.height() + 10
@@ -7659,6 +7675,13 @@ class CelStudioCerebrium(QMainWindow):
         self.show_toast("Task force-stopped immediately! 🛑", icon="🛑")
 
     def send_message(self):
+        # Parity pre-hook: /web, /url, /compact, custom prompt templates.
+        try:
+            _pre = getattr(self, "_parity_pre_send", None)
+            if callable(_pre) and _pre():
+                return
+        except Exception:
+            pass
         # Preserve leading indentation (code) - only trim trailing whitespace.
         text = self.edit_input.text().rstrip()
         if not text.strip() and not self.pending_attachments:
@@ -12642,3 +12665,11 @@ def _patched_mw_init_omg(self, *args, **kwargs):
 
 CelStudioCerebrium.__init__ = _patched_mw_init_omg
 # === WAVE_OMG_PARITY_END (MW_V3_CLEAN) ===
+
+
+# ══ v2612.19.0 parity pages (Arena / Illume / embedded KCT) ══
+try:
+    from cellium.ui.parity.install import install_parity as _install_parity_v2612_19
+    _install_parity_v2612_19(CelStudioCerebrium)
+except Exception as _parity_exc:  # pragma: no cover - never break boot
+    dev_log(f"[parity] installer failed: {_parity_exc}")

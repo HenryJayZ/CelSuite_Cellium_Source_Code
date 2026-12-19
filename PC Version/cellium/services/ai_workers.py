@@ -117,7 +117,7 @@ def message_needs_agent_tools(text):
         return False
 
     # Explicit tool markers
-    if re.search(r'\b(TOOL_CALL|shell_exec|file_read|file_write|grep_search|code_exec|web_search|run command|execute this|run this)\b', t, re.I):
+    if re.search(r'\b(TOOL_CALL|shell_exec|file_read|file_write|grep_search|code_exec|web_search|read_url|run command|execute this|run this)\b', t, re.I):
         return True
 
     # Tool-intent verbs & phrases
@@ -453,7 +453,12 @@ class GenerationWorker(QThread):
                 keys = provider_data.get("keys", [])
                 if keys:
                     api_key = keys[0]
-            if not api_key:
+            try:
+                from cellium.core.provider_catalog import provider_requires_key
+                _requires_key = provider_requires_key(target_server, PROVIDER_DEFS)
+            except Exception:
+                _requires_key = True
+            if not api_key and _requires_key:
                 fallback_gguf = resolve_any_offline_path(self.settings)
                 if fallback_gguf:
                     offline_path = fallback_gguf
@@ -749,7 +754,12 @@ class GenerationWorker(QThread):
                     if keys:
                         api_key = keys[0]
 
-                if not api_key:
+                try:
+                    from cellium.core.provider_catalog import provider_requires_key
+                    _requires_key_here = provider_requires_key(target_server, PROVIDER_DEFS)
+                except Exception:
+                    _requires_key_here = True
+                if not api_key and _requires_key_here:
                     self.signals.error.emit(
                         self.session_id,
                         "API Key Required",
@@ -773,7 +783,9 @@ class GenerationWorker(QThread):
                     from cellium.core.utils import copilot_headers
                     headers = copilot_headers(_copilot_bearer_token)
                 else:
-                    headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
+                    headers = {"Content-Type": "application/json", "User-Agent": "Cel.Cellium-PC/2612.19.0"}
+                    if api_key:
+                        headers["Authorization"] = f"Bearer {api_key}"
                 # Include thinking level for models that support reasoning effort
                 # (normalised key - legacy labels like "🧠 Low" used to slip
                 # past the sentinel check and send no effort at all).
@@ -996,34 +1008,59 @@ class ModelFetchWorker(QThread):
     def __init__(self, provider, base_url, api_key, parent=None, settings=None):
         super().__init__(parent)
         self.provider = provider
-        self.base_url = base_url.rstrip("/")
-        self.api_key = api_key
+        self.base_url = (base_url or "").rstrip("/")
+        self.api_key = str(api_key or "").strip()
         self.settings = dict(settings) if settings else {}
 
+    @staticmethod
+    def _filter_models(provider: str, raw_models: list) -> list[str]:
+        clean_models = []
+        for m in raw_models:
+            m_str = str(m or "").strip().replace("models/", "")
+            m_lower = m_str.lower()
+            if not m_str:
+                continue
+            if any(bad in m_lower for bad in [
+                "embed", "whisper", "tts", "moderation", "babbage", "davinci",
+                "curie", "audio", "dall-e", "text-embedding", "imagen", "veo",
+            ]):
+                continue
+            if provider == "Google Gemini" and "gemini" not in m_lower:
+                continue
+            clean_models.append(m_str)
+        return sorted(list(dict.fromkeys(clean_models)))
+
     def run(self):
-        import urllib.request, json
-        if not self.api_key and self.provider != "Cerebras":
-            self.error.emit(self.provider, "No API key configured for this provider.")
+        from cellium.core.provider_catalog import provider_requires_key, provider_protocol
+        import urllib.parse
+        provider = self.provider
+        base = self.base_url.rstrip("/")
+        key = self.api_key
+        try:
+            requires_key = provider_requires_key(provider, PROVIDER_DEFS)
+        except Exception:
+            requires_key = True
+        if requires_key and not key and provider != "Cerebras":
+            self.error.emit(provider, "No API key configured for this provider.")
             return
+        net_timeout = max(8, int(get_network_timeout(self.settings, 30)))
+        session = requests.Session()
+        session.headers.update({"User-Agent": "Cel.Cellium-PC/2612.19.0"})
 
         # GitHub Copilot: exchange token & query live /models catalog + COPILOT_MODELS
-        if self.provider == "GitHub Copilot":
+        if provider == "GitHub Copilot":
             from cellium.core.utils import (
                 COPILOT_MODELS, copilot_github_token, copilot_headers, exchange_copilot_token,
             )
-            _gh = (self.api_key or "").strip() or copilot_github_token(self.settings)
+            _gh = key or copilot_github_token(self.settings)
             if not _gh:
-                self.error.emit(self.provider, "No GitHub Copilot token found.")
+                self.error.emit(provider, "No GitHub Copilot token found.")
                 return
             discovered = []
             try:
                 bearer, _exp = exchange_copilot_token(_gh)
                 if bearer:
-                    r = requests.get(
-                        "https://api.githubcopilot.com/models",
-                        headers=copilot_headers(bearer),
-                        timeout=12,
-                    )
+                    r = requests.get("https://api.githubcopilot.com/models", headers=copilot_headers(bearer), timeout=12)
                     if r.status_code == 200:
                         body = r.json() if hasattr(r, "json") else {}
                         for item in (body.get("data") or body.get("models") or []):
@@ -1033,72 +1070,120 @@ class ModelFetchWorker(QThread):
                                     discovered.append(mid)
             except Exception:
                 pass
-            merged = list(dict.fromkeys(discovered + list(COPILOT_MODELS)))
-            self.fetched.emit(self.provider, merged)
+            self.fetched.emit(provider, list(dict.fromkeys(discovered + list(COPILOT_MODELS))))
             return
 
-        # Google Gemini - uses x-goog-api-key header, not Bearer
-        if self.provider == "Google Gemini":
-            endpoint = "https://generativelanguage.googleapis.com/v1beta/models"
-            headers = {
-                "x-goog-api-key": self.api_key,
-                "User-Agent": "CelStudio/1.0"
-            }
-        # Cerebras has a public models endpoint (no auth needed!)
-        elif self.provider == "Cerebras":
-            endpoint = "https://api.cerebras.ai/public/v1/models"
-            headers = {"User-Agent": "CelStudio/1.0"}
-        else:
-            # OpenAI-compatible providers (Groq, OpenRouter, DeepSeek, Mistral, etc.)
-            endpoint = f"{self.base_url}/models"
-            headers = {
-                "Authorization": f"Bearer {self.api_key}",
-                "User-Agent": "CelStudio/1.0"
-            }
-
-        req = urllib.request.Request(endpoint, headers=headers, method="GET")
         try:
-            net_timeout = get_network_timeout(self.settings)
-            with urllib.request.urlopen(req, timeout=net_timeout) as resp:
-                data = json.loads(resp.read().decode("utf-8"))
-                raw_models = []
+            # -------- Google Gemini (paginated endpoint; all models) --------
+            if provider == "Google Gemini":
+                models = []
+                page_token = ""
+                for _page in range(20):
+                    params = {"pageSize": 1000}
+                    if page_token:
+                        params["pageToken"] = page_token
+                    r = session.get(
+                        "https://generativelanguage.googleapis.com/v1beta/models",
+                        params=params,
+                        headers={"x-goog-api-key": key, "User-Agent": "Cel.Cellium-PC/2612.19.0"},
+                        timeout=net_timeout,
+                    )
+                    if r.status_code != 200:
+                        raise RuntimeError(f"HTTP {r.status_code}: {r.text[:200]}")
+                    data = r.json() or {}
+                    for item in data.get("models") or []:
+                        if isinstance(item, dict) and item.get("name"):
+                            models.append(str(item["name"]).replace("models/", ""))
+                    page_token = str(data.get("nextPageToken") or "")
+                    if not page_token:
+                        break
+                clean = self._filter_models(provider, models)
+                self.fetched.emit(provider, clean or models[:50])
+                return
 
-                if self.provider == "Google Gemini":
-                    # Gemini returns models in "models" array with "name" field
-                    if "models" in data and isinstance(data["models"], list):
-                        raw_models = [
-                            item.get("name", "").replace("models/", "")
-                            for item in data["models"]
-                            if isinstance(item, dict) and item.get("name")
-                        ]
-                else:
-                    # OpenAI-compatible format (data array or models array)
-                    if "data" in data and isinstance(data["data"], list):
-                        raw_models = [item.get("id", "") for item in data["data"] if isinstance(item, dict) and item.get("id")]
-                    elif "models" in data and isinstance(data["models"], list):
-                        raw_models = [item.get("id", "") or item.get("name", "") for item in data["models"] if isinstance(item, dict)]
+            # -------- Anthropic native paginated /v1/models --------
+            protocol = provider_protocol(provider, PROVIDER_DEFS)
+            if protocol == "anthropic" or "api.anthropic.com" in base.lower():
+                models = []
+                after = ""
+                for _page in range(20):
+                    params = {"limit": 1000}
+                    if after:
+                        params["after_id"] = after
+                    r = session.get(
+                        "https://api.anthropic.com/v1/models",
+                        params=params,
+                        headers={
+                            "x-api-key": key,
+                            "anthropic-version": "2023-06-01",
+                            "User-Agent": "Cel.Cellium-PC/2612.19.0",
+                        },
+                        timeout=net_timeout,
+                    )
+                    if r.status_code != 200:
+                        raise RuntimeError(f"HTTP {r.status_code}: {r.text[:200]}")
+                    data = r.json() or {}
+                    for item in data.get("data") or []:
+                        if isinstance(item, dict) and item.get("id"):
+                            models.append(str(item["id"]))
+                    if not data.get("has_more") or not data.get("last_id"):
+                        break
+                    after = str(data["last_id"])
+                clean = self._filter_models(provider, models)
+                self.fetched.emit(provider, clean or list(dict.fromkeys(models))[:50])
+                return
 
-                # Filter down to conversational / chat / text models
-                clean_models = []
-                for m in raw_models:
-                    m_str = str(m).replace("models/", "")
-                    m_lower = m_str.lower()
-                    # Skip embedding, whisper, tts, moderations, audio, image gen
-                    if any(bad in m_lower for bad in ["embed", "whisper", "tts", "moderation", "babbage", "davinci", "curie", "audio", "dall-e", "text-embedding", "imagen", "veo"]):
-                        continue
-                    # For Gemini, only keep gemini models
-                    if self.provider == "Google Gemini" and "gemini" not in m_lower:
-                        continue
-                    clean_models.append(m_str)
-
-                clean_models = sorted(list(dict.fromkeys(clean_models)))
-                if not clean_models:
-                    clean_models = raw_models[:25]
-                self.fetched.emit(self.provider, clean_models)
-        except urllib.error.HTTPError as e:
-            self.error.emit(self.provider, f"HTTP {e.code}: {e.reason}")
+            # -------- Cerebras public models endpoint (no auth) --------
+            headers = {}
+            if key:
+                headers["Authorization"] = f"Bearer {key}"
+            if provider == "Cerebras":
+                endpoint = "https://api.cerebras.ai/public/v1/models"
+                headers = {}
+            elif "pollinations" in base.lower() or "pollinations" in provider.lower():
+                endpoint = "https://text.pollinations.ai/models"
+                headers = {}
+            else:
+                endpoint = f"{base}/models"
+            r = session.get(endpoint, headers=headers, timeout=net_timeout)
+            if r.status_code != 200:
+                # Ollama /api/tags fallback
+                if "11434" in base or "ollama" in provider.lower():
+                    r2 = session.get(base.replace("/v1", "") + "/api/tags", timeout=net_timeout)
+                    if r2.status_code == 200:
+                        rows = (r2.json() or {}).get("models") or []
+                        names = [str(x.get("name") or x.get("model") or "") for x in rows if isinstance(x, dict)]
+                        clean = self._filter_models(provider, names)
+                        self.fetched.emit(provider, clean or names[:50])
+                        return
+                raise RuntimeError(f"HTTP {r.status_code}: {r.text[:200]}")
+            data = r.json() if r.content else []
+            raw_models = []
+            if isinstance(data, list):
+                for item in data:
+                    if isinstance(item, str):
+                        raw_models.append(item)
+                    elif isinstance(item, dict):
+                        raw_models.append(item.get("id") or item.get("name") or item.get("model") or "")
+            elif isinstance(data, dict):
+                if isinstance(data.get("data"), list):
+                    raw_models = [item.get("id", "") for item in data["data"] if isinstance(item, dict) and item.get("id")]
+                elif isinstance(data.get("models"), list):
+                    raw_models = [
+                        item.get("id", "") or item.get("name", "") or item.get("model", "")
+                        for item in data["models"] if isinstance(item, dict)
+                    ]
+                elif isinstance(data.get("items"), list):
+                    raw_models = [item.get("id", "") for item in data["items"] if isinstance(item, dict) and item.get("id")]
+            clean_models = self._filter_models(provider, raw_models)
+            if not clean_models:
+                clean_models = [m for m in raw_models if m][:50]
+            self.fetched.emit(provider, clean_models)
         except Exception as e:
-            self.error.emit(self.provider, f"{type(e).__name__}: {str(e)[:100]}")
+            if isinstance(e, RuntimeError):
+                self.error.emit(provider, str(e)[:240])
+            else:
+                self.error.emit(provider, f"{type(e).__name__}: {str(e)[:160]}")
 
 
 class ModelDetailWorker(QThread):
@@ -1318,6 +1403,7 @@ class AgentWorker(QThread):
             "file_list": FileListTool(),
             "code_exec": CodeExecTool(),
             "web_search": WebSearchTool(),
+            "read_url": UrlReadTool(),
             "shell_exec": ShellExecTool(),
             "batch_exec": BatchExecTool(),
         }
@@ -2119,6 +2205,7 @@ class AgentWorker(QThread):
                 "shell_exec": {"command": ""},
                 "code_exec": {"code": ""},
                 "web_search": {"query": ""},
+                "read_url": {"url": ""},
             }
             return defaults.get(tool_name, {})
         
@@ -2157,6 +2244,7 @@ class AgentWorker(QThread):
             "shell_exec": "command",
             "code_exec": "code",
             "web_search": "query",
+            "read_url": "url",
         }
         param = positional_map.get(tool_name, "arg")
         return {param: args_str}
@@ -2192,6 +2280,8 @@ class AgentWorker(QThread):
             "filewrite": "file_write", "writefile": "file_write",
             "filelist": "file_list", "listfiles": "file_list", "ls": "file_list", "dir": "file_list",
             "websearch": "web_search", "search": "web_search", "google": "web_search",
+            "readurl": "read_url", "url": "read_url", "urlread": "read_url",
+            "fetchurl": "read_url", "openurl": "read_url", "webread": "read_url",
             "batchexec": "batch_exec", "batch": "batch_exec", "runbatch": "batch_exec",
             "multicmd": "batch_exec", "commands": "batch_exec",
         }

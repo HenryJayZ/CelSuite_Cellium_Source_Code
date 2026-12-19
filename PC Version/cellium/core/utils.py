@@ -405,6 +405,9 @@ F_SESSIONS = _DATA_ROOT / "cerebrium_sessions.json"
 F_PRESETS = _DATA_ROOT / "cerebrium_presets.json"
 F_MEMPRESETS = _DATA_ROOT / "cerebrium_memory_presets.json"
 F_ANALYTICS = _DATA_ROOT / "cerebrium_analytics.json"
+F_ARENA = _DATA_ROOT / "cerebrium_arena.json"
+F_ILLUME = _DATA_ROOT / "cerebrium_illume.json"
+F_TEMPLATES = _DATA_ROOT / "cerebrium_templates.json"
 
 
 # ── Offline GGUF display labels ────────────────────────────────────────────
@@ -703,6 +706,16 @@ PROVIDER_DEFS = {
     "Custom (OpenAI)": {"base_url": "http://localhost:8000/v1", "icon": "🔧", "color": "#9E9E9E", "default_models": []},
     "GitHub Copilot": {"base_url": "https://api.githubcopilot.com", "icon": "🤖", "color": "#6E40C9", "default_models": list(COPILOT_MODELS)},
 }
+
+# v2612.19.0 parity: merge Android's 252-provider catalog into the picker.
+# Existing provider names/keys are untouched; catalog aliases resolve to them.
+try:
+    from cellium.core.provider_catalog import provider_defs_from_catalog
+    for _cat_name, _cat_def in provider_defs_from_catalog(PROVIDER_DEFS).items():
+        PROVIDER_DEFS.setdefault(_cat_name, _cat_def)
+except Exception as _cat_exc:  # pragma: no cover - keep old provider list alive
+    dev_log(f"[providers] catalog merge skipped: {_cat_exc}")
+PROVIDER_DEFS.setdefault("Custom (OpenAI)", {})["requires_key"] = False
 
 def get_network_timeout(settings=None, default=60):
     try:

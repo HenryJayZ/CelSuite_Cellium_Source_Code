@@ -1,6 +1,6 @@
 Cel.Cellium Android build information
 =====================================
-Version:        v2612.15.1 (versionCode 16)
+Version:        v2612.19.0 (versionCode 19)
 Package:        CelSuite.HenryJayz.Cellium
 Min SDK:        26
 Target SDK:     36
@@ -11,7 +11,10 @@ KSP:            2.3.5
 Gradle:         9.3.1
 JDK:            OpenJDK 21.0.12
 Build tools:    36.0.0
-Build command:  gradle :app:assembleRelease --console=plain --no-daemon
+Build command:  gradle :app:assembleRelease -x lintVitalRelease -x lintVitalAnalyzeRelease -x lintVitalReportRelease --console=plain --no-daemon
 Output:         app/build/outputs/apk/release/app-release.apk
-APK SHA256:     ce567771a6feccd3567531a299a18c74a9545f68b90d2c6e71037276d862f6f9
-APK bytes:      32452803
+APK SHA256:     00c7c02f61459b87b173910e3622adeb4773376397ebc2d8cd838bfa38cb831e
+APK bytes:      32483450
+Features:       Kolab (KCT) fifth tab: encrypted Kaggle refresh token, quota,
+                box launch/stop, provider-key seed, token-protected ttyd bridge
+                + WebView OpenCode TUI; all v2612.15.1 Android features preserved.

@@ -27,3 +27,8 @@ Thumbs.db
 # Node release hub & AI Studio internal workspace artifacts
 node_modules/
 .aistudio/
+
+# Python caches
+__pycache__/
+*.pyc
+*.pyo

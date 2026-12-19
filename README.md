@@ -3,6 +3,8 @@
 **A Made Easy LLM Bridge** — ported natively to **Android (Kotlin + Jetpack Compose)** with Liquid Glass neon-violet aesthetics, Cloud Firestore sync, Google Sign-In, Firebase AI Logic (Gemini), and the full 3,800-expression Cerebellium dot-matrix companion engine.
 
 ## Features
+- **Kolab / KCT:** Launch/attach a private Kaggle cloud box with an in-app OpenCode terminal, provider seeding, quota, and phone-friendly bridge.
+- **v2612.19.0:** Arena multi-AI chat, Illume multi-provider image studio, 252-provider catalog, web search/URL reader, templates, and backup/restore.
 - **Cloud-Synced Chat Studio:** Real-time streaming with Gemini (`gemini-3.8-flash`, `gemini-3.5-flash-lite`, `gemini-4-argon`), multimodal vision attachments via the zero-permission Android Photo Picker, `/imagine` artwork generation (`gemini-nano-banana-2.1`), collapsible `<think>` reasoning traces, Markdown & copyable code cards, TTS read-aloud, and synced conversation management (pin, rename, search, delete).
 - **Interactive Welcome Companion Orb:** Glossy neon-violet orb with animated eyebrows, mood cross-fading, squishy tap bounce, and spam-tap rage mode.
 - **Avatar Studio (3,800 Expressions):** All 5 Cerebellium styles (`Female`, `Male`, `Chibi`, `Detailed Female`, `Detailed Male`) × 76 base expressions × Base + 9 procedural modifiers, packed into a compact binary asset with real dot-matrix particle spring physics, eyelid fade-mask blink, touch repulsion, and headpat Animalese purrs.

@@ -1392,9 +1392,9 @@ class ModelManagerWidget(QWidget):
         p_form.addWidget(lbl_p, 0, 0)
         p_form.addWidget(self.combo_prov, 0, 1)
 
-        self.btn_fetch_models = QPushButton("🔄 Refresh Model List")
+        self.btn_fetch_models = QPushButton("🔄 Fetch All Models")
         self.btn_fetch_models.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_fetch_models.setToolTip("Query cloud API to check for newest models.")
+        self.btn_fetch_models.setToolTip("Ping the provider with your key and fetch every available model (keyless providers work too).")
         self.btn_fetch_models.setStyleSheet("""
             QPushButton {
                 background: rgba(59, 130, 246, 0.3); color: #93C5FD;
@@ -1404,6 +1404,19 @@ class ModelManagerWidget(QWidget):
         """)
         self.btn_fetch_models.clicked.connect(self.fetch_live_models)
         p_form.addWidget(self.btn_fetch_models, 0, 2)
+
+        self.btn_browse_catalog = QPushButton("🌐 Browse 252 Providers")
+        self.btn_browse_catalog.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_browse_catalog.setToolTip("Search Android's full 252-provider catalog by name, category, endpoint or model.")
+        self.btn_browse_catalog.setStyleSheet("""
+            QPushButton {
+                background: rgba(168, 85, 247, 0.26); color: #F3E8FF;
+                border: 1.5px solid #C084FC; border-radius: 8px; padding: 6px 12px; font-weight: bold; font-size: 11px;
+            }
+            QPushButton:hover { background: #9333EA; color: white; }
+        """)
+        self.btn_browse_catalog.clicked.connect(self.browse_provider_catalog)
+        p_form.addWidget(self.btn_browse_catalog, 0, 3)
 
         lbl_k = QLabel("API Key:")
         lbl_k.setStyleSheet("border: none; color: #F8F4FF; font-weight: bold;")
@@ -1737,10 +1750,40 @@ class ModelManagerWidget(QWidget):
         if self.chat_app:
             self.chat_app.show_toast(f"Saved key for {prov}! Models unlocked.", icon="🔑")
 
+    def browse_provider_catalog(self):
+        try:
+            from PySide6.QtWidgets import QDialog
+            from cellium.ui.parity.provider_dialog import ProviderCatalogDialog
+            dlg = ProviderCatalogDialog(PROVIDER_DEFS, self)
+            if dlg.exec() == QDialog.DialogCode.Accepted:
+                name = dlg.selected_provider_name()
+                if not name:
+                    return
+                idx = self.combo_prov.findText(name)
+                if idx < 0:
+                    self.combo_prov.addItem(name)
+                    idx = self.combo_prov.findText(name)
+                if idx >= 0:
+                    self.combo_prov.setCurrentIndex(idx)
+                self.on_prov_selected(name)
+                if self.chat_app:
+                    self.chat_app.show_toast(
+                        f"Selected {name} — paste a key or click Fetch All Models if keyless.",
+                        icon="🌐",
+                    )
+        except Exception as exc:
+            if self.chat_app:
+                self.chat_app.show_toast(f"Provider catalog unavailable: {exc}", icon="⚠️")
+
     def fetch_live_models(self):
         prov = self.combo_prov.currentText()
         key = self.edit_key.text().strip()
-        if not key:
+        try:
+            from cellium.core.provider_catalog import provider_requires_key
+            _needs_key = provider_requires_key(prov, PROVIDER_DEFS)
+        except Exception:
+            _needs_key = True
+        if not key and _needs_key:
             if self.chat_app:
                 self.chat_app.show_toast(f"Enter an API key for {prov} first!", icon="⚠️")
             return

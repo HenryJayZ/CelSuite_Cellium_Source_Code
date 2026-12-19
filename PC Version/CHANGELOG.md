@@ -2,6 +2,18 @@
 
 All notable changes to **CelSuite - Cellium** will be documented in this file.
 
+## [v2612.19.0] — 2026-12-19 — Android parity + embedded Kolab/KCT
+
+### PC parity with Android v2612.15.1+
+- **🎭 Arena — Multi-AI Group Chat:** 2–8 participants with per-slot provider/model/persona selection, streaming turns, pause/resume/stop, mid-conversation message injection, saved Arena sessions, and JSON/Markdown export.
+- **🎨 Illume Studio:** multi-provider image studio with Kaggle GPU (existing backend) + Pollinations (free), AI Horde (free keyless), HuggingFace, OpenAI Images, and Custom OpenAI-compatible endpoints; prompt enhancement, sticky style chips, size/batch/seed, and a persistent local artwork gallery with Open / Send to Chat / Copy Path / Delete.
+- **🌐 Provider Catalog:** ported Android's 252-provider catalog with category filters + search; keyless providers (Pollinations, Ollama/LM Studio/local servers, Custom) now work without an API key; live model fetching handles Google Gemini pagination, Anthropic native pagination, Pollinations and Ollama `/api/tags`, and shows all fetched models.
+- **🕸 Web tools:** parallel Google News RSS + Bing RSS + DuckDuckGo search with dedupe/ranking and Wikipedia fallback; URL reader + Wikimedia image search; `/web <query>` and `/url <url>` slash commands plus a new agent `read_url` tool and upgraded `web_search`.
+- **🧩 Prompt templates:** built-in `/compact`, `/summarize`, `/review`, `/explain`, `/polish`, `/ideas` plus customizable slash templates with CRUD UI in Settings.
+- **💾 Full JSON backup/restore:** optional API-key inclusion, chats, Arena sessions, personas, memory presets, templates, analytics, and Illume gallery metadata, with merge-safe import and live apply.
+- **🔎 Recent Chats full-text search:** searches message content as well as titles.
+- **☁ KCT / Kolab merged into Cellium:** embedded sidebar page hosting full KCT (Dashboard, Session, Terminal, Files, Git, Chats, Quota, Settings) alongside Cellium. Draggable/collapsible Fullscreen/Fill dock (`>` compact / `<` expand), draggable top-left KCT hamburger page menu, Ctrl+= / Ctrl+- / Ctrl+0 terminal zoom, vertically stacked informative live vitals cards, animated toggle switches for every KCT checkbox, “Focus” renamed to “Fullscreen”, breadcrumb double-slash fix (`//kaggle/working/...`), stale-box path fallback, and friendly dead-tunnel recycle handling.
+- **Version:** PC + Android both named **v2612.19.0**.
 ## [Unreleased] — Kaggle cloud image generation (BYOK) + companion orb polish
 
 ### 2026-11-12 — Provider out-of-budget (HTTP 402) errors now readable

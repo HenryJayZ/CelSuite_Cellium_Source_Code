@@ -1,3 +1,10 @@
-cellium/core/cerebrium_settings.json
-cellium/core/cerebrium_sessions.json
-_backups/
+cerebrium_settings.json
+cerebrium_sessions.json
+cerebrium_analytics.json
+cerebrium_arena.json
+cerebrium_illume.json
+cerebrium_templates.json
+cerebrium_presets.json
+cerebrium_memory_presets.json
+illume_gallery/
+kaggle_output/

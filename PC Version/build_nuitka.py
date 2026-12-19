@@ -48,6 +48,8 @@ def build(target="onefile"):
         "--deployment",
         "--noinclude-unittest-mode=nofollow",
         "--noinclude-setuptools-mode=nofollow",
+        "--include-package=celstudio",
+        "--include-package=kcolab",
     ]
 
     data_dirs = [

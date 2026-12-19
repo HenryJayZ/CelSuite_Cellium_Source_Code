@@ -41,6 +41,8 @@ warnings.filterwarnings(
     category=UserWarning,
 )
 
+APP_VERSION = "v2612.19.0"
+
 # ============================================================
 # GLOBAL REAL-TIME LOGGING SYSTEM - Immediate stdout/stderr flush
 # ============================================================
@@ -756,6 +758,24 @@ DEFAULT_SETTINGS = {
     "kaggle_prompt": "",
     "kaggle_sticky_prompt": "",
     "kaggle_dialog_mode": "simple",
+    # v2612.19.0 parity additions: Illume multi-provider studio + Arena.
+    "imagine_provider": "pollinations",
+    "imagine_model": "flux",
+    "imagine_size": "1024x1024 (1:1)",
+    "imagine_batch": 1,
+    "imagine_negative_prompt": "",
+    "imagine_sticky_prompt": "",
+    "imagine_seed": "",
+    "imagine_openai_key": "",
+    "imagine_custom_url": "",
+    "imagine_custom_key": "",
+    "arena_provider_a": "Pollinations AI (Free · No Key)",
+    "arena_model_a": "openai-fast",
+    "arena_persona_a": "default",
+    "arena_provider_b": "Pollinations AI (Free · No Key)",
+    "arena_model_b": "openai-fast",
+    "arena_persona_b": "celeste",
+    "arena_max_turns": 16,
 }
 
 #: Choices for the bubble text size (`font_scale`). Zoom is separate and

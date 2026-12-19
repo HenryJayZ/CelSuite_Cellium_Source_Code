@@ -340,38 +340,50 @@ class WebSearchTool(AgentTool):
     def __init__(self):
         super().__init__(
             "web_search",
-            "Search the web for information",
+            "Search the live web (news + Bing + DuckDuckGo + Wikipedia fallback) for current information",
             {"type": "object", "properties": {"query": {"type": "string", "description": "Search query"}, "num_results": {"type": "integer", "description": "Number of results", "default": 5}}, "required": ["query"]}
         )
-    
+
     def execute(self, query: str = "", num_results: int = 5, **kwargs) -> str:
         if not query:
             query = kwargs.get("q", kwargs.get("search", kwargs.get("keywords", "")))
         if not query:
             return "Error: No search query provided."
         try:
-            import urllib.request, urllib.parse, json, re
-            # Use DuckDuckGo HTML scraping (no API key needed)
-            url = f"https://html.duckduckgo.com/html/?q={urllib.parse.quote(query)}"
-            headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
-            req = urllib.request.Request(url, headers=headers)
-            with urllib.request.urlopen(req, timeout=10) as resp:
-                html = resp.read().decode('utf-8')
-            
-            # Extract results
-            results = []
-            # Simple regex to find result snippets
-            snippets = re.findall(r'class="result__snippet">(.*?)</a>', html, re.DOTALL)
-            links = re.findall(r'class="result__url">(.*?)</a>', html)
-            
-            for i, (snippet, link) in enumerate(zip(snippets[:num_results], links[:num_results])):
-                clean_snippet = re.sub(r'<[^>]+>', '', snippet).strip()
-                clean_link = re.sub(r'<[^>]+>', '', link).strip()
-                results.append(f"{i+1}. {clean_snippet}\n   Source: {clean_link}")
-            
-            return "\n\n".join(results) if results else "No results found"
+            from cellium.core.web_tools import search_web, format_search_results
+            results = search_web(query, max_results=max(1, min(int(num_results or 5), 12)))
+            return format_search_results(results)
         except Exception as e:
             return f"Error searching web: {e}"
+
+
+class UrlReadTool(AgentTool):
+    """Fetch a URL and return readable text for the agent."""
+
+    def __init__(self):
+        super().__init__(
+            "read_url",
+            "Read the readable text of a web page URL (keyless, max 6500 chars)",
+            {
+                "type": "object",
+                "properties": {
+                    "url": {"type": "string", "description": "http(s) URL to read"},
+                    "max_chars": {"type": "integer", "description": "Maximum characters to return", "default": 6500},
+                },
+                "required": ["url"],
+            },
+        )
+
+    def execute(self, url: str = "", max_chars: int = 6500, **kwargs) -> str:
+        if not url:
+            url = kwargs.get("link", kwargs.get("href", ""))
+        if not url:
+            return "Error: No URL provided."
+        try:
+            from cellium.core.web_tools import read_url
+            return read_url(url, max_chars=max(500, min(int(max_chars or 6500), 20000)))
+        except Exception as e:
+            return f"Error reading URL: {e}"
 
 class ShellExecTool(AgentTool):
     def __init__(self):

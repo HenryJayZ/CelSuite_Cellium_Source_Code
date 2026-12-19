@@ -1,5 +1,7 @@
 # Cel.Cellium — Mega Project Handoff (`v2611.21.0`)
 
+> **Historical note:** this handoff was written for `v2611.21.0`. Current release `v2612.19.0` adds the Kolab (KCT) Kaggle cloud box tab, 252-provider catalog, Arena, Illume and more.
+
 > **Purpose of this document**: Complete, self-contained engineering handoff for continuing **Cel.Cellium (Android)** in a brand-new chat session with **zero lost context**. Everything built, fixed, decided, constrained, and pending is recorded below.
 
 ---
