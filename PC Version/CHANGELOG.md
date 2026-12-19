@@ -2,6 +2,14 @@
 
 All notable changes to **CelSuite - Cellium** will be documented in this file.
 
+## [Unreleased] - KCT Tailscale tunnel and session reliability
+
+### KCT / Kolab (new archive baseline)
+- **Tailscale tunnel provider:** rootless userspace Tailscale on PC and Kaggle box (no admin rights), with browser account sign-in and automatic continuation once approved. Select Cloudflare or Tailscale in Settings > Connection; tunnels fall back in order Cloudflare -> Tailscale -> sshx -> Pinggy (or Tailscale -> Cloudflare -> sshx -> Pinggy).
+- **Cloudflare reliability:** Quick Tunnel hostnames are now probed end-to-end for an SSH banner before being announced, so throttled or dead tunnels fall back cleanly.
+- **Session bug fixes:** READY markers are matched to the current Kaggle session id (stale saved outputs no longer adopted), previous-session upload and ConcurrencyViolation waits are handled cleanly, legacy unterminated SSH config blocks are removed, GetKernel now preserves the saved notebook source blob, and consoles persist across launches and restarts.
+- **Embedded compatibility:** kept Cellium's click-to-dismiss animated KCT toast patch while adopting the new KCT code.
+
 ## [v2612.19.1] - 2026-12-19 - Polish, reliability and smarter defaults
 
 ### Android and PC

@@ -31,6 +31,7 @@ from . import (
     paths,
     persistence,
     sshcfg,
+    tailscale,
 )
 from .errors import KcolabError
 
@@ -41,6 +42,7 @@ READY_RE = re.compile(
     r"KCOLAB_READY host=(\S+)(?:\s+port=(\d+))?(?:\s+tunnel=(\w+))?"
 )
 URL_RE = re.compile(r"KCOLAB_READY url=(\S+) tunnel=sshx")
+TAILSCALE_AUTH_RE = re.compile(r"KCOLAB_TAILSCALE_AUTH url=(\S+)")
 SESSION_RE = re.compile(r"KCOLAB_SESSION id=(\d+)")
 
 STAGE_TEXT = {
@@ -322,6 +324,7 @@ def await_ready(
 ) -> tuple[str, int, str, str, str]:
     sid = sid_hint
     started = time.monotonic()
+    opened_auth: set[str] = set()
     queue_deadline = started + queue_timeout if queue_timeout else deadline
     boot_deadline = 0.0
     last_beat = 0.0
@@ -361,6 +364,22 @@ def await_ready(
             for line in api.stream_logs(creds, slug, version, wait_seconds=30, idle=25):
                 text = line.rstrip()
                 if not text:
+                    continue
+                found = TAILSCALE_AUTH_RE.search(text)
+                if found:
+                    url = found.group(1)
+                    if url not in opened_auth:
+                        opened_auth.add(url)
+                        on_log(
+                            "Tailscale sign-in needed on the box - opening a new browser tab. "
+                            "Approve it there and CelStudio will continue automatically."
+                        )
+                        opened = tailscale.open_url(url)
+                        if not opened:
+                            on_log(
+                                "If the browser did not open, visit this Tailscale "
+                                f"sign-in URL: {url}"
+                            )
                     continue
                 found = STAGE_RE.search(text)
                 if found:
@@ -502,6 +521,7 @@ def start(
             github_token=opencode_sync.github_token(),
             long_session=hours >= 2.0,
             checkpoint_minutes=cfg.checkpoint_minutes,
+            tunnel=config.normalize_tunnel(cfg.tunnel),
         )
         try:
             response = api.save_kernel(
@@ -579,8 +599,7 @@ def start(
         on_log("Browser-terminal mode: previous files/chats are not auto-restored in this fallback.")
     else:
         on_stage("tunnel")
-        if tunnel == "cloudflare" and cloudflared.find() is None:
-            on_log("Downloading cloudflared locally (one-time, about 20 MB)…")
+        _prepare_tunnel(tunnel, on_log, cancel)
         _apply_ssh(cfg, host, port, tunnel)
 
         on_log("Waiting for SSH to answer…")
@@ -642,7 +661,11 @@ def start(
     if tunnel == "sshx":
         on_log(f"Box live via sshx - open: {url}")
     else:
-        target = f"root@{host}:{port}" if tunnel != "cloudflare" else f"root@{host}"
+        target = (
+            f"root@{host}"
+            if tunnel in {"cloudflare", "tailscale"}
+            else f"root@{host}:{port}"
+        )
         on_log(f"Box live via {tunnel}: {target}  (SSH alias: {cfg.ssh_alias})")
     return live_session
 
@@ -810,11 +833,13 @@ def start_interactive(
     key_parts = public_key.split()
     key_marker = key_parts[1] if len(key_parts) > 1 else public_key.strip()
     hold = int(max(300, min(hours * 3600 - 120, 43000)))
+    wanted_tunnel = config.normalize_tunnel(cfg.tunnel)
     if (
         "KCOLAB_READY" not in source
         or not key_marker
         or key_marker not in source
         or f'"bootstrap_version": {bootstrap.BOOTSTRAP_VERSION}' not in source
+        or f'"tunnel": "{wanted_tunnel}"' not in source
     ):
         on_stage("save")
         on_log(f"Saving the box cell to {slug} …")
@@ -832,6 +857,7 @@ def start_interactive(
             github_token=opencode_sync.github_token(),
             long_session=hours >= 2.0,
             checkpoint_minutes=cfg.checkpoint_minutes,
+            tunnel=wanted_tunnel,
         )
         try:
             api.save_kernel(
@@ -868,13 +894,38 @@ def start_interactive(
         f"Interactive session {lane.run_id or '?'} is "
         + ("live - adopting it." if lane.adopted else "starting.")
     )
-    _apply_ssh(cfg, lane.host, 0, "cloudflare")
-    on_log("Waiting for SSH to answer…")
+    lane_tunnel = lane.tunnel or "cloudflare"
+    if lane_tunnel == "sshx":
+        on_log(f"Browser terminal ready: {lane.url}")
+        on_log(
+            "Browser-terminal mode: SSH, checkpoints and auto-restore are "
+            "unavailable in this fallback."
+        )
+        live_session = LiveSession(
+            host="sshx.io",
+            version="",
+            session_id=str(lane.run_id or ""),
+            started_at=lane.started_at or time.time(),
+            hours=hours,
+            accelerator="",
+            alias=cfg.ssh_alias,
+            port=0,
+            tunnel="sshx",
+            url=lane.url or "",
+            lane="interactive",
+        )
+        save_state(live_session)
+        on_stage("ready")
+        return live_session
+    _prepare_tunnel(lane_tunnel, on_log, cancel)
+    _apply_ssh(cfg, lane.host, lane.port, lane_tunnel)
+    on_log(f"Tunnel: {lane_tunnel} · waiting for SSH to answer…")
     if not _wait_ssh(cfg.ssh_alias, timeout=180):
         raise KcolabError(
             "The editor printed a tunnel but SSH never answered.",
-            "The console may show an old run. Press “↻ Restart box” in CelStudio "
-            "to cancel it and start fresh.",
+            f"The {lane_tunnel} tunnel did not answer from this PC. Press “↻ Restart box” "
+            "in CelStudio to cancel it and start fresh, or switch the Tunnel toggle in "
+            "Settings and retry.",
         )
     on_log("SSH is answering.")
 
@@ -959,15 +1010,15 @@ def start_interactive(
         hours=hours,
         accelerator="",
         alias=cfg.ssh_alias,
-        port=0,
-        tunnel="cloudflare",
-        url="",
+        port=lane.port,
+        tunnel=lane_tunnel,
+        url=lane.url or "",
         lane="interactive",
     )
     save_state(live_session)
     on_stage("ready")
     on_log(
-        f"CPU interactive box live at root@{lane.host} "
+        f"CPU interactive box live at root@{lane.host} via {lane_tunnel} "
         f"(run {lane.run_id or '?'}, no GPU hours used)."
     )
     return live_session
@@ -1004,16 +1055,26 @@ def restart(
             on_log(f"Restart stop warning: {detail}")
     else:
         on_log("Restart: no saved session state to stop.")
+    upload_stuck = False
     try:
-        result = browser_lane.reset_interactive_sessions(cfg, on_log=on_log)
+        result = browser_lane.reset_interactive_sessions(
+            cfg, on_log=on_log, cancel=cancel
+        )
         if not result.get("browser"):
             on_log("Edge debug lane is not open - no browser cleanup needed.")
+        upload_stuck = bool(result.get("upload_stuck"))
     except Exception as error:  # noqa: BLE001
         detail = error.pretty() if isinstance(error, KcolabError) else str(error)
         on_log(f"Restart browser cleanup warning: {detail}")
     sshcfg.clear_block()
     clear_state()
     clear_pending()
+    if upload_stuck:
+        raise KcolabError(
+            "Kaggle is still uploading the previous session's results.",
+            "The old box is still finalizing its output. Wait for Kaggle to finish "
+            "saving it, then press Restart box again.",
+        )
     on_log("Restart box: launching a fresh Kaggle session…")
     if cfg.cpu_lane:
         return start_interactive(
@@ -1040,24 +1101,32 @@ def adopt_interactive(cfg: config.Config) -> LiveSession | None:
     lane = browser_lane.adopt(cfg)
     if lane is None:
         return None
-    _apply_ssh(cfg, lane.host, 0, "cloudflare")
-    if not _wait_ssh(cfg.ssh_alias, timeout=90):
-        return None
-    _sync_quiet(cfg.ssh_alias)
-    _arm_persistence(cfg.ssh_alias)
+    lane_tunnel = lane.tunnel or "cloudflare"
     live_session = LiveSession(
-        host=lane.host,
+        host=lane.host or ("sshx.io" if lane_tunnel == "sshx" else ""),
         version="",
         session_id=str(lane.run_id or ""),
         started_at=lane.started_at or time.time(),
         hours=INTERACTIVE_HOURS,
         accelerator="",
         alias=cfg.ssh_alias,
-        port=0,
-        tunnel="cloudflare",
-        url="",
+        port=lane.port or 0,
+        tunnel=lane_tunnel,
+        url=lane.url or "",
         lane="interactive",
     )
+    if lane_tunnel == "sshx":
+        save_state(live_session)
+        return live_session
+    try:
+        _prepare_tunnel(lane_tunnel, lambda _line: None)
+    except KcolabError:
+        return None
+    _apply_ssh(cfg, lane.host, lane.port, lane_tunnel)
+    if not _wait_ssh(cfg.ssh_alias, timeout=90):
+        return None
+    _sync_quiet(cfg.ssh_alias)
+    _arm_persistence(cfg.ssh_alias)
     save_state(live_session)
     return live_session
 
@@ -1104,6 +1173,10 @@ def discover(cfg: config.Config) -> LiveSession | None:
             )
             save_state(live_session)
             return live_session
+        try:
+            _prepare_tunnel(tunnel, lambda _line: None)
+        except KcolabError:
+            continue
         _apply_ssh(cfg, host, port, tunnel)
         _wait_ssh(cfg.ssh_alias, timeout=90)
         _sync_quiet(cfg.ssh_alias)
@@ -1149,8 +1222,25 @@ def live(cfg: config.Config) -> LiveSession | None:
     return None
 
 
+def _prepare_tunnel(
+    tunnel: str,
+    on_log: Callable[[str], None],
+    cancel: threading.Event | None = None,
+) -> None:
+    """Make the local side of *tunnel* ready before SSH tries to connect."""
+    if tunnel == "tailscale":
+        on_log("Preparing Tailscale on this PC (userspace, no admin rights needed)…")
+        tailscale.ensure_ready(on_log=on_log, cancel=cancel)
+    elif tunnel in {"cloudflare", ""}:
+        if cloudflared.find() is None:
+            on_log("Downloading cloudflared locally (one-time, about 20 MB)…")
+
+
 def _apply_ssh(cfg: config.Config, host: str, port: int, tunnel: str) -> None:
     """Write the right ~/.ssh/config block for this tunnel flavour."""
+    if tunnel == "tailscale":
+        sshcfg.write_tailscale(cfg.ssh_alias, host)
+        return
     if tunnel == "bore" or (port and tunnel not in {"cloudflare", ""}):
         sshcfg.write_direct(cfg.ssh_alias, host, int(port))
         return
@@ -1247,6 +1337,7 @@ def reconnect(cfg: config.Config) -> LiveSession | None:
                     state.session_id = sid or state.session_id
                     save_state(state)
                     return state
+                _prepare_tunnel(tunnel, lambda _line: None)
                 _apply_ssh(cfg, host, port, tunnel)
                 _wait_ssh(cfg.ssh_alias, timeout=60)
                 _sync_quiet(cfg.ssh_alias)
@@ -1304,6 +1395,10 @@ def reconnect(cfg: config.Config) -> LiveSession | None:
         )
         save_state(live_session)
         return live_session
+    try:
+        _prepare_tunnel(tunnel, lambda _line: None)
+    except KcolabError:
+        return None
     _apply_ssh(cfg, host, port, tunnel)
     _wait_ssh(cfg.ssh_alias, timeout=60)
     _sync_quiet(cfg.ssh_alias)
@@ -1492,6 +1587,13 @@ def doctor(cfg: config.Config) -> list[dict]:
 
     local = cloudflared.find()
     add("cloudflared", bool(local), str(local) if local else "not installed yet (auto-downloads on first launch)")
+
+    ts_info = tailscale.status_info()
+    add(
+        "Tailscale (fallback)",
+        bool(ts_info.get("signed_in")),
+        str(ts_info.get("summary") or "not installed yet (optional; downloads on first use)"),
+    )
 
     ssh = shutil.which("ssh")
     add("ssh client", bool(ssh), str(ssh) if ssh else "missing")

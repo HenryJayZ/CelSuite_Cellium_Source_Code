@@ -185,11 +185,24 @@ def save_kernel(
 
 
 def get_kernel(creds: Creds, slug: str, version: str = "") -> dict:
+    """The notebook metadata plus the saved source from Kaggle's ``blob``.
+
+    ``GetKernel`` returns ``metadata`` (id, currentVersionNumber, ...) and a
+    separate ``blob`` object holding ``source``.  The source used to be
+    dropped here, which made callers believe every notebook was still the
+    placeholder and save a brand-new version on every launch.
+    """
     user, _, kernel_slug = slug.partition("/")
     payload: dict[str, Any] = {"userName": user, "kernelSlug": kernel_slug}
     if version:
         payload["versionLabel"] = version
-    return call(creds, "GetKernel", payload).get("metadata") or {}
+    body = call(creds, "GetKernel", payload)
+    metadata = dict(body.get("metadata") or {})
+    blob = body.get("blob")
+    if isinstance(blob, dict):
+        for key, value in blob.items():
+            metadata.setdefault(key, value)
+    return metadata
 
 
 def kernel_id(creds: Creds, slug: str) -> int:

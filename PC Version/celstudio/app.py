@@ -77,7 +77,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from kcolab import auth, chats, cloudflared, config, opencode_sync, paths, quota, session, sshcfg, terminal, uploads
+from kcolab import auth, chats, cloudflared, config, opencode_sync, paths, quota, session, sshcfg, tailscale, terminal, uploads
 from kcolab.errors import KcolabError
 
 from . import theme
@@ -1649,13 +1649,50 @@ class MainWindow(QMainWindow):
         checkpoint_row.addWidget(checkpoint_hint, 1)
         body.addLayout(checkpoint_row)
 
+        tunnel_row = QHBoxLayout()
+        tunnel_label = QLabel("Tunnel")
+        tunnel_label.setObjectName("sub")
+        tunnel_row.addWidget(tunnel_label)
+        self.tunnel_cloud_btn = QPushButton("Cloudflare")
+        self.tunnel_cloud_btn.setObjectName("segment")
+        self.tunnel_cloud_btn.setCheckable(True)
+        self.tunnel_cloud_btn.setCursor(Qt.PointingHandCursor)
+        self.tunnel_cloud_btn.setToolTip(
+            "Cloudflare Quick Tunnel first - automatically falls back to Tailscale "
+            "if Cloudflare cannot carry SSH."
+        )
+        self.tunnel_tail_btn = QPushButton("Tailscale")
+        self.tunnel_tail_btn.setObjectName("segment")
+        self.tunnel_tail_btn.setCheckable(True)
+        self.tunnel_tail_btn.setCursor(Qt.PointingHandCursor)
+        self.tunnel_tail_btn.setToolTip(
+            "Private Tailscale tailnet first (userspace, no admin) - falls back to "
+            "Cloudflare if Tailscale is not signed in or unavailable."
+        )
+        self.tunnel_group = QButtonGroup(self)
+        self.tunnel_group.setExclusive(True)
+        self.tunnel_group.addButton(self.tunnel_cloud_btn)
+        self.tunnel_group.addButton(self.tunnel_tail_btn)
+        self.tunnel_cloud_btn.clicked.connect(lambda _checked=False: self._schedule_save())
+        self.tunnel_tail_btn.clicked.connect(lambda _checked=False: self._schedule_save())
+        tunnel_row.addWidget(self.tunnel_cloud_btn)
+        tunnel_row.addWidget(self.tunnel_tail_btn)
+        tunnel_note = QLabel("Cloudflare needs no account · Tailscale is private + survives throttling")
+        tunnel_note.setObjectName("caption")
+        tunnel_row.addWidget(tunnel_note, 1)
+        body.addLayout(tunnel_row)
+
         self.cf_status = QLabel("cloudflared: checking…")
         self.cf_status.setObjectName("caption")
         self.cf_status.setWordWrap(True)
+        self.ts_status = QLabel("Tailscale: checking…")
+        self.ts_status.setObjectName("caption")
+        self.ts_status.setWordWrap(True)
         self.key_status = QLabel("SSH key: checking…")
         self.key_status.setObjectName("caption")
         self.key_status.setWordWrap(True)
         body.addWidget(self.cf_status)
+        body.addWidget(self.ts_status)
         body.addWidget(self.key_status)
 
         button_row = QHBoxLayout()
@@ -1664,6 +1701,15 @@ class MainWindow(QMainWindow):
         install.setCursor(Qt.PointingHandCursor)
         install.clicked.connect(self._install_cloudflared)
         button_row.addWidget(install)
+        self.ts_signin_btn = QPushButton("Sign in to Tailscale")
+        self.ts_signin_btn.setObjectName("ghost")
+        self.ts_signin_btn.setCursor(Qt.PointingHandCursor)
+        self.ts_signin_btn.setToolTip(
+            "Downloads userspace Tailscale (~30 MB, one time), starts it without "
+            "admin rights, and opens the sign-in page in a new browser tab."
+        )
+        self.ts_signin_btn.clicked.connect(self._tailscale_signin)
+        button_row.addWidget(self.ts_signin_btn)
         doctor = QPushButton("Run doctor")
         doctor.setObjectName("ghost")
         doctor.setCursor(Qt.PointingHandCursor)
@@ -1831,6 +1877,14 @@ class MainWindow(QMainWindow):
             self.checkpoint_spin.blockSignals(True)
             self.checkpoint_spin.setValue(int(self.cfg.checkpoint_minutes or 0))
             self.checkpoint_spin.blockSignals(False)
+        if hasattr(self, "tunnel_cloud_btn") and hasattr(self, "tunnel_tail_btn"):
+            chosen = config.normalize_tunnel(self.cfg.tunnel)
+            self.tunnel_cloud_btn.blockSignals(True)
+            self.tunnel_tail_btn.blockSignals(True)
+            self.tunnel_cloud_btn.setChecked(chosen == "cloudflare")
+            self.tunnel_tail_btn.setChecked(chosen == "tailscale")
+            self.tunnel_cloud_btn.blockSignals(False)
+            self.tunnel_tail_btn.blockSignals(False)
         if hasattr(self, "model_combo"):
             target = self.cfg.model or opencode_sync.DEFAULT_MODEL
             index = self.model_combo.findData(target)
@@ -1916,6 +1970,8 @@ class MainWindow(QMainWindow):
             self.cfg.cpu_lane = self.cpu_lane_box.isChecked()
         if hasattr(self, "checkpoint_spin"):
             self.cfg.checkpoint_minutes = int(self.checkpoint_spin.value())
+        if hasattr(self, "tunnel_tail_btn") and hasattr(self, "tunnel_cloud_btn"):
+            self.cfg.tunnel = "tailscale" if self.tunnel_tail_btn.isChecked() else "cloudflare"
         notebook = self.notebook_edit.text().strip()
         if not notebook or config.NOTEBOOK_RE.match(notebook):
             if notebook != self.cfg.notebook:
@@ -2573,8 +2629,7 @@ class MainWindow(QMainWindow):
         self.stages.setVisible(True)
         self.stages.reset()
         self.stages.mark("boot" if fast else "save")
-        self.console.clear()
-        self.session_console.clear()
+        # Keep both consoles intact across launches/restarts; Clear is manual.
         self._queue_event.clear()
         queued = None if fast else session.load_pending()
         if queued and (not self.cfg.notebook or queued.get("slug") == self.cfg.notebook):
@@ -2656,8 +2711,7 @@ class MainWindow(QMainWindow):
         self.stages.setVisible(True)
         self.stages.reset()
         self.stages.mark("boot" if fast else "save")
-        self.console.clear()
-        self.session_console.clear()
+        # Keep both consoles intact across launches/restarts; Clear is manual.
         self._queue_event.clear()
         self._log("Restart box: clearing old or stuck Kaggle sessions…")
         cfg = self.cfg
@@ -4130,6 +4184,21 @@ class MainWindow(QMainWindow):
         self.cf_status.setText(
             f"cloudflared: {found}" if found else "cloudflared: not installed yet (downloads on first launch)"
         )
+        if hasattr(self, "ts_status") and hasattr(self, "ts_signin_btn"):
+            info = tailscale.status_info()
+            summary = str(info.get("summary") or "Tailscale: checking…")
+            if info.get("signed_in"):
+                summary += " · private tailnet ready"
+            elif info.get("installed"):
+                summary += " · click Sign in to Tailscale to finish setup"
+            self.ts_status.setText(summary)
+            if not info.get("installed"):
+                self.ts_signin_btn.setText("Install Tailscale")
+            elif not info.get("signed_in"):
+                self.ts_signin_btn.setText("Sign in to Tailscale")
+            else:
+                self.ts_signin_btn.setText("Recheck Tailscale")
+            self.ts_signin_btn.setEnabled(True)
         key = sshcfg.key_path(self.cfg.ssh_key)
         self.key_status.setText(
             f"SSH key: {key}" if key.exists() else "SSH key: will be generated on first launch"
@@ -4157,6 +4226,41 @@ class MainWindow(QMainWindow):
         self._set_busy(False, "ERROR")
         self._toast(f"cloudflared download failed: {message}", "error")
         self._log(f"cloudflared failed: {message}")
+
+    def _tailscale_signin(self) -> None:
+        if self.busy:
+            return
+        self._set_busy(True, "TAILSCALE")
+        self._log("Preparing Tailscale on this PC (userspace, no admin required)…")
+
+        def job(signals: TaskSignals):
+            def on_login_url(url: str) -> bool:
+                opened = tailscale.open_url(url)
+                if opened:
+                    signals.log.emit(
+                        "Tailscale sign-in page opened in a new browser tab - approve it "
+                        "there and CelStudio continues automatically."
+                    )
+                return opened
+
+            return tailscale.ensure_ready(
+                on_log=signals.log.emit,
+                on_login_url=on_login_url,
+            )
+
+        self._run(job, self._tailscale_done, self._tailscale_failed)
+
+    def _tailscale_done(self, ip: str) -> None:
+        self._set_busy(False, "READY")
+        self._update_connection_status()
+        self._toast(f"Tailscale signed in · {ip} 🎀", "ok")
+        self._log(f"Tailscale ready on this PC: {ip}")
+
+    def _tailscale_failed(self, message: str) -> None:
+        self._set_busy(False, "ERROR")
+        self._update_connection_status()
+        self._toast(f"Tailscale sign-in failed: {message}", "error")
+        self._log(f"Tailscale failed: {message}")
 
     def _doctor(self) -> None:
         def job(signals: TaskSignals):
@@ -4203,8 +4307,13 @@ class MainWindow(QMainWindow):
 
         if self.live and self.live.alias != alias:
             try:
-                sshcfg.write_block(alias, self.live.host)
                 self.live.alias = alias
+                if self.live.tunnel == "sshx":
+                    sshcfg.clear_block()
+                else:
+                    session._apply_ssh(
+                        self.cfg, self.live.host, self.live.port, self.live.tunnel
+                    )
                 session.save_state(self.live)
             except Exception as error:  # noqa: BLE001
                 self._log(f"Could not rewrite SSH config: {error}")

@@ -48,7 +48,7 @@ All desktop packages and mobile clients are built automatically in the cloud via
 
 ## ✨ Key Features
 
-- ☁ **Kolab / KCT Embedded:** Launch and drive a private Kaggle box with a real OpenCode TUI, files, git, chats, quota, live box vitals, draggable floating Fullscreen/Fill controls, and persistent box-side checkpoints - right inside Cellium.
+- ☁ **Kolab / KCT Embedded:** Launch and drive a private Kaggle box with a real OpenCode TUI, files, git, chats, quota, live box vitals, draggable floating Fullscreen/Fill controls, and persistent box-side checkpoints - right inside Cellium. New KCT tunnel stack: Cloudflare Quick Tunnel with end-to-end SSH probing, rootless userspace Tailscale with browser account sign-in, plus sshx and Pinggy fallbacks.
 - 🎭 **Arena Multi-AI Group Chat:** 2-8 AIs debate/brainstorm with pause/resume, mid-conversation injection, persona switching, saved arenas and JSON/Markdown export.
 - 🎨 **Illume Studio:** Multi-provider image studio (Kaggle GPU, Pollinations, AI Horde, HuggingFace, OpenAI, Custom) with prompt enhancement, batch/seed, sticky styles and a local gallery.
 - 🌐 **255-Provider Catalog:** Key-first live model fetching plus keyless Pollinations/AI Horde/local endpoints, web search + URL reader, custom prompt templates and full JSON backup/restore.

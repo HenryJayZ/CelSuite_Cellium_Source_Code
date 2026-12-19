@@ -25,6 +25,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import Callable
+from urllib.parse import quote
 
 import httpx
 
@@ -51,8 +52,14 @@ MAC_BROWSERS = (
     "/Applications/Chromium.app/Contents/MacOS/Chromium",
     "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser",
 )
-READY_RE = re.compile(r"KCOLAB_READY host=(\S+)")
+READY_RE = re.compile(
+    r"KCOLAB_READY (?:(?:host=(?P<host>\S+)(?:\s+port=(?P<port>\d+))?(?:\s+tunnel=(?P<tunnel>\w+))?)"
+    r"|(?:url=(?P<url>\S+)\s+tunnel=(?P<url_tunnel>\w+)))"
+)
+TAILSCALE_AUTH_RE = re.compile(r"KCOLAB_TAILSCALE_AUTH url=(\S+)")
 ALIVE_RE = re.compile(r"KCOLAB_ALIVE seconds_left=(\d+)")
+#: The box prints ``KCOLAB_SESSION id=<kernelRunId>`` right before READY.
+SESSION_RE = re.compile(r"KCOLAB_SESSION\s+id=(\d*)")
 #: Kaggle editor states that mean the draft/kernel is already broken.
 STUCK_MARKERS = (
     "Error Starting Kernel",
@@ -67,10 +74,60 @@ def _stuck_editor(text: str) -> str:
             return marker
     return ""
 
+
+#: Kaggle shows this while the previous session is still finalizing/uploading output.
+UPLOAD_MARKERS = (
+    "waiting for previous session to upload",
+    "waiting for the previous session to upload",
+)
+#: Kaggle's draft autosave collides with an in-flight session with this console error.
+CONCURRENCY_MARKERS = (
+    "concurrencyviolation",
+    "failed to save draft",
+)
+_TERMINAL_SESSION_HINTS = (
+    "complete",
+    "cancel",
+    "error",
+    "fail",
+    "stop",
+    "dead",
+    "timeout",
+    "abort",
+)
+
+
+def _upload_waiting(text: str) -> bool:
+    low = (text or "").lower()
+    return any(marker in low for marker in UPLOAD_MARKERS)
+
+
+def _concurrency_violation(text: str) -> bool:
+    low = (text or "").lower()
+    return any(marker in low for marker in CONCURRENCY_MARKERS)
+
+
+def _session_status(item: dict) -> str:
+    for key in ("status", "state", "kernelSessionStatus", "sessionStatus"):
+        value = item.get(key) if isinstance(item, dict) else None
+        if value:
+            return str(value)
+    return ""
+
+
+def _session_terminal(item: dict) -> bool:
+    status = "".join(ch for ch in _session_status(item).lower() if ch.isalnum())
+    if not status:
+        return False
+    return any(hint in status for hint in _TERMINAL_SESSION_HINTS)
+
+
 #: How long the editor may take before its notebook UI is usable.
 EDITOR_WAIT = 60
 #: How long to wait for the editor to create/list an interactive session.
 SESSION_WAIT = 120
+#: How long Kaggle may take to upload/finalize the previous session's results.
+UPLOAD_WAIT = 600
 #: Total wait for the box to print a tunnel hostname.
 READY_TIMEOUT = 900
 #: Extra time granted when Kaggle shows its sign-in wall inside the browser.
@@ -85,6 +142,9 @@ class LaneSession:
     run_id: int = 0
     started_at: float = 0.0
     adopted: bool = False
+    port: int = 0
+    tunnel: str = "cloudflare"
+    url: str = ""
 
 
 # --------------------------------------------------------------------- browser
@@ -163,6 +223,41 @@ def ensure_browser(on_log: Callable[[str], None] | None = None) -> None:
         f"{launcher.name} did not open its debug port.",
         "Close other browser windows using this profile, then retry.",
     )
+
+
+def open_new_tab(url: str) -> bool:
+    """Open *url* in a brand-new tab of the debug browser (never reuse a tab)."""
+    if not url:
+        return False
+    if not available():
+        try:
+            ensure_browser()
+        except KcolabError:
+            pass
+    if not available():
+        try:
+            import webbrowser
+
+            return bool(webbrowser.open_new_tab(url))
+        except Exception:  # noqa: BLE001
+            return False
+    try:
+        playwright = _playwright()
+        with playwright() as p:
+            _browser, context = _connect(p)
+            page = context.new_page()
+            try:
+                page.goto(url, wait_until="domcontentloaded", timeout=60000)
+            except Exception:  # noqa: BLE001 - the tab still opened for the user
+                pass
+            return True
+    except Exception:  # noqa: BLE001 - fall back to CDP's /json/new
+        pass
+    try:
+        response = httpx.put(f"{CDP_URL}/json/new?{quote(url, safe='')}", timeout=10)
+        return response.status_code == 200
+    except Exception:  # noqa: BLE001
+        return False
 
 
 def _playwright():
@@ -266,7 +361,174 @@ def _page_text(page) -> str:
     return text if isinstance(text, str) else ""
 
 
+def _open_tab_in_context(page, url: str) -> bool:
+    """Open *url* as a new tab using the already-attached editor context."""
+    try:
+        tab = page.context.new_page()
+    except Exception:  # noqa: BLE001 - fall back to a separate CDP connection
+        return open_new_tab(url)
+    try:
+        tab.goto(url, wait_until="domcontentloaded", timeout=60000)
+    except Exception:  # noqa: BLE001 - the tab still opened for the user
+        pass
+    return True
+
+
+def _ready_items(blob: str) -> list[dict]:
+    items: list[dict] = []
+    for match in READY_RE.finditer(blob or ""):
+        host = match.group("host")
+        if host:
+            port = int(match.group("port") or 0)
+            items.append(
+                {
+                    "host": host,
+                    "port": port,
+                    "tunnel": match.group("tunnel")
+                    or ("cloudflare" if not port else "pinggy"),
+                    "url": "",
+                }
+            )
+            continue
+        url = match.group("url") or ""
+        if url:
+            items.append(
+                {
+                    "host": "",
+                    "port": 0,
+                    "tunnel": match.group("url_tunnel") or "sshx",
+                    "url": url,
+                }
+            )
+    return items
+
+
+def _ready_key(ready: dict | None) -> str:
+    if not ready:
+        return ""
+    return str(ready.get("url") or ready.get("host") or "")
+
+
+def _session_segments(text: str) -> list[tuple[str, str]]:
+    """Split console text into ``(KCOLAB_SESSION id, text after it)`` chunks.
+
+    Each bootstrap run prints ``KCOLAB_SESSION id=<run>`` immediately before
+    its READY lines, so a READY only belongs to the session whose marker
+    precedes it.  Saved/virtualized output from an older session therefore
+    cannot masquerade as the new session's tunnel.
+    """
+    matches = list(SESSION_RE.finditer(text or ""))
+    segments: list[tuple[str, str]] = []
+    for index, match in enumerate(matches):
+        end = matches[index + 1].start() if index + 1 < len(matches) else len(text or "")
+        segments.append((match.group(1), (text or "")[match.end() : end]))
+    return segments
+
+
+def _ready_items_for_session(text: str, session_id: int | str | None) -> list[dict]:
+    wanted = str(session_id or "").strip()
+    if not wanted or wanted == "0":
+        return _ready_items(text)
+    segments = _session_segments(text)
+    if not segments:
+        # No session marker rendered yet (or an old notebook revision).  The
+        # caller still applies its stale-READY baseline to these items.
+        return _ready_items(text)
+    items: list[dict] = []
+    for marker_id, segment in segments:
+        if marker_id == wanted:
+            items.extend(_ready_items(segment))
+    return items
+
+
+def _ready_live(ready: dict | None) -> bool:
+    if not ready:
+        return False
+    tunnel = str(ready.get("tunnel") or "cloudflare")
+    if tunnel == "sshx":
+        return bool(ready.get("url"))
+    if tunnel == "tailscale":
+        return bool(ready.get("host"))
+    host = str(ready.get("host") or "")
+    return bool(host) and _tunnel_resolves(host)
+
+
+def _lane_from_ready(
+    ready: dict, run_id: int, started: float, adopted: bool
+) -> LaneSession:
+    tunnel = str(ready.get("tunnel") or "cloudflare")
+    host = str(ready.get("host") or ("sshx.io" if tunnel == "sshx" else ""))
+    return LaneSession(
+        host=host,
+        run_id=run_id,
+        started_at=started or time.time(),
+        adopted=adopted,
+        port=int(ready.get("port") or 0),
+        tunnel=tunnel,
+        url=str(ready.get("url") or ""),
+    )
+
+
 # ---------------------------------------------------------------- session RPC
+
+#: Collect every stream/display text currently in the Jupyter notebook model.
+#: Virtualized cells may not be in the DOM yet; their model outputs still are.
+_MODEL_OUTPUT_JS = r"""
+() => {
+  try {
+    const app = window.jupyterapp || window.jupyterApp;
+    if (!app || !app.shell) return "";
+    const current = app.shell.currentWidget;
+    const model = current && current.content && current.content.model;
+    const cells = model && model.cells;
+    if (!cells || cells.length === undefined) return "";
+    const asText = (value) => {
+      if (Array.isArray(value)) return value.join("");
+      if (typeof value === "string") return value;
+      return "";
+    };
+    const chunks = [];
+    for (let i = 0; i < cells.length; i++) {
+      const cell = cells.get ? cells.get(i) : cells[i];
+      const outputs = cell && cell.outputs;
+      if (!outputs || outputs.length === undefined) continue;
+      for (let j = 0; j < outputs.length; j++) {
+        const output = outputs.get ? outputs.get(j) : outputs[j];
+        const data = output && (output.data || (output.model && output.model.data));
+        if (data) {
+          for (const key of Object.keys(data)) chunks.push(asText(data[key]));
+        } else if (output && output.text) {
+          chunks.push(asText(output.text));
+        }
+      }
+    }
+    return chunks.join("\n");
+  } catch (error) {
+    return "";
+  }
+}
+"""
+
+
+def _model_output_text(page) -> str:
+    frames = getattr(page, "frames", None) or []
+    for frame in frames:
+        try:
+            text = frame.evaluate(_MODEL_OUTPUT_JS)
+        except Exception:  # noqa: BLE001 - frame may be navigating or cross-origin
+            continue
+        if isinstance(text, str) and text:
+            return text
+    return ""
+
+
+def _model_ready_keys(page) -> set[str]:
+    return {
+        _ready_key(item)
+        for item in _ready_items(_model_output_text(page))
+        if _ready_key(item)
+    }
+
 
 _DISMISS_ERROR_JS = r"""
 () => {
@@ -342,6 +604,7 @@ def _interactive(sessions: list[dict]) -> list[dict]:
         item
         for item in sessions
         if str(item.get("type") or "").upper() == "INTERACTIVE"
+        and not _session_terminal(item)
     ]
 
 
@@ -612,30 +875,114 @@ def _run_all_enabled(page) -> bool:
     return bool(state.get("found") and not state.get("disabled"))
 
 
-def _click_run_all(page, on_log: Callable[[str], None], cancel=None) -> None:
+def _click_run_all(page, on_log: Callable[[str], None], cancel=None) -> set[str]:
+    """Press Run All once the draft is ready.
+
+    Returns the set of READY keys already on screen right before the click so
+    the caller can ignore stale saved outputs from a previous run.
+    """
     deadline = time.monotonic() + 90
     last_note = 0.0
-    while time.monotonic() < deadline:
+    attempts = 0
+    baseline: set[str] = set()
+    while True:
         if cancel is not None and cancel.is_set():
             raise KcolabError("Fast lane cancelled.", "Kaggle may have started the session anyway.")
         _host, _left, blob = _scrape(page)
+        if _upload_waiting(blob):
+            if not _wait_upload_clear(
+                page, timeout=UPLOAD_WAIT, on_log=on_log, cancel=cancel
+            ):
+                raise KcolabError(
+                    "Kaggle is still uploading the previous session's results.",
+                    "The old box is still finalizing its output. Wait a minute and launch "
+                    "again, or stop the old session on kaggle.com.",
+                )
+            deadline = time.monotonic() + 90
+            last_note = 0.0
+            continue
         if _stuck_editor(blob):
             raise KcolabError(
                 "Kaggle's editor is stuck in an error state.",
                 "Press “Restart box” in CelStudio to clear it and launch fresh.",
             )
         if _run_all_enabled(page):
+            # Load any virtualized old output first so its READY markers are
+            # recorded as baseline and never mistaken for the new session.
+            _scroll_output(page)
+            page.wait_for_timeout(700)
+            _pre_host, _pre_left, pre = _scrape(page)
+            if _upload_waiting(pre):
+                continue
+            baseline |= {
+                _ready_key(item)
+                for item in _ready_items(pre)
+                if _ready_key(item)
+            }
+            baseline |= _model_ready_keys(page)
+            had_violation = _concurrency_violation(pre)
             page.click('button[aria-label="Run All"]', timeout=15000)
+            attempts += 1
             on_log("Run All sent - the box boot cell is starting.")
-            return
+            if attempts >= 3:
+                return baseline
+            confirmed = False
+            for _ in range(12):
+                page.wait_for_timeout(1500)
+                _h, _l, after = _scrape(page)
+                after_keys = {
+                    _ready_key(item)
+                    for item in _ready_items(after)
+                    if _ready_key(item)
+                }
+                if _upload_waiting(after):
+                    # The previous session is still finalizing, so any READY
+                    # currently visible belongs to it.
+                    baseline |= after_keys
+                    confirmed = True
+                    break
+                if _concurrency_violation(after) and not had_violation:
+                    confirmed = True
+                    break
+                if "Session is starting" in after:
+                    return baseline
+                if after_keys - baseline:
+                    return baseline
+            if not confirmed:
+                return baseline
+            if attempts >= 3:
+                raise KcolabError(
+                    "Kaggle keeps refusing Run All with a ConcurrencyViolation.",
+                    "The previous session is still finalizing its results. Wait a minute and "
+                    "press Restart box again.",
+                )
+            on_log(
+                "Kaggle refused Run All while the previous session was still finishing "
+                "(ConcurrencyViolation) - waiting for the upload, then retrying…"
+            )
+            if not _wait_upload_clear(
+                page, timeout=UPLOAD_WAIT, on_log=on_log, cancel=cancel
+            ):
+                raise KcolabError(
+                    "Kaggle is still uploading the previous session's results.",
+                    "The old box is still finalizing its output. Wait a minute and launch "
+                    "again, or stop the old session on kaggle.com.",
+                )
+            page.wait_for_timeout(2500)
+            deadline = time.monotonic() + 90
+            last_note = 0.0
+            continue
+        if time.monotonic() > deadline:
+            raise KcolabError(
+                "Run All stayed disabled in the editor.",
+                "Kaggle's draft is still finishing the previous session. Wait a moment and retry."
+                if _concurrency_violation(blob)
+                else "Open the box tab and press Run All once, then retry.",
+            )
         if time.monotonic() - last_note > 20:
             last_note = time.monotonic()
             on_log("Run All is still disabled - checking the Kaggle editor for errors…")
         page.wait_for_timeout(2000)
-    raise KcolabError(
-        "Run All stayed disabled in the editor.",
-        "Open the box tab and press Run All once, then retry.",
-    )
 
 
 # ---------------------------------------------------------------- console read
@@ -652,9 +999,98 @@ def _scrape(page) -> tuple[str, int, str]:
         if isinstance(text, str) and text:
             chunks.append(text)
     blob = "\n".join(chunks)
-    hosts = READY_RE.findall(blob)
+    readies = _ready_items(blob)
     alive = ALIVE_RE.findall(blob)
-    return (hosts[-1] if hosts else "", int(alive[-1]) if alive else 0, blob)
+    ready = readies[-1] if readies else None
+    host = str(ready.get("host") or "") if ready else ""
+    return (host, int(alive[-1]) if alive else 0, blob)
+
+
+def _wait_upload_clear(
+    page,
+    *,
+    timeout: float,
+    on_log: Callable[[str], None],
+    cancel=None,
+    refresh_after: float = 60.0,
+) -> bool:
+    """Wait until Kaggle finishes uploading the previous session's results.
+
+    The banner can be genuinely slow (several minutes for big outputs) or can
+    stay stale after the upload finished. Refresh the editor only occasionally
+    and require the banner to stay gone across two reads (~3 s apart), since a
+    reload briefly shows an empty page before the draft status renders again.
+
+    Returns True when the banner is gone (or was never shown) and False on timeout.
+    """
+    deadline = time.monotonic() + timeout
+    started: float | None = None
+    last_note = 0.0
+    last_refresh = time.monotonic()
+    refreshes = 0
+    quiet_checks = 0
+    while time.monotonic() < deadline:
+        if cancel is not None and cancel.is_set():
+            raise KcolabError(
+                "Fast lane cancelled.",
+                "Kaggle may still be finishing the previous session.",
+            )
+        _host, _left, blob = _scrape(page)
+        if not _upload_waiting(blob):
+            if started is None:
+                return True
+            quiet_checks += 1
+            if quiet_checks >= 2:
+                on_log("Kaggle finished finalizing the previous session - continuing.")
+                return True
+            page.wait_for_timeout(3000)
+            continue
+        quiet_checks = 0
+        now = time.monotonic()
+        if started is None:
+            started = now
+            last_note = now
+            on_log(
+                "Kaggle is still uploading the previous session's results - "
+                "waiting for it to finish before starting the box…"
+            )
+        elif now - last_note > 30:
+            last_note = now
+            on_log(
+                "Still waiting for Kaggle to finish the previous session's "
+                f"upload ({int(now - started)}s)…"
+            )
+        if (
+            refreshes < 3
+            and now - last_refresh > refresh_after
+            and hasattr(page, "reload")
+        ):
+            refreshes += 1
+            last_refresh = now
+            quiet_checks = 0
+            on_log(
+                "Kaggle's draft still says it is waiting for the previous session - "
+                "refreshing the editor to pick up the finished upload…"
+            )
+            try:
+                page.reload(wait_until="domcontentloaded", timeout=90000)
+                _wait_editor(page, timeout=60, on_log=on_log)
+                # Let the draft status re-render before judging it.
+                page.wait_for_timeout(5000)
+            except Exception as error:  # noqa: BLE001 - keep waiting for the banner
+                on_log(
+                    f"Editor refresh while waiting failed ({str(error)[:100]}); "
+                    "still waiting…"
+                )
+                page.wait_for_timeout(3000)
+            continue
+        page.wait_for_timeout(3000)
+    if started is not None:
+        on_log(
+            "Kaggle is still finalizing the previous session after "
+            f"{int(timeout)}s - giving up waiting for now."
+        )
+    return False
 
 
 def _scroll_output(page) -> None:
@@ -725,63 +1161,97 @@ def _wait_ready(
     cancel=None,
     baseline: set[str] | None = None,
     label: str = "session",
-) -> tuple[str, int]:
+    session_id: int | str | None = None,
+) -> tuple[dict, int]:
     baseline = baseline or set()
     deadline = time.monotonic() + timeout
     last_note = 0.0
     last_scroll = 0.0
     uploading_since: float | None = None
     dns_since: dict[str, float] = {}
+    opened_auth: set[str] = set()
     while time.monotonic() < deadline:
         if cancel is not None and cancel.is_set():
             raise KcolabError(
                 "Fast lane cancelled.",
                 "The Kaggle editor may still be starting the session.",
             )
-        host, seconds_left, blob = _scrape(page)
+        _host, seconds_left, blob = _scrape(page)
         text = blob or ""
         if _stuck_editor(text):
             raise KcolabError(
                 "Kaggle's editor is stuck in an error state.",
                 "Press “Restart box” in CelStudio to clear it and launch fresh.",
             )
-        if "Waiting for previous session to upload results" in text:
+        for url in TAILSCALE_AUTH_RE.findall(text):
+            if url in opened_auth:
+                continue
+            opened_auth.add(url)
+            on_log(
+                "Tailscale sign-in needed on the box - opened the sign-in page in a "
+                "new browser tab. Approve it there and CelStudio continues automatically."
+            )
+            if not _open_tab_in_context(page, url):
+                on_log(
+                    f"If the browser did not open, visit this Tailscale sign-in URL: {url}"
+                )
+        if _upload_waiting(text):
             if uploading_since is None:
                 uploading_since = time.monotonic()
                 on_log("Kaggle is waiting for the previous session to finish uploading…")
-            elif time.monotonic() - uploading_since > 90:
+            elif time.monotonic() - uploading_since > UPLOAD_WAIT:
                 raise KcolabError(
                     "Kaggle stayed stuck waiting for the previous session to upload.",
-                    "Press “Restart box” in CelStudio to cancel it and start fresh.",
+                    "The old session is still finalizing its output. Wait a minute and "
+                    "press “Restart box”, or stop old sessions on kaggle.com.",
                 )
         else:
             uploading_since = None
-        if host and host not in baseline:
-            if _tunnel_resolves(host):
-                return host, seconds_left
-            first_seen = dns_since.setdefault(host, time.monotonic())
-            if time.monotonic() - first_seen > 60:
-                # Quick tunnels can take a long time to show up in the local
-                # resolver even when the tunnel itself is healthy. SSH over
-                # `cloudflared access` resolves through Cloudflare directly, so
-                # let it decide instead of blocking the launch on DNS.
-                on_log(
-                    f"{host} is still missing from public DNS - handing the host "
-                    "to SSH so it can answer directly."
-                )
-                return host, seconds_left
+        readies = _ready_items(text)
+        scoped = _ready_items_for_session(text, session_id)
+        ready = None
+        for item in scoped:
+            key = _ready_key(item)
+            if key and key not in baseline:
+                ready = item
+        key = _ready_key(ready)
+        if ready and key and key not in baseline:
+            tunnel = str(ready.get("tunnel") or "cloudflare")
+            host = str(ready.get("host") or "")
+            if tunnel in {"sshx", "tailscale"}:
+                return ready, seconds_left
+            if host and _tunnel_resolves(host):
+                return ready, seconds_left
+            if host:
+                first_seen = dns_since.setdefault(host, time.monotonic())
+                if time.monotonic() - first_seen > 60:
+                    # Quick tunnels can take a long time to show up in the local
+                    # resolver even when the tunnel itself is healthy. SSH over
+                    # `cloudflared access` resolves through Cloudflare directly, so
+                    # let it decide instead of blocking the launch on DNS.
+                    on_log(
+                        f"{host} is still missing from public DNS - handing the host "
+                        "to SSH so it can answer directly."
+                    )
+                    return ready, seconds_left
+                if time.monotonic() - last_note > 30:
+                    last_note = time.monotonic()
+                    on_log(f"Tunnel found ({host}); waiting for DNS…")
+        if readies and ready is None and (session_id or baseline):
             if time.monotonic() - last_note > 30:
                 last_note = time.monotonic()
-                on_log(f"Tunnel found ({host}); waiting for DNS…")
-        if host and baseline and host in baseline and time.monotonic() - last_note > 30:
-            last_note = time.monotonic()
-            on_log("Old console output is still visible; waiting for the new tunnel…")
+                on_log("Old console output is still visible; waiting for the new tunnel…")
         if time.monotonic() - last_scroll > 20:
             last_scroll = time.monotonic()
             _scroll_output(page)
         if time.monotonic() - last_note > 30:
             last_note = time.monotonic()
-            on_log(f"Waiting for the box to print its tunnel ({label})…")
+            if uploading_since is not None and not ready:
+                on_log("Still waiting for Kaggle to finish uploading the previous session…")
+            elif opened_auth and not ready:
+                on_log("Waiting for Tailscale sign-in to finish in the browser…")
+            else:
+                on_log(f"Waiting for the box to print its tunnel ({label})…")
         page.wait_for_timeout(3000)
     raise KcolabError(
         "The editor never printed a reachable tunnel hostname.",
@@ -789,13 +1259,17 @@ def _wait_ready(
     )
 
 
-def _best_ready(page) -> tuple[str, int, str]:
-    host, seconds_left, blob = _scrape(page)
-    if not host:
+def _best_ready(
+    page, session_id: int | str | None = None
+) -> tuple[dict | None, int, str]:
+    _host, seconds_left, blob = _scrape(page)
+    readies = _ready_items_for_session(blob, session_id)
+    if not readies:
         _scroll_output(page)
         page.wait_for_timeout(1200)
-        host, seconds_left, blob = _scrape(page)
-    return host, seconds_left, blob
+        _host, seconds_left, blob = _scrape(page)
+        readies = _ready_items_for_session(blob, session_id)
+    return (readies[-1] if readies else None), seconds_left, blob
 
 
 # ------------------------------------------------------------------- public api
@@ -832,51 +1306,42 @@ def start(
         if sessions:
             run_id = int(sessions[0].get("kernelRunId") or 0)
             started = _stamp(sessions[0].get("dateCreated"))
-            host, _left, blob = _best_ready(page)
-            if host and _tunnel_resolves(host):
+            ready, _left, blob = _best_ready(page, run_id)
+            if ready and _ready_live(ready):
                 on_log(f"Interactive session {run_id} is live - adopting it.")
-                return LaneSession(
-                    host=host,
-                    run_id=run_id,
-                    started_at=started or time.time(),
-                    adopted=True,
-                )
+                return _lane_from_ready(ready, run_id, started, True)
             if ALIVE_RE.search(blob or ""):
                 on_log(f"Session {run_id} is running; reading its tunnel…")
-                host, _left = _wait_ready(
+                ready, _left = _wait_ready(
                     page,
                     timeout=300,
                     on_log=on_log,
                     cancel=cancel,
                     label="live session",
+                    session_id=run_id,
                 )
-                return LaneSession(
-                    host=host,
-                    run_id=run_id,
-                    started_at=started or time.time(),
-                    adopted=True,
-                )
+                return _lane_from_ready(ready, run_id, started, True)
             # A draft session exists but its cell never ran (fresh tab).
             on_log("The draft session is idle; pressing Run All to boot the box.")
-            baseline = set(READY_RE.findall(blob or ""))
-            _click_run_all(page, on_log, cancel)
+            baseline = {
+                _ready_key(item)
+                for item in _ready_items(blob or "")
+                if _ready_key(item)
+            }
+            baseline |= _click_run_all(page, on_log, cancel)
             sessions = _wait_sessions(page, kernel_id, 120, cancel) or sessions
             run_id = int(sessions[0].get("kernelRunId") or 0)
             started = _stamp(sessions[0].get("dateCreated"))
-            host, _left = _wait_ready(
+            ready, _left = _wait_ready(
                 page,
                 timeout=READY_TIMEOUT,
                 on_log=on_log,
                 cancel=cancel,
                 baseline=baseline,
                 label="new session",
+                session_id=run_id,
             )
-            return LaneSession(
-                host=host,
-                run_id=run_id,
-                started_at=started or time.time(),
-                adopted=False,
-            )
+            return _lane_from_ready(ready, run_id, started, False)
 
         cpu = _set_cpu(page)
         if cpu.get("ok"):
@@ -898,9 +1363,9 @@ def start(
         else:
             on_log(f"Could not enable Kaggle persistence: {persistence.get('reason')}")
 
-        baseline_host, _left, baseline_blob = _best_ready(page)
-        baseline = set(READY_RE.findall(baseline_blob))
-        _click_run_all(page, on_log, cancel)
+        baseline_ready, _left, baseline_blob = _best_ready(page)
+        baseline = {_ready_key(item) for item in _ready_items(baseline_blob)}
+        baseline |= _click_run_all(page, on_log, cancel)
         sessions = _wait_sessions(page, kernel_id, 180, cancel)
         if not sessions:
             raise KcolabError(
@@ -910,20 +1375,16 @@ def start(
         run_id = int(sessions[0].get("kernelRunId") or 0)
         started = _stamp(sessions[0].get("dateCreated"))
 
-        host, seconds_left = _wait_ready(
+        ready, seconds_left = _wait_ready(
             page,
             timeout=READY_TIMEOUT,
             on_log=on_log,
             cancel=cancel,
             baseline=baseline,
             label="new session",
+            session_id=run_id,
         )
-        return LaneSession(
-            host=host,
-            run_id=run_id,
-            started_at=started or time.time(),
-            adopted=False,
-        )
+        return _lane_from_ready(ready, run_id, started, False)
 
 
 def adopt(cfg) -> LaneSession | None:
@@ -945,15 +1406,10 @@ def adopt(cfg) -> LaneSession | None:
                 return None
             run_id = int(sessions[0].get("kernelRunId") or 0)
             started = _stamp(sessions[0].get("dateCreated"))
-            host, _seconds, _blob = _best_ready(page)
-            if not host or not _tunnel_resolves(host):
+            ready, _seconds, _blob = _best_ready(page, run_id)
+            if not _ready_live(ready):
                 return None
-            return LaneSession(
-                host=host,
-                run_id=run_id,
-                started_at=started or time.time(),
-                adopted=True,
-            )
+            return _lane_from_ready(ready, run_id, started, True)
     except Exception:  # noqa: BLE001 - adoption is a bonus, never a blocker
         return None
 
@@ -1087,6 +1543,7 @@ def nudge(cfg) -> dict:
 def reset_interactive_sessions(
     cfg,
     on_log: Callable[[str], None] | None = None,
+    cancel=None,
 ) -> dict:
     """Clear stuck/queued Kaggle editor sessions and refresh the notebook tab.
 
@@ -1137,7 +1594,9 @@ def reset_interactive_sessions(
                 log(f"Could not list Kaggle sessions for restart: {detail}")
                 sessions = []
             seen: set[int] = set()
-            for item in _interactive(sessions):
+            for item in sessions:
+                if _session_terminal(item):
+                    continue
                 try:
                     run_id = int(item.get("kernelRunId") or 0)
                 except (TypeError, ValueError):
@@ -1164,12 +1623,21 @@ def reset_interactive_sessions(
                     page.wait_for_timeout(1500)
                 except Exception:  # noqa: BLE001
                     pass
+            upload_stuck = False
             if editor is not None:
                 try:
                     editor.reload(wait_until="domcontentloaded", timeout=90000)
                     _wait_editor(editor, timeout=60, on_log=log)
                     reloaded = True
                     log("Kaggle editor refreshed for a clean restart.")
+                    upload_stuck = not _wait_upload_clear(
+                        editor,
+                        timeout=UPLOAD_WAIT,
+                        on_log=log,
+                        cancel=cancel,
+                    )
+                except KcolabError:
+                    raise
                 except Exception as error:  # noqa: BLE001
                     log(f"Editor refresh failed ({str(error)[:120]}); opening a fresh tab.")
                     try:
@@ -1182,7 +1650,12 @@ def reset_interactive_sessions(
                     page.close()
                 except Exception:  # noqa: BLE001
                     pass
-        return {"browser": True, "cancelled": cancelled, "reloaded": reloaded}
+        return {
+            "browser": True,
+            "cancelled": cancelled,
+            "reloaded": reloaded,
+            "upload_stuck": upload_stuck,
+        }
 
 
 def cancel_session(cfg, run_id: int) -> dict:

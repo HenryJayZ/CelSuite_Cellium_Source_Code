@@ -74,6 +74,8 @@ class Config:
     cpu_lane: bool = True
     #: Box-side snapshot cadence in minutes (capped to 10 min); 0 turns checkpoints off.
     checkpoint_minutes: int = 30
+    #: Preferred tunnel: "cloudflare" (Quick Tunnel + Tailscale fallback) or "tailscale".
+    tunnel: str = "cloudflare"
 
     def profile(self, name: str = "") -> Profile:
         name = name or self.active or "main"
@@ -117,6 +119,11 @@ def slugify(value: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", value.lower()).strip("-")
 
 
+def normalize_tunnel(value: object) -> str:
+    """Only Cloudflare and Tailscale are valid tunnel choices."""
+    return "tailscale" if str(value or "").strip().lower() == "tailscale" else "cloudflare"
+
+
 def load() -> Config:
     paths.ensure_dirs()
     cfg = Config()
@@ -135,6 +142,7 @@ def load() -> Config:
     cfg.profile(cfg.active)
     if not cfg.wallpaper:
         cfg.wallpaper = default_wallpaper()
+    cfg.tunnel = normalize_tunnel(cfg.tunnel)
     return cfg
 
 
@@ -198,6 +206,7 @@ def apply_settings(cfg: Config, data: dict) -> None:
     cfg.overlay = max(0.2, min(0.95, float(cfg.overlay or 0.74)))
     cfg.glass = max(0.2, min(0.92, float(cfg.glass or 0.55)))
     cfg.checkpoint_minutes = max(0, min(180, int(cfg.checkpoint_minutes or 0)))
+    cfg.tunnel = normalize_tunnel(cfg.tunnel)
     if cfg.notebook and not NOTEBOOK_RE.match(cfg.notebook):
         cfg.notebook = ""
     if not ALIAS_RE.match(cfg.ssh_alias or ""):

@@ -19,10 +19,10 @@ from . import checkpoint as _checkpoint
 PLACEHOLDER = "# KColab workspace notebook - the session source is generated each launch.\n"
 
 #: Bump when the generated cell changes; the CPU lane then refreshes it.
-BOOTSTRAP_VERSION = 4
+BOOTSTRAP_VERSION = 5
 
 REMOTE = r'''# KColab bootstrap - generated, do not edit.
-import json, os, pathlib, re, shlex, shutil, signal, sqlite3, subprocess, sys, threading, time
+import json, os, pathlib, platform, re, shlex, shutil, signal, sqlite3, subprocess, sys, threading, time
 
 CFG = json.loads(r"""__CONFIG_JSON__""")
 READY = "KCOLAB_READY"
@@ -30,6 +30,7 @@ STAGE = "KCOLAB_STAGE"
 ALIVE = "KCOLAB_ALIVE"
 DONE = "KCOLAB_DONE"
 SESSION = "KCOLAB_SESSION"
+TAILSCALE_AUTH = "KCOLAB_TAILSCALE_AUTH"
 
 
 def stage(name):
@@ -412,6 +413,62 @@ def _wait_for(log_path, proc, pattern, timeout):
     return found.group(1) if found else ""
 
 
+def probe_cloudflare(host, timeout=40):
+    """Read SSH's banner through a local cloudflared access listener.
+
+    Quick tunnels can print a hostname that never actually carries SSH. Only
+    announce Cloudflare as ready once its edge really reaches our local sshd.
+    """
+    import socket
+    cloudflared = "/usr/local/bin/cloudflared"
+    work = pathlib.Path("/kaggle/working/.kcolab")
+    work.mkdir(parents=True, exist_ok=True)
+    sock = socket.socket()
+    try:
+        sock.bind(("127.0.0.1", 0))
+        probe_port = sock.getsockname()[1]
+    finally:
+        sock.close()
+    log_path = work / "cloudflare-probe.log"
+    log = open(log_path, "w")
+    try:
+        proc = subprocess.Popen(
+            [cloudflared, "--no-autoupdate", "access", "tcp", "--hostname", host,
+             "--url", "127.0.0.1:%d" % probe_port],
+            stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
+        )
+    except OSError as error:
+        print("kcolab: cloudflare probe could not start (%s)" % error, flush=True)
+        log.close()
+        return False
+    ok = False
+    try:
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            if proc.poll() is not None:
+                break
+            try:
+                with socket.create_connection(("127.0.0.1", probe_port), timeout=3) as conn:
+                    conn.settimeout(5)
+                    banner = conn.recv(64)
+                    if banner.startswith(b"SSH-"):
+                        ok = True
+                        break
+            except OSError:
+                time.sleep(1)
+    finally:
+        try:
+            proc.terminate()
+            proc.wait(timeout=5)
+        except Exception:
+            try:
+                proc.kill()
+            except Exception:
+                pass
+        log.close()
+    return ok
+
+
 def start_cloudflare(ssh_port, attempts=2):
     """Account-less quick tunnel; Cloudflare rate-limits these aggressively."""
     work = pathlib.Path("/kaggle/working/.kcolab")
@@ -432,7 +489,23 @@ def start_cloudflare(ssh_port, attempts=2):
             log_path, proc, r"https://([A-Za-z0-9.-]+\.trycloudflare\.com)", 45
         )
         if host:
-            return proc, host
+            if probe_cloudflare(host):
+                log.close()
+                return proc, host
+            print(f"kcolab: Cloudflare tunnel {host} did not answer SSH", flush=True)
+            try:
+                proc.terminate()
+                proc.wait(timeout=5)
+            except Exception:
+                pass
+            tail = _tail(log_path)
+            if tail:
+                print(tail, flush=True)
+            log.close()
+            if attempt < attempts:
+                time.sleep(3)
+                continue
+            break
         try:
             proc.terminate()
         except Exception:
@@ -441,6 +514,7 @@ def start_cloudflare(ssh_port, attempts=2):
         tail = _tail(log_path)
         if tail:
             print(tail, flush=True)
+        log.close()
         if "429" not in tail:
             break
         time.sleep(min(15 * attempt, 45))
@@ -518,20 +592,262 @@ def start_sshx():
     return None
 
 
-def start_tunnel(ssh_port, long_session=False):
+def _tailscale_fields(status):
+    data = status if isinstance(status, dict) else {}
+    backend = str(data.get("BackendState") or "")
+    self_info = data.get("Self") if isinstance(data.get("Self"), dict) else {}
+    ips = self_info.get("TailscaleIPs") if isinstance(self_info, dict) else []
+    ipv4 = ""
+    for item in (ips or []):
+        if ":" not in str(item):
+            ipv4 = str(item)
+            break
+    auth_url = str(data.get("AuthURL") or "").strip()
+    return backend, ipv4, auth_url
+
+
+def start_tailscale(ssh_port, auth_timeout=300):
+    """Rootless userspace Tailscale on the box; tailnet :22 -> local sshd."""
+    work = pathlib.Path("/kaggle/working/.kcolab")
+    work.mkdir(parents=True, exist_ok=True)
+    root = pathlib.Path("/tmp/kcolab-tailscale")
+    root.mkdir(parents=True, exist_ok=True)
+    ts = root / "tailscale"
+    td = root / "tailscaled"
+    if not ts.exists() or not td.exists():
+        print("kcolab: downloading Tailscale static binaries for the box…", flush=True)
+        try:
+            import tarfile, urllib.request
+            arch_map = {
+                "x86_64": "amd64", "amd64": "amd64",
+                "aarch64": "arm64", "arm64": "arm64", "armv7l": "arm",
+            }
+            arch = arch_map.get(platform.machine().lower())
+            if not arch:
+                raise RuntimeError("unsupported architecture %s" % platform.machine())
+            with urllib.request.urlopen("https://pkgs.tailscale.com/stable/?mode=json", timeout=45) as response:
+                index = json.loads(response.read().decode("utf-8"))
+            asset = (index.get("Tarballs") or {}).get(arch)
+            if not asset:
+                raise RuntimeError("no static build for %s" % arch)
+            archive = root / asset
+            with urllib.request.urlopen("https://pkgs.tailscale.com/stable/" + asset, timeout=180) as response, open(archive, "wb") as out:
+                shutil.copyfileobj(response, out)
+            found = {}
+            with tarfile.open(archive, "r:gz") as bundle:
+                for member in bundle.getmembers():
+                    base = pathlib.Path(member.name).name
+                    if member.isfile() and base in ("tailscale", "tailscaled") and base not in found:
+                        stream = bundle.extractfile(member)
+                        if stream is None:
+                            continue
+                        destination = root / base
+                        with stream, open(destination, "wb") as out:
+                            shutil.copyfileobj(stream, out)
+                        destination.chmod(0o755)
+                        found[base] = destination
+            if len(found) != 2:
+                raise RuntimeError("tarball did not contain both binaries")
+            try:
+                archive.unlink()
+            except OSError:
+                pass
+        except Exception as error:
+            print("kcolab: Tailscale download failed (%s)" % error, flush=True)
+            return None
+    sock = root / "tailscaled.sock"
+    state = root / "tailscaled.state"
+    try:
+        sock.unlink()
+    except OSError:
+        pass
+    daemon_log = open(work / "tailscaled.log", "wb")
+    try:
+        daemon = subprocess.Popen(
+            [str(td), "--tun=userspace-networking", "--state=" + str(state),
+             "--socket=" + str(sock)],
+            stdin=subprocess.DEVNULL, stdout=daemon_log, stderr=subprocess.STDOUT,
+        )
+    except OSError as error:
+        print("kcolab: Tailscale daemon failed to start (%s)" % error, flush=True)
+        daemon_log.close()
+        return None
+
+    def cli(*args, timeout=15):
+        return subprocess.run(
+            [str(ts), "--socket=" + str(sock)] + list(args),
+            capture_output=True, text=True, timeout=timeout,
+        )
+
+    def status():
+        try:
+            proc = cli("status", "--json", timeout=10)
+            if proc.returncode != 0:
+                return {}
+            data = json.loads(proc.stdout or "{}")
+            return data if isinstance(data, dict) else {}
+        except Exception:
+            return {}
+
+    ready = False
+    deadline = time.time() + 20
+    while time.time() < deadline:
+        if daemon.poll() is not None:
+            break
+        try:
+            if cli("status", "--json", timeout=5).returncode == 0:
+                ready = True
+                break
+        except Exception:
+            pass
+        time.sleep(1)
+    if not ready:
+        print("kcolab: Tailscale daemon did not become ready", flush=True)
+        tail = _tail(work / "tailscaled.log", 8)
+        if tail:
+            print(tail, flush=True)
+        try:
+            if daemon.poll() is None:
+                daemon.terminate()
+        except Exception:
+            pass
+        daemon_log.close()
+        return None
+
+    up_log = work / "tailscale-up.log"
+    up_handle = open(up_log, "w")
+    try:
+        up_proc = subprocess.Popen(
+            [str(ts), "--socket=" + str(sock), "up",
+             "--hostname=kcolab-box", "--accept-dns=false"],
+            stdin=subprocess.DEVNULL, stdout=up_handle, stderr=subprocess.STDOUT,
+        )
+    except OSError as error:
+        print("kcolab: Tailscale up failed (%s)" % error, flush=True)
+        up_handle.close()
+        try:
+            daemon.terminate()
+        except Exception:
+            pass
+        daemon_log.close()
+        return None
+
+    ip = ""
+    opened = ""
+    deadline = time.time() + auth_timeout
+    while time.time() < deadline:
+        if daemon.poll() is not None:
+            break
+        data = status()
+        backend, ip, auth_url = _tailscale_fields(data)
+        if backend == "Running" and ip:
+            break
+        try:
+            text = up_log.read_text(errors="replace")
+        except OSError:
+            text = ""
+        match = re.search(r"https://login\.tailscale\.com/a/[A-Za-z0-9_-]+", text)
+        if not match:
+            match = re.search(r"https://login\.tailscale\.com/a/[A-Za-z0-9_-]+", auth_url)
+        url = match.group(0) if match else ""
+        if url and url != opened:
+            opened = url
+            print("kcolab: Tailscale sign-in needed - opening the browser prompt…", flush=True)
+            print(f"{TAILSCALE_AUTH} url={url}", flush=True)
+        if up_proc.poll() is not None:
+            # `tailscale up` can race the backend flipping to Running; re-check
+            # once, otherwise an early exit (error or lost login) is final.
+            data = status()
+            backend2, ip_now, _auth2 = _tailscale_fields(data)
+            if backend2 == "Running" and ip_now:
+                ip = ip_now
+            break
+        time.sleep(2)
+    try:
+        up_handle.close()
+        if up_proc.poll() is None:
+            up_proc.terminate()
+            try:
+                up_proc.wait(timeout=4)
+            except Exception:
+                pass
+    except Exception:
+        pass
+    backend, ip_now, _auth = _tailscale_fields(status())
+    if ip_now:
+        ip = ip_now
+    if not ip or backend != "Running":
+        print("kcolab: Tailscale did not finish signing in", flush=True)
+        tail = _tail(up_log, 8)
+        if tail:
+            print(tail, flush=True)
+        try:
+            if daemon.poll() is None:
+                daemon.terminate()
+        except Exception:
+            pass
+        daemon_log.close()
+        return None
+
+    served = False
+    for serve_args in (
+        ("serve", "--bg", "--tcp", "22", "tcp://127.0.0.1:" + str(ssh_port)),
+        ("serve", "--bg", "--tcp=22", "tcp://127.0.0.1:" + str(ssh_port)),
+        ("serve", "--bg", "--tcp", "22", "127.0.0.1:" + str(ssh_port)),
+    ):
+        try:
+            proc = cli(*serve_args, timeout=30)
+        except Exception as error:
+            print("kcolab: tailscale serve failed (%s)" % error, flush=True)
+            continue
+        if proc.returncode == 0:
+            served = True
+            break
+        detail = (proc.stderr or proc.stdout or "").strip()[:240]
+        if detail:
+            print("kcolab: tailscale serve: %s" % detail, flush=True)
+    if not served:
+        print("kcolab: Tailscale could not expose sshd on the tailnet", flush=True)
+        try:
+            if daemon.poll() is None:
+                daemon.terminate()
+        except Exception:
+            pass
+        daemon_log.close()
+        return None
+    print("kcolab: Tailscale up at %s (tailnet :22 -> 127.0.0.1:%s)" % (ip, ssh_port), flush=True)
+    return daemon, ip, 22, "tailscale", ""
+
+
+def start_tunnel(ssh_port, long_session=False, preferred="cloudflare"):
     attempts = 6 if long_session else 2
-    cloudflare = start_cloudflare(ssh_port, attempts)
-    if cloudflare:
-        return cloudflare[0], cloudflare[1], 22, "cloudflare", ""
+    preferred = "tailscale" if str(preferred or "").strip().lower() == "tailscale" else "cloudflare"
+    order = ["tailscale", "cloudflare"] if preferred == "tailscale" else ["cloudflare", "tailscale"]
     if long_session:
-        print("kcolab: Cloudflare unavailable; starting sshx browser terminal…", flush=True)
-        sshx = start_sshx()
-        if sshx:
-            return sshx[0], "", 0, "sshx", sshx[1]
-    print("kcolab: falling back to Pinggy TCP (60-minute free tunnel)…", flush=True)
-    pinggy = start_pinggy(ssh_port)
-    if pinggy:
-        return pinggy[0], pinggy[1], pinggy[2], "pinggy", ""
+        order.append("sshx")
+    order.append("pinggy")
+    for index, provider in enumerate(order):
+        if provider == "cloudflare":
+            cloudflare = start_cloudflare(ssh_port, attempts)
+            if cloudflare:
+                return cloudflare[0], cloudflare[1], 22, "cloudflare", ""
+        elif provider == "tailscale":
+            print("kcolab: starting Tailscale tunnel (userspace)…", flush=True)
+            tailscale = start_tailscale(ssh_port)
+            if tailscale:
+                return tailscale
+        elif provider == "sshx":
+            print("kcolab: starting sshx browser terminal fallback…", flush=True)
+            sshx = start_sshx()
+            if sshx:
+                return sshx[0], "", 0, "sshx", sshx[1]
+        elif provider == "pinggy":
+            print("kcolab: falling back to Pinggy TCP (60-minute free tunnel)…", flush=True)
+            pinggy = start_pinggy(ssh_port)
+            if pinggy:
+                return pinggy[0], pinggy[1], pinggy[2], "pinggy", ""
+        if index + 1 < len(order):
+            print("kcolab: %s unavailable; trying %s…" % (provider, order[index + 1]), flush=True)
     return None
 
 
@@ -803,9 +1119,9 @@ def main():
     ssh_port = sshd_port()
     print(f"kcolab: sshd is on 127.0.0.1:{ssh_port}", flush=True)
     stage("tunnel")
-    tunnel = start_tunnel(ssh_port, bool(CFG.get("long_session")))
+    tunnel = start_tunnel(ssh_port, bool(CFG.get("long_session")), str(CFG.get("tunnel") or "cloudflare"))
     if not tunnel:
-        print("kcolab: no tunnel could be established (cloudflared + sshx + pinggy failed)", flush=True)
+        print("kcolab: no tunnel could be established (cloudflared + tailscale + sshx + pinggy failed)", flush=True)
         print(DONE, flush=True)
         os._exit(1)
 
@@ -818,6 +1134,8 @@ def main():
         print(f"{READY} host={host} port={port} tunnel={provider} user=root", flush=True)
         if provider == "cloudflare":
             print(f"{READY} ssh -o ProxyCommand='cloudflared access ssh --hostname {host}' root@{host}", flush=True)
+        elif provider == "tailscale":
+            print(f"{READY} ssh -o ProxyCommand='tailscale nc {host} 22' root@{host}", flush=True)
         else:
             print(f"{READY} ssh -p {port} root@{host}", flush=True)
 
@@ -895,9 +1213,11 @@ def render(
     autostart_opencode: bool = True,
     browser_tools: bool = True,
     checkpoint_minutes: int = 30,
+    tunnel: str = "cloudflare",
 ) -> str:
     cfg = {
         "bootstrap_version": BOOTSTRAP_VERSION,
+        "tunnel": "tailscale" if str(tunnel or "").strip().lower() == "tailscale" else "cloudflare",
         "checkpoint_minutes": _checkpoint.effective_interval(checkpoint_minutes),
         "checkpoint_repo": _checkpoint.REPO,
         "checkpoint_tag": _checkpoint.TAG,

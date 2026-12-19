@@ -51,19 +51,52 @@ def public_key_text(preferred: str = "") -> str:
     return proc.stdout.strip()
 
 
+def _is_begin(line: str) -> bool:
+    # Older builds wrote the notice with an em dash (and sometimes no END).
+    return line.strip().startswith("# >>> kcolab managed block")
+
+
+def _is_end(line: str) -> bool:
+    return line.strip().startswith("# <<< kcolab managed block")
+
+
 def _strip_block(text: str) -> str:
+    """Remove every managed block, including legacy unterminated variants.
+
+    The previous release's marker used an em dash, so exact-string matching
+    left the old Host block in place and a new one was appended after it.
+    OpenSSH uses the first matching Host, which kept pointing at a dead
+    tunnel.  This parser accepts any marker variant and also recognises a
+    legacy block that ended at EOF (or before a top-level user entry).
+    """
     kept: list[str] = []
     inside = False
+    seen_host = False
     for line in text.splitlines():
         stripped = line.strip()
-        if stripped == BEGIN:
+        if _is_begin(line):
             inside = True
+            seen_host = False
             continue
-        if stripped == END:
-            inside = False
+        if inside:
+            if _is_end(line):
+                inside = False
+                continue
+            if not stripped:
+                inside = False
+                kept.append(line)
+                continue
+            if not line[:1].isspace():
+                if stripped.lower().startswith("host ") and not seen_host:
+                    seen_host = True
+                    continue
+                # A top-level user entry after a legacy block with no END.
+                inside = False
+                kept.append(line)
+                continue
+            # Indented option inside the managed Host block.
             continue
-        if not inside:
-            kept.append(line)
+        kept.append(line)
     return "\n".join(kept).rstrip() + ("\n" if kept else "")
 
 
@@ -88,9 +121,21 @@ def _write_managed(alias: str, host: str, extra: list[str]) -> None:
     os.chmod(config, 0o600)
 
 
+def write_proxy(alias: str, host: str, proxy_command: str) -> None:
+    """Managed SSH alias whose connection uses an explicit ProxyCommand."""
+    _write_managed(alias, host, [f"    ProxyCommand {proxy_command}"])
+
+
 def write_block(alias: str, host: str, cloudflared_path: Path | None = None) -> None:
     proxy = cloudflared.proxy_command(cloudflared_path)
-    _write_managed(alias, host, [f"    ProxyCommand {proxy}"])
+    write_proxy(alias, host, proxy)
+
+
+def write_tailscale(alias: str, host: str) -> None:
+    """Managed SSH alias routed through rootless userspace Tailscale."""
+    from . import tailscale
+
+    write_proxy(alias, host, tailscale.proxy_command())
 
 
 def write_direct(alias: str, host: str, port: int) -> None:
