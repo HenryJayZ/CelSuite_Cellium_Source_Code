@@ -21,5 +21,5 @@ SHA-1:   49:5E:E8:DE:49:24:0A:28:49:C2:EF:0D:07:2B:B8:9A:5C:AE:AB:AB
 SHA-256: 66:DC:D1:4A:01:8C:D3:A6:66:30:54:9C:79:77:A4:FF:9C:41:81:9C:08:68:CA:88:66:6F:00:AE:3F:F6:5B:94
 Firebase project: gen-lang-client-0800491668
 Android package: CelSuite.HenryJayz.Cellium
-Last verified:  v2612.19.3 (versionCode 22), same signing certificate
+Last verified:  v2612.19.4 (versionCode 23), same signing certificate
 Firebase fingerprints: SHA-1 and SHA-256 registered on Android app CelSuite.HenryJayz.Cellium in project gen-lang-client-0800491668 (user confirmed).
