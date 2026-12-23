@@ -1,0 +1,146 @@
+<?xml version='1.0' encoding='utf8'?>
+<nuitka-compilation-report nuitka_version="4.4.4" nuitka_commercial_version="not installed" mode="standalone" completion="error exit message (1)" exit_message="pyside6: Error, failed to locate the 'PySide6' installation.">
+  <performance>
+    <memory_usage name="after_launch" value="56385536" />
+  </performance>
+  <data_composer blob_size="None" />
+  <performance-totals>
+    <optimization-time pass="all" time="0.0000" module_count="0" />
+    <code-generation-time time="0.0000" module_count="0" />
+  </performance-totals>
+  <command_line>
+    <option value="--standalone" />
+    <option value="--enable-plugin=pyside6" />
+    <option value="--include-qt-plugins=sensible,iconengines,imageformats" />
+    <option value="--output-dir=/kaggle/working/CelSuite_Cellium_Source_Code/PC Version/dist" />
+    <option value="--output-filename=Cellium" />
+    <option value="--assume-yes-for-downloads" />
+    <option value="--remove-output" />
+    <option value="--python-flag=-OO" />
+    <option value="--prefer-source-code" />
+    <option value="--deployment" />
+    <option value="--noinclude-unittest-mode=nofollow" />
+    <option value="--noinclude-setuptools-mode=nofollow" />
+    <option value="--include-package=celstudio" />
+    <option value="--include-package=kcolab" />
+    <option value="--include-data-dir=/kaggle/working/CelSuite_Cellium_Source_Code/PC Version/cellium/assets=cellium/assets" />
+    <option value="--include-data-dir=/kaggle/working/CelSuite_Cellium_Source_Code/PC Version/cellium/core/assets=cellium/core/assets" />
+    <option value="--include-data-dir=/kaggle/working/CelSuite_Cellium_Source_Code/PC Version/cellium/core/sounds=cellium/core/sounds" />
+    <option value="--include-data-dir=/kaggle/working/CelSuite_Cellium_Source_Code/PC Version/cellium/ui/avatar/Anim=cellium/ui/avatar/Anim" />
+    <option value="--include-data-file=/kaggle/working/CelSuite_Cellium_Source_Code/PC Version/cellium/core/cerebrium_presets.json=cellium/core/cerebrium_presets.json" />
+    <option value="--include-data-file=/kaggle/working/CelSuite_Cellium_Source_Code/PC Version/cellium/core/cerebrium_memory_presets.json=cellium/core/cerebrium_memory_presets.json" />
+    <option value="--include-data-file=/kaggle/working/CelSuite_Cellium_Source_Code/PC Version/cellium/ui/settings/cerebrium_presets.json=cellium/ui/settings/cerebrium_presets.json" />
+    <option value="--include-data-file=/kaggle/working/CelSuite_Cellium_Source_Code/PC Version/cellium/ui/settings/cerebrium_memory_presets.json=cellium/ui/settings/cerebrium_memory_presets.json" />
+    <option value="--linux-icon=/kaggle/working/CelSuite_Cellium_Source_Code/PC Version/cellium/assets/icon.webp" />
+    <option value="--windows-console-mode=disable" />
+    <option value="--nofollow-import-to=tkinter" />
+    <option value="--nofollow-import-to=unittest" />
+    <option value="--nofollow-import-to=pydoc" />
+    <option value="--nofollow-import-to=doctest" />
+    <option value="--nofollow-import-to=email" />
+    <option value="--nofollow-import-to=xmlrpc" />
+    <option value="--nofollow-import-to=distutils" />
+    <option value="--nofollow-import-to=setuptools" />
+    <option value="--nofollow-import-to=pip" />
+    <option value="--nofollow-import-to=pkg_resources" />
+    <option value="--nofollow-import-to=curses" />
+    <option value="--nofollow-import-to=idlelib" />
+    <option value="--nofollow-import-to=turtledemo" />
+    <option value="--nofollow-import-to=PySide6.QtNetwork" />
+    <option value="--nofollow-import-to=PySide6.QtSql" />
+    <option value="--nofollow-import-to=PySide6.QtQml" />
+    <option value="--nofollow-import-to=PySide6.QtQuick" />
+    <option value="--nofollow-import-to=PySide6.QtOpenGL" />
+    <option value="--nofollow-import-to=PySide6.QtTest" />
+    <option value="--nofollow-import-to=PySide6.QtXml" />
+    <option value="--nofollow-import-to=noisereduce" />
+    <option value="--nofollow-import-to=torch" />
+    <option value="--nofollow-import-to=torchvision" />
+    <option value="--nofollow-import-to=torchaudio" />
+    <option value="--nofollow-import-to=tensorflow" />
+    <option value="--nofollow-import-to=jax" />
+    <option value="--nofollow-import-to=jaxlib" />
+    <option value="--nofollow-import-to=dask" />
+    <option value="--nofollow-import-to=xarray" />
+    <option value="--nofollow-import-to=ray" />
+    <option value="--nofollow-import-to=numba" />
+    <option value="--nofollow-import-to=etils" />
+    <option value="--nofollow-import-to=cv2" />
+    <option value="--nofollow-import-to=IPython" />
+    <option value="--nofollow-import-to=matplotlib" />
+    <option value="--nofollow-import-to=pandas" />
+    <option value="--nofollow-import-to=sklearn" />
+    <option value="--nofollow-import-to=transformers" />
+    <option value="--nofollow-import-to=diffusers" />
+    <option value="--nofollow-import-to=accelerate" />
+    <option value="--nofollow-import-to=safetensors" />
+    <option value="--nofollow-import-to=sympy" />
+    <option value="--nofollow-import-to=networkx" />
+    <option value="--nofollow-import-to=google" />
+    <option value="--nofollow-import-to=bigframes" />
+    <option value="--nofollow-import-to=bigframes_vendored" />
+    <option value="--nofollow-import-to=bigquery_magics" />
+    <option value="--nofollow-import-to=bokeh" />
+    <option value="--nofollow-import-to=plotly" />
+    <option value="--nofollow-import-to=xgboost" />
+    <option value="--nofollow-import-to=statsmodels" />
+    <option value="--nofollow-import-to=flax" />
+    <option value="--nofollow-import-to=nvidia" />
+    <option value="--nofollow-import-to=ipykernel" />
+    <option value="--nofollow-import-to=ipywidgets" />
+    <option value="--nofollow-import-to=jupyter" />
+    <option value="--nofollow-import-to=jupyter_core" />
+    <option value="--nofollow-import-to=jupyter_client" />
+    <option value="--nofollow-import-to=jupyter_server" />
+    <option value="--nofollow-import-to=nbconvert" />
+    <option value="--nofollow-import-to=nbformat" />
+    <option value="--nofollow-import-to=ipyparallel" />
+    <option value="--nofollow-import-to=botocore" />
+    <option value="--nofollow-import-to=boto3" />
+    <option value="--nofollow-import-to=s3transfer" />
+    <option value="--nofollow-import-to=geopy" />
+    <option value="--nofollow-import-to=geopandas" />
+    <option value="--nofollow-import-to=gi" />
+    <option value="--nofollow-import-to=anywidget" />
+    <option value="--nofollow-import-to=pytest" />
+    <option value="--jobs=12" />
+    <option value="/kaggle/working/CelSuite_Cellium_Source_Code/PC Version/cellium/main.py" />
+  </command_line>
+  <plugins>
+    <plugin name="anti-bloat" user_enabled="no" />
+    <plugin name="data-files" user_enabled="no" />
+    <plugin name="delvewheel" user_enabled="no" />
+    <plugin name="dll-files" user_enabled="no" />
+    <plugin name="gevent" user_enabled="no" />
+    <plugin name="gi" user_enabled="no" />
+    <plugin name="glfw" user_enabled="no" />
+    <plugin name="implicit-imports" user_enabled="no" />
+    <plugin name="kivy" user_enabled="no" />
+    <plugin name="matplotlib" user_enabled="no" />
+    <plugin name="multiprocessing" user_enabled="no" />
+    <plugin name="numba" user_enabled="no" />
+    <plugin name="options-nanny" user_enabled="no" />
+    <plugin name="pbr-compat" user_enabled="no" />
+    <plugin name="pkg-resources" user_enabled="no" />
+    <plugin name="playwright" user_enabled="no" />
+    <plugin name="pyside6" user_enabled="yes" />
+    <plugin name="pywebview" user_enabled="no" />
+    <plugin name="spacy" user_enabled="no" />
+    <plugin name="torch-jit" user_enabled="no" />
+    <plugin name="transformers" user_enabled="no" />
+  </plugins>
+  <distributions />
+  <python python_exe="${sys.prefix}/bin/python3" python_flavor="Debian Python" python_version="3.13.18" os_name="Linux" os_release="Ubuntu-Debian-24.04.5" arch_name="x86_64" filesystem_encoding="utf-8" gil="yes">
+    <search_path>
+      <path value="${cwd}/cellium" />
+      <path value="${cwd}" />
+      <path value="/kaggle/lib" />
+      <path value="${sys.prefix}/lib/python3.13" />
+      <path value="${sys.prefix}/lib/python3.13/lib-dynload" />
+      <path value="${sys.prefix}/local/lib/python3.13/dist-packages" />
+      <path value="${sys.prefix}/lib/python3/dist-packages" />
+      <path value="${sys.prefix}/local/lib/python3.13/dist-packages/setuptools/_vendor" />
+    </search_path>
+  </python>
+  <output />
+</nuitka-compilation-report>

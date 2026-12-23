@@ -96,6 +96,7 @@ class KolabKaggleClient {
         machineShape: String,
         timeoutSeconds: Int,
         kernelId: Long,
+        run: Boolean = true,
     ): JSONObject = withContext(Dispatchers.IO) {
         val payload = JSONObject()
             .put("slug", slug.trim().trim('/'))
@@ -105,7 +106,7 @@ class KolabKaggleClient {
             .put("kernelType", "script")
             .put("isPrivate", true)
             .put("enableInternet", true)
-            .put("kernelExecutionType", "SAVE_AND_RUN_ALL")
+            .put("kernelExecutionType", if (run) "SAVE_AND_RUN_ALL" else "QUICK_SAVE")
             .put("sessionTimeoutSeconds", timeoutSeconds.coerceIn(600, 43_200))
             .put("kernelDataSources", JSONArray())
             .put("datasetDataSources", JSONArray())

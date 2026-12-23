@@ -42,13 +42,14 @@ data class KolabUiState(
     val watchNotify: Boolean = true,
     val sensorAlerts: Map<String, String> = emptyMap(),
     val mutedAlertKeys: Set<String> = emptySet(),
+    val tailscaleKeySet: Boolean = false,
 )
 
 /**
  * Kolab's phone-side coordinator: Kaggle sign-in, quota, box launch/stop and
  * the bridge credentials. All secrets stay in [KolabStore].
  */
-class KolabController(private val context: Context) {
+class KolabController private constructor(private val context: Context) {
     private val store = KolabStore(context)
     private val secureStore = SecureKaggleStore(context)
     private val client = KolabKaggleClient()
@@ -56,6 +57,29 @@ class KolabController(private val context: Context) {
 
     var state by mutableStateOf(KolabUiState())
         private set
+
+    private val logLock = Any()
+    private val logFile: java.io.File
+        get() = java.io.File(context.filesDir, "kolab_logs.txt")
+
+    private fun loadPersistedLogs(): List<String> = runCatching {
+        if (!logFile.exists()) emptyList() else logFile.readLines().filter { it.isNotBlank() }.takeLast(MAX_LOG_LINES)
+    }.getOrDefault(emptyList())
+
+    private fun persistLogLine(text: String) {
+        scope.launch(Dispatchers.IO) {
+            synchronized(logLock) {
+                runCatching {
+                    context.filesDir.mkdirs()
+                    logFile.appendText(text + "\n")
+                    if (logFile.length() > 2_000_000L) {
+                        val kept = logFile.readLines().filter { it.isNotBlank() }.takeLast(MAX_LOG_LINES)
+                        logFile.writeText(kept.joinToString("\n") + "\n")
+                    }
+                }
+            }
+        }
+    }
 
     init {
         val secrets = store.loadSecrets()
@@ -66,6 +90,7 @@ class KolabController(private val context: Context) {
         state = state.copy(
             configured = secrets.refreshToken.isNotBlank(),
             username = secrets.username,
+            logs = loadPersistedLogs(),
             notebookSlug = resolvedSlug,
             accelerator = settings.accelerator,
             hours = settings.hours,
@@ -77,6 +102,7 @@ class KolabController(private val context: Context) {
             watchNotify = settings.watchNotify,
             sensorAlerts = mergedSensorAlerts(store.loadSensorAlerts()),
             mutedAlertKeys = store.loadMutedAlertKeys(),
+            tailscaleKeySet = secrets.tailscaleAuthKey.isNotBlank(),
         )
     }
 
@@ -106,6 +132,9 @@ class KolabController(private val context: Context) {
                         appendLog("Attached to the existing running box (like PC KCT).")
                     }
                 }
+            }.onFailure { error ->
+                state = state.copy(error = error.message ?: "Could not reach Kaggle.")
+                appendLog("Refresh failed: ${error.message ?: "unknown error"}")
             }
             refreshQuota()
             if (state.watchNotify && state.bridgeUrl.isNotBlank()) startWatchService()
@@ -128,8 +157,8 @@ class KolabController(private val context: Context) {
                 username = username,
                 notebookSlug = newSlug,
                 error = "",
-                logs = listOf("Kaggle account linked. Minting an access token…"),
             )
+            appendLog("Kaggle account linked. Minting an access token…")
             refresh()
         }.onFailure { error ->
             state = state.copy(error = error.message ?: "Could not read credentials.")
@@ -140,7 +169,8 @@ class KolabController(private val context: Context) {
     fun signInWithKaggle(context: Context, onDone: (Result<String>) -> Unit = {}) {
         if (state.busy) return
         scope.launch {
-            state = state.copy(busy = true, stage = "signin", error = "", logs = listOf("Opening Kaggle sign-in in your browser…"))
+            state = state.copy(busy = true, stage = "signin", error = "")
+            appendLog("Opening Kaggle sign-in in your browser…")
             val result = KaggleOAuthClient().authorize(context)
             result.onSuccess { tokens ->
                 store.saveOAuth(tokens.username, tokens.refreshToken)
@@ -152,8 +182,8 @@ class KolabController(private val context: Context) {
                     busy = false,
                     stage = "",
                     error = "",
-                    logs = listOf("Signed in as @${tokens.username.ifBlank { "Kaggle" }}."),
                 )
+                appendLog("Signed in as @${tokens.username.ifBlank { "Kaggle" }}.")
                 onDone(Result.success(tokens.username))
                 refresh()
             }.onFailure { err ->
@@ -162,9 +192,20 @@ class KolabController(private val context: Context) {
                     stage = "",
                     error = err.message ?: "Kaggle sign-in failed.",
                 )
+                appendLog("Kaggle sign-in failed: ${err.message ?: "unknown error"}")
                 onDone(Result.failure(err))
             }
         }
+    }
+
+    fun setTailscaleAuthKey(raw: String) {
+        val clean = raw.trim()
+        store.saveTailscaleAuthKey(clean)
+        state = state.copy(tailscaleKeySet = clean.isNotBlank())
+        appendLog(
+            if (clean.isNotBlank()) "Tailscale auth key saved (box signs in automatically)."
+            else "Tailscale auth key cleared."
+        )
     }
 
     fun toggleAlertMute(signature: String) {
@@ -266,9 +307,10 @@ class KolabController(private val context: Context) {
             state = state.copy(
                 busy = true,
                 error = "",
-                logs = listOf("Minting a Kaggle access token…"),
                 stage = "saving",
             )
+            lastTailscaleAuthOpened = ""
+            appendLog("Minting a Kaggle access token…")
             if (state.watchNotify) startWatchService(version = "")
             try {
                 val token = token()
@@ -290,7 +332,7 @@ class KolabController(private val context: Context) {
                     loadedSettings.copy(notebookSlug = autoSlug)
                 } else loadedSettings
                 val kernel = withContext(Dispatchers.IO) {
-                    client.kernel(token, settings.notebookSlug)
+                    ensureKernel(token, settings.notebookSlug)
                 }
                 // PC KCT reattaches to a box that is already running instead of
                 // pushing a new container. Do the same on mobile: inspect the
@@ -302,7 +344,14 @@ class KolabController(private val context: Context) {
                     }
                     if (existing != null && existing.status in ACTIVE_STATES) {
                         appendLog("Found a running box (${existing.status}) - attaching instead of launching a new one…")
-                        val adopted = findReadyBridge(token, settings.notebookSlug, version)
+                        var adopted = findReadyBridge(token, settings.notebookSlug, version)
+                        var tries = 0
+                        while (adopted == null && tries < 5) {
+                            tries++
+                            if (tries > 0) appendLog("Waiting for the running box's bridge line ($tries/5)…")
+                            delay(4_000)
+                            adopted = findReadyBridge(token, settings.notebookSlug, version)
+                        }
                         if (adopted != null) {
                             store.saveBridge(adopted.first, adopted.second, adopted.third)
                             state = state.copy(
@@ -320,7 +369,14 @@ class KolabController(private val context: Context) {
                             refreshQuota()
                             return@launch
                         }
-                        appendLog("Existing box is running but KOLAB_READY was not found in its logs; continuing safely.")
+                        state = state.copy(
+                            busy = false,
+                            stage = "attach",
+                            error = "A box is already running, but its phone bridge address wasn't in the logs yet. Wait a few seconds and tap Refresh - Kolab will not create a new box.",
+                        )
+                        appendLog("Box is running; refusing to create a duplicate empty box.")
+                        if (state.bridgeUrl.isBlank()) stopWatchService()
+                        return@launch
                     }
                 }
                 val bridgeUser = "kolab"
@@ -341,6 +397,7 @@ class KolabController(private val context: Context) {
                         .put("notebook_slug", settings.notebookSlug)
                         .put("kaggle_refresh_token", providerSecrets.refreshToken)
                         .put("kaggle_username", providerSecrets.username)
+                        .put("tailscale_auth_key", providerSecrets.tailscaleAuthKey)
                     if (providerSecrets.opencodeConfig.isNotBlank()) {
                         cfg.put("opencode_config", providerSecrets.opencodeConfig)
                     }
@@ -423,13 +480,12 @@ class KolabController(private val context: Context) {
                                     scope.launch { state = state.copy(sessionId = sid) }
                                 }
                                 parseTailscaleAuth(line)?.let { authUrl ->
-                                    openTailscaleAuth(authUrl)
-                                    scope.launch {
-                                        state = state.copy(
-                                            stage = "tailscale",
-                                            logs = (state.logs + "Tailscale sign-in needed - approve it in the browser and Kolab continues automatically.").takeLast(40),
-                                        )
+                                    if (authUrl != lastTailscaleAuthOpened) {
+                                        lastTailscaleAuthOpened = authUrl
+                                        openTailscaleAuth(authUrl)
+                                        appendLog("Tailscale sign-in needed - approve it in the browser; Kolab continues automatically.")
                                     }
+                                    scope.launch { state = state.copy(stage = "tailscale") }
                                 }
                                 val parsed = parseReady(line)
                                 if (parsed != null) {
@@ -475,6 +531,7 @@ class KolabController(private val context: Context) {
                 )
                 if (state.bridgeUrl.isBlank()) stopWatchService()
                 appendLog("Launch failed: ${error.message ?: "unknown error"}")
+                appendLog("Logs kept - tap Copy logs to share them.")
             }
         }
     }
@@ -538,7 +595,32 @@ class KolabController(private val context: Context) {
     fun signOut() {
         stopWatchService()
         store.clearAll()
-        state = KolabUiState()
+        val keptLogs = state.logs
+        state = KolabUiState(logs = keptLogs)
+        appendLog("Signed out - logs preserved.")
+    }
+
+    /** Full log transcript for the Copy logs button (errors first, never cleared). */
+    fun copyableLogs(): String = buildString {
+        if (state.error.isNotBlank()) appendLine("ERROR: ${state.error}")
+        state.logs.forEach { appendLine(it) }
+    }
+
+    private suspend fun ensureKernel(token: String, slug: String): KolabKernel {
+        val existing = runCatching { client.kernel(token, slug) }.getOrNull()
+        if (existing != null && existing.id > 0L) return existing
+        appendLog("Notebook not found yet - creating $slug …")
+        client.saveKernel(
+            token = token,
+            slug = slug,
+            title = slug.substringAfterLast('/').ifBlank { "kcolab-box" },
+            source = "# Kcolab box placeholder\n",
+            machineShape = "",
+            timeoutSeconds = 600,
+            kernelId = 0L,
+            run = false,
+        )
+        return client.kernel(token, slug)
     }
 
     fun bridgePassword(): String = store.loadSecrets().bridgePass
@@ -587,8 +669,9 @@ class KolabController(private val context: Context) {
     private fun appendLog(line: String) {
         val text = line.trim()
         if (text.isBlank()) return
+        persistLogLine(text)
         scope.launch {
-            state = state.copy(logs = (state.logs + text).takeLast(40))
+            state = state.copy(logs = (state.logs + text).takeLast(MAX_LOG_LINES))
         }
     }
 
@@ -616,9 +699,12 @@ class KolabController(private val context: Context) {
         }
     }
 
+    private var lastTailscaleAuthOpened: String = ""
+
     private fun parseTailscaleAuth(line: String): String? {
-        val match = Regex("""KOLAB_TAILSCALE_AUTH\s+url=(\S+)""").find(line) ?: return null
-        return match.groupValues[1].takeIf { it.startsWith("https://") }
+        if (!line.contains("KOLAB_TAILSCALE_AUTH")) return null
+        return Regex("""https://login\.tailscale\.com/a/[A-Za-z0-9_-]+""")
+            .find(line)?.value
     }
 
     private fun parseSession(line: String): Long? {
@@ -652,7 +738,19 @@ class KolabController(private val context: Context) {
     }
 
     companion object {
+        private const val MAX_LOG_LINES = 4000
         private val ENDED_STATES = setOf("ERROR", "COMPLETE", "CANCEL_ACKNOWLEDGED", "CANCELLED")
         private val ACTIVE_STATES = setOf("QUEUED", "RUNNING", "STARTING", "PENDING", "NEW")
+
+        @Volatile
+        private var sharedInstance: KolabController? = null
+
+        /** One controller per app process so in-flight launches survive browser sign-in. */
+        fun shared(context: Context): KolabController =
+            sharedInstance ?: synchronized(this) {
+                sharedInstance ?: KolabController(context.applicationContext).also {
+                    sharedInstance = it
+                }
+            }
     }
 }

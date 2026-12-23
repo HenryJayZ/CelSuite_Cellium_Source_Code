@@ -22,7 +22,7 @@ PLACEHOLDER = "# KColab workspace notebook - the session source is generated eac
 BOOTSTRAP_VERSION = 13
 
 REMOTE = r'''# KColab bootstrap - generated, do not edit.
-import json, os, pathlib, platform, re, shlex, shutil, signal, sqlite3, subprocess, sys, threading, time
+import json, os, pathlib, platform, re, secrets, shlex, shutil, signal, sqlite3, subprocess, sys, threading, time, urllib.error, urllib.request
 
 CFG = json.loads(r"""__CONFIG_JSON__""")
 READY = "KCOLAB_READY"
@@ -1402,6 +1402,107 @@ def install_keepalive_loop():
     print("kcolab: keepalive loop armed", flush=True)
 
 
+def install_ttyd_for_phone():
+    path = pathlib.Path("/usr/local/bin/ttyd")
+    if path.exists():
+        return path
+    url = "https://github.com/tsl0922/ttyd/releases/latest/download/ttyd.x86_64"
+    subprocess.run(
+        ["curl", "-fsSL", "--retry", "3", "-o", str(path), url],
+        check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    )
+    if path.exists():
+        try:
+            path.chmod(0o755)
+        except OSError:
+            pass
+        return path
+    return None
+
+
+def start_phone_bridge(port=7681):
+    """Expose this same tmux `oc` session to the phone via ttyd + HTTPS quick tunnel."""
+    try:
+        ttyd = install_ttyd_for_phone()
+        if ttyd is None:
+            print("kcolab: phone bridge skipped (ttyd unavailable)", flush=True)
+            return None
+        cloudflared = pathlib.Path("/usr/local/bin/cloudflared")
+        if not cloudflared.exists():
+            print("kcolab: phone bridge skipped (cloudflared unavailable)", flush=True)
+            return None
+        work = pathlib.Path("/kaggle/working/.kcolab")
+        work.mkdir(parents=True, exist_ok=True)
+        user = "kolab"
+        password = secrets.token_urlsafe(18)
+        filter_path = pathlib.Path("/kaggle/working/.kcolab/term_filter.py")
+        bridge_cmd = (
+            [sys.executable, str(filter_path), "tmux", "attach", "-t", "oc"]
+            if filter_path.exists()
+            else ["tmux", "attach", "-t", "oc"]
+        )
+        ttyd_log = work / "phone-ttyd.log"
+        ttyd_handle = ttyd_log.open("wb")
+        subprocess.Popen(
+            [
+                str(ttyd), "-i", "127.0.0.1", "-p", str(port), "-W",
+                "-c", user + ":" + password,
+                "-t", 'titleFixed="Kolab · OpenCode"',
+                *bridge_cmd,
+            ],
+            stdout=ttyd_handle, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+        for attempt in range(2):
+            log_path = work / "phone-cloudflared.log"
+            handle = log_path.open("wb")
+            proc = subprocess.Popen(
+                [str(cloudflared), "--no-autoupdate", "tunnel", "--url", "http://127.0.0.1:" + str(port)],
+                stdout=handle, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                start_new_session=True,
+            )
+            url = ""
+            deadline = time.time() + 120
+            while time.time() < deadline:
+                if proc.poll() is not None:
+                    break
+                try:
+                    text = log_path.read_text(errors="replace")
+                except OSError:
+                    text = ""
+                found = re.search(r"https://[a-z0-9-]+\.trycloudflare\.com", text)
+                if found:
+                    url = found.group(0)
+                    break
+                time.sleep(2)
+            handle.close()
+            if url:
+                ok = False
+                try:
+                    req = urllib.request.Request(url, headers={"User-Agent": "Kolab-Android"})
+                    with urllib.request.urlopen(req, timeout=10) as resp:
+                        ok = 200 <= resp.status < 500
+                except urllib.error.HTTPError as error:
+                    ok = error.code < 500
+                except Exception:
+                    ok = False
+                if ok:
+                    return url, user, password
+                print("kcolab: phone tunnel url did not answer, retrying", flush=True)
+            try:
+                if proc.poll() is None:
+                    proc.terminate()
+            except Exception:
+                pass
+            if attempt == 0:
+                time.sleep(3)
+        print("kcolab: phone bridge could not establish an HTTPS tunnel", flush=True)
+        return None
+    except Exception as error:
+        print("kcolab: phone bridge failed: %s" % error, flush=True)
+        return None
+
+
 def install_checkpoint_loop():
     """Deploy the fast core/workspace checkpoint loop without a restart."""
     script = str(CFG.get("checkpoint_watch_script") or "")
@@ -1477,6 +1578,15 @@ def main():
         os._exit(1)
 
     proc, host, port, provider, url = tunnel
+    # Phone-friendly bridge to the SAME tmux `oc` session: lets the Android app
+    # attach instantly to a box launched from PC (and keep it alive).
+    phone_bridge = start_phone_bridge()
+    if phone_bridge:
+        print(
+            f"KOLAB_READY url={phone_bridge[0]} user={phone_bridge[1]} pass={phone_bridge[2]}",
+            flush=True,
+        )
+        print("kcolab: phone bridge ready at %s" % phone_bridge[0], flush=True)
     print(f"{SESSION} id={session_id()} by={CFG.get('run_by', '')}", flush=True)
     if provider == "sshx":
         print(f"{READY} url={url} tunnel=sshx user=root", flush=True)

@@ -123,6 +123,7 @@ class UniversalLlmClient {
         imagineAskEngineInChat: Boolean = false,
         defaultImagineProvider: String = "aihorde",
         hasVideoAttached: Boolean = false,
+        agentAutoContinue: Boolean = false,
     ): String = buildString {
         if (contextConfig.includePersona && persona.systemPrompt.isNotBlank()) {
             append("[PRIMARY PERSONA - ALWAYS STAY IN CHARACTER]\n")
@@ -238,6 +239,18 @@ class UniversalLlmClient {
                     "[VIEW_IMAGE]\n/full/path/to/image1.png\n[/VIEW_IMAGE]\n" +
                     "Cellium loads up to 5 images directly into your vision."
             )
+            if (agentAutoContinue) {
+                append(
+                    "\n5. AUTO-RUN LONG EXECUTION (ENABLED): Begin a multi-step autonomous run with [Cel_Agent_Start] in your first reply. " +
+                        "You MUST end the run with [Cel_Agent_End] ONLY when every todo / [AGENT_PLAN] step is 100% completed and verified, " +
+                        "or when you are truly blocked and need user feedback (ask a clear question instead). " +
+                        "After every reply where Auto-Run is active, Cellium will send your own message back to you as a reminder. " +
+                        "If you said you are about to tap, click, run, open, edit or verify something, you MUST actually emit the real " +
+                        "[SHIZUKU_RUN] or [DEVICE_ACTION] block in that SAME reply - never promise an action without executing it. " +
+                        "Never stop just because a plan or summary was written: keep calling tools step-by-step until the real result is confirmed. " +
+                        "Keep [AGENT_PLAN] done flags accurate as you complete each step."
+                )
+            }
         }
 
         if (extraInstruction.isNotBlank()) {

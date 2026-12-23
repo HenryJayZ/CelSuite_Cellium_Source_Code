@@ -25,6 +25,7 @@ class KolabStore(context: Context) {
         val refreshToken: String = "",
         val bridgeUser: String = "",
         val bridgePass: String = "",
+        val tailscaleAuthKey: String = "",
         val opencodeConfig: String = "",
         val opencodeAuth: String = "",
         val opencodeCli: String = "",
@@ -67,10 +68,18 @@ class KolabStore(context: Context) {
         refreshToken = decrypt(prefs.getString(K_REFRESH, null)),
         bridgeUser = decrypt(prefs.getString(K_BRIDGE_USER, null)),
         bridgePass = decrypt(prefs.getString(K_BRIDGE_PASS, null)),
+        tailscaleAuthKey = decrypt(prefs.getString(K_TS_AUTH, null)),
         opencodeConfig = decrypt(prefs.getString(K_OC_CONFIG, null)),
         opencodeAuth = decrypt(prefs.getString(K_OC_AUTH, null)),
         opencodeCli = decrypt(prefs.getString(K_OC_CLI, null)),
     )
+
+    fun saveTailscaleAuthKey(raw: String) {
+        val clean = raw.trim()
+        prefs.edit()
+            .putString(K_TS_AUTH, if (clean.isBlank()) "" else encrypt(clean))
+            .apply()
+    }
 
     fun saveProviderConfig(config: String, auth: String, cli: String) {
         prefs.edit()
@@ -241,6 +250,7 @@ class KolabStore(context: Context) {
         private const val K_REFRESH = "refresh"
         private const val K_BRIDGE_USER = "bridge_user"
         private const val K_BRIDGE_PASS = "bridge_pass"
+        private const val K_TS_AUTH = "tailscale_auth_key"
         private const val K_OC_CONFIG = "oc_config"
         private const val K_OC_AUTH = "oc_auth"
         private const val K_OC_CLI = "oc_cli"

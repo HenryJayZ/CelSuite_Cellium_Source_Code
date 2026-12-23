@@ -563,6 +563,9 @@ class CelliumViewModel(application: Application) : AndroidViewModel(application)
     @Volatile private var activeAgentTaskId: String? = null
 
     private var streamJob: Job? = null
+    private val agentAutoActiveSessions = mutableSetOf<String>()
+    private val agentAutoStepCounts = mutableMapOf<String, Int>()
+    private val MAX_AUTO_CONTINUE_STEPS = 40
     /** Sessions whose 90% auto-compact already fired (re-armed below 75%). */
     private val autoCompactArmed = mutableSetOf<String>()
     private var liveStreamJob: Job? = null
@@ -1751,6 +1754,56 @@ class CelliumViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    private fun hasIncompleteAgentPlan(text: String): Boolean {
+        val match = Regex("""\[AGENT_PLAN]([\s\S]*?)\[/AGENT_PLAN]""", RegexOption.IGNORE_CASE).find(text) ?: return false
+        return runCatching {
+            val steps = org.json.JSONObject(match.groupValues[1].trim()).optJSONArray("steps") ?: return@runCatching false
+            (0 until steps.length()).any { idx ->
+                val step = steps.optJSONObject(idx)
+                step != null && !step.optBoolean("done", false)
+            }
+        }.getOrDefault(false)
+    }
+
+    private fun scheduleAgentAutoContinue(
+        sessionId: String,
+        parentAssistantId: String,
+        previousReply: String,
+        reason: String,
+    ) {
+        val step = (agentAutoStepCounts[sessionId] ?: 0) + 1
+        if (step > MAX_AUTO_CONTINUE_STEPS) {
+            showBanner("Auto-Run paused after $MAX_AUTO_CONTINUE_STEPS steps - reply Continue to keep going.")
+            return
+        }
+        agentAutoStepCounts[sessionId] = step
+        viewModelScope.launch {
+            delay(800L)
+            if (_uiState.value.isStreaming || _activeSessionId.value != sessionId) return@launch
+            if (!(preferences.value.agentModeEnabled && preferences.value.agentAutoContinue)) return@launch
+            val all = dao.getMessagesForSessionOnce(sessionId)
+            val path = ChatTreeHelper.buildAncestorPath(all, parentAssistantId)
+            if (path.isEmpty()) return@launch
+            val nudge = buildString {
+                append("AUTO-RUN CONTINUE (step $step/$MAX_AUTO_CONTINUE_STEPS). ")
+                if (reason.isNotBlank()) append(reason).append(" ")
+                append("You said: \"${previousReply.replace(Regex("\\s+"), " ").take(400)}\". ")
+                append("Now ACTUALLY perform the next concrete action: emit the real [SHIZUKU_RUN] or [DEVICE_ACTION] block immediately (or complete the next todo). ")
+                append("Do not just say what you are going to do. ")
+                append("If every todo is 100% complete and verified, reply with [Cel_Agent_End]. ")
+                append("If something is truly impossible without the user, ask them a clear question and stop.")
+            }
+            runAssistantGeneration(
+                sessionId = sessionId,
+                parentMessageId = parentAssistantId,
+                historyBeforePrompt = path,
+                promptText = nudge,
+                attachmentBitmaps = emptyList(),
+                attachedFile = null,
+            )
+        }
+    }
+
     /** "Compact now" from the context meter - same smart path as auto-compact. */
     fun compactFromMeter() {
         runCompactCommand(extraFocus = "", keepRecent = ContextUsage.KEEP_RECENT_MESSAGES)
@@ -2146,6 +2199,7 @@ class CelliumViewModel(application: Application) : AndroidViewModel(application)
             imagineAskEngineInChat = prefs.imagineAskEngineInChat && !saveAsCompactSummary,
             defaultImagineProvider = prefs.imagineProvider,
             hasVideoAttached = attachedVideo != null && !saveAsCompactSummary,
+            agentAutoContinue = prefs.agentModeEnabled && prefs.agentAutoContinue && !saveAsCompactSummary,
         )
 
         activeStreamSessionId = sessionId
@@ -2853,7 +2907,12 @@ class CelliumViewModel(application: Application) : AndroidViewModel(application)
                         .replace(Regex("""\[SHIZUKU_RUN\][\s\S]*?\[/SHIZUKU_RUN\]""", RegexOption.IGNORE_CASE), "")
                         .trim()
                 }
-                finalBody = UniversalLlmClient.sanitizeVisibleReply(finalBody)
+                val rawAgentReply = finalBody
+                val hadAgentStartTag = rawAgentReply.contains("[Cel_Agent_Start]", ignoreCase = true)
+                val hadAgentEndTag = rawAgentReply.contains("[Cel_Agent_End]", ignoreCase = true)
+                finalBody = UniversalLlmClient.sanitizeVisibleReply(
+                    rawAgentReply.replace(Regex("""(?i)\[Cel_Agent_(?:Start|End)]"""), "").trim()
+                )
                 val encodedPillsJson = if (toolPillLabels.isNotEmpty()) {
                     org.json.JSONArray(toolPillLabels).toString()
                 } else ""
@@ -3018,6 +3077,40 @@ class CelliumViewModel(application: Application) : AndroidViewModel(application)
                         )
                     }
                 }
+
+                // ── Auto-Run: Cel pings herself after every reply until [Cel_Agent_End] ──
+                val autoRunEnabled = prefs.agentModeEnabled && prefs.agentAutoContinue && !saveAsCompactSummary
+                if (autoRunEnabled) {
+                    if (hadAgentStartTag) {
+                        agentAutoActiveSessions.add(sessionId)
+                        agentAutoStepCounts[sessionId] = 0
+                        showBanner("Auto-Run started - Cel keeps working until [Cel_Agent_End].")
+                    }
+                    val planIncomplete = hasIncompleteAgentPlan(rawAgentReply)
+                    val waitingForUser = hasCelQuestion
+                    val shouldEnd = hadAgentEndTag && !planIncomplete
+                    if (shouldEnd) {
+                        agentAutoActiveSessions.remove(sessionId)
+                        agentAutoStepCounts.remove(sessionId)
+                        showBanner("Auto-Run finished - Cel marked the task complete.")
+                    } else if (hadAgentEndTag && planIncomplete && !waitingForUser) {
+                        showBanner("Todo list is not 100% done yet - Auto-Run continues.")
+                    }
+                    val canContinue = sessionId in agentAutoActiveSessions &&
+                        extractedAgentCmd.isNullOrBlank() &&
+                        _uiState.value.pendingGuard == null &&
+                        !waitingForUser &&
+                        !shouldEnd &&
+                        !assistantEntity.isError
+                    if (canContinue) {
+                        val reason = if (planIncomplete) {
+                            "Your [AGENT_PLAN] still has steps marked done:false - finish every single todo before ending."
+                        } else {
+                            ""
+                        }
+                        scheduleAgentAutoContinue(sessionId, assistantId, assistantEntity.content, reason)
+                    }
+                }
             } catch (e: CancellationException) {
                 _streamingParentId.value = null
                 if (currentAgentTaskId != null) {
@@ -3116,6 +3209,7 @@ class CelliumViewModel(application: Application) : AndroidViewModel(application)
      */
     fun stopStreaming() {
         soundEngine.playClick()
+        activeStreamSessionId?.let { agentAutoActiveSessions.remove(it) }
         val snapContent = _uiState.value.streamingContent.trim()
         val snapThought = _uiState.value.streamingThought.trim()
         val sid = activeStreamSessionId ?: _activeSessionId.value

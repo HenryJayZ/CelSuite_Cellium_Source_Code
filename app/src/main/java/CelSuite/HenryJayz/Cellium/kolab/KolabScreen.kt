@@ -90,6 +90,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import CelSuite.HenryJayz.Cellium.ui.components.GlassCard
+import CelSuite.HenryJayz.Cellium.ui.components.copyTextToClipboard
 import CelSuite.HenryJayz.Cellium.ui.theme.CelAmber
 import CelSuite.HenryJayz.Cellium.ui.theme.CelCyanTear
 import CelSuite.HenryJayz.Cellium.ui.theme.CelDangerRed
@@ -112,7 +113,7 @@ import org.json.JSONObject
 @Composable
 fun KolabScreen(modifier: Modifier = Modifier) {
     val context = LocalContext.current
-    val controller = remember { KolabController(context) }
+    val controller = remember { KolabController.shared(context) }
     val state = controller.state
     var showCredentials by rememberSaveable { mutableStateOf(false) }
     var showProviders by rememberSaveable { mutableStateOf(false) }
@@ -378,9 +379,34 @@ private fun BoxCard(
             AcceleratorChip("Tailscale", "tailscale", state.tunnel) { controller.setTunnel(it) }
         }
         Text(
-            text = "Cloudflare needs no account. Tailscale signs in with your account in the browser and exposes the password-protected bridge through Tailscale Funnel.",
+            text = "Cloudflare needs no account. Tailscale uses your auth key below (or browser sign-in) and exposes the password-protected bridge through Tailscale Funnel.",
             style = MaterialTheme.typography.labelSmall,
             color = CelTextMuted,
+        )
+        Spacer(Modifier.height(8.dp))
+        var tsKeyDraft by remember { mutableStateOf("") }
+        OutlinedTextField(
+            value = tsKeyDraft,
+            onValueChange = { tsKeyDraft = it },
+            label = { Text("Tailscale auth key (tskey-..., optional)") },
+            singleLine = true,
+            visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+            modifier = Modifier.fillMaxWidth().testTag("kolab_tailscale_key"),
+            trailingIcon = {
+                TextButton(onClick = {
+                    controller.setTailscaleAuthKey(tsKeyDraft)
+                    tsKeyDraft = ""
+                }) { Text("Save", color = CelLavender) }
+            },
+        )
+        Text(
+            text = if (state.tailscaleKeySet) {
+                "Tailscale auth key saved ✓ - the next box signs in automatically, no browser prompt."
+            } else {
+                "Paste a reusable Tailscale key (tskey-...) to skip the browser sign-in."
+            },
+            style = MaterialTheme.typography.labelSmall,
+            color = if (state.tailscaleKeySet) CelEmeraldThought else CelTextMuted,
         )
         Spacer(Modifier.height(10.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -485,7 +511,8 @@ private fun BoxCard(
                 Text("Stop")
             }
         }
-        if (state.busy || state.logs.isNotEmpty()) {
+        val logContext = LocalContext.current
+        if (state.busy || state.logs.isNotEmpty() || state.error.isNotBlank()) {
             Spacer(Modifier.height(10.dp))
             Box(
                 modifier = Modifier
@@ -496,17 +523,39 @@ private fun BoxCard(
                     .padding(10.dp),
             ) {
                 Column {
-                    Text(
-                        text = state.stage.ifBlank { if (state.busy) "working" else "idle" },
-                        style = MaterialTheme.typography.labelSmall,
-                        color = CelCyanTear,
-                    )
-                    state.logs.takeLast(6).forEach { line ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = state.stage.ifBlank { if (state.busy) "working" else "idle" },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = CelCyanTear,
+                            modifier = Modifier.weight(1f),
+                        )
+                        TextButton(
+                            onClick = {
+                                copyTextToClipboard(logContext, controller.copyableLogs())
+                            },
+                            modifier = Modifier.testTag("kolab_copy_logs"),
+                        ) {
+                            Text("Copy logs", style = MaterialTheme.typography.labelSmall, color = CelLavender)
+                        }
+                    }
+                    if (state.error.isNotBlank()) {
+                        Text(
+                            text = state.error,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = CelDangerRed,
+                            maxLines = 4,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    // Logs are persistent and never auto-cleared; show the latest lines here,
+                    // and "Copy logs" copies the full session history including errors.
+                    state.logs.takeLast(18).forEach { line ->
                         Text(
                             text = line,
                             style = MaterialTheme.typography.labelSmall,
                             color = CelTextMuted,
-                            maxLines = 2,
+                            maxLines = 3,
                             overflow = TextOverflow.Ellipsis,
                         )
                     }

@@ -94,6 +94,7 @@ data class CelliumPreferences(
     val shizukuAutoGuard: Boolean = true,
     val ramGuardThresholdMb: Int = 1536,
     val agentModeEnabled: Boolean = false,
+    val agentAutoContinue: Boolean = false, // Auto-Run: ping Cel after every reply until [Cel_Agent_End]
     val agentModeOnboardingSeen: Boolean = false,
     val agentAutoApproveSafe: Boolean = false,
     val agentWorkspacePath: String = "/sdcard/Documents/CelliumProjects",
@@ -252,6 +253,7 @@ class PreferencesStore(context: Context) {
         val SHIZUKU_AUTO_GUARD = booleanPreferencesKey("shizuku_auto_guard")
         val RAM_GUARD_THRESHOLD_MB = intPreferencesKey("ram_guard_threshold_mb")
         val AGENT_MODE = booleanPreferencesKey("agent_mode")
+        val AGENT_AUTO_CONTINUE = booleanPreferencesKey("agent_auto_continue")
         val AGENT_MODE_ONBOARDING_SEEN = booleanPreferencesKey("agent_mode_onboarding_seen")
         val AGENT_AUTO_APPROVE_SAFE = booleanPreferencesKey("agent_auto_approve_safe")
         val AGENT_WORKSPACE_PATH = stringPreferencesKey("agent_workspace_path")
@@ -426,6 +428,7 @@ class PreferencesStore(context: Context) {
             shizukuAutoGuard = p[Keys.SHIZUKU_AUTO_GUARD] ?: true,
             ramGuardThresholdMb = p[Keys.RAM_GUARD_THRESHOLD_MB] ?: 1536,
             agentModeEnabled = p[Keys.AGENT_MODE] ?: false,
+            agentAutoContinue = p[Keys.AGENT_AUTO_CONTINUE] ?: false,
             agentModeOnboardingSeen = p[Keys.AGENT_MODE_ONBOARDING_SEEN] ?: false,
             agentAutoApproveSafe = p[Keys.AGENT_AUTO_APPROVE_SAFE] ?: false,
             agentWorkspacePath = p[Keys.AGENT_WORKSPACE_PATH] ?: "/sdcard/Documents/CelliumProjects",
@@ -763,6 +766,12 @@ class PreferencesStore(context: Context) {
         }
     }
     suspend fun updateAgentMode(enabled: Boolean) { dataStore.edit { it[Keys.AGENT_MODE] = enabled } }
+    suspend fun updateAgentAutoContinue(enabled: Boolean) {
+        dataStore.edit {
+            it[Keys.AGENT_AUTO_CONTINUE] = enabled
+            it[Keys.PREFS_UPDATED_AT_MS] = System.currentTimeMillis()
+        }
+    }
     suspend fun updateWebSearchAuto(enabled: Boolean) { dataStore.edit { it[Keys.WEB_SEARCH_AUTO] = enabled } }
     suspend fun updateNotificationsEnabled(enabled: Boolean) {
         dataStore.edit {

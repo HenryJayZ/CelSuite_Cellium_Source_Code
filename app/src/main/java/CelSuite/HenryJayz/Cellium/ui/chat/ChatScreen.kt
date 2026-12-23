@@ -52,6 +52,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Autorenew
 import androidx.compose.material.icons.rounded.ArrowDropDown
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Checklist
@@ -832,6 +833,33 @@ fun ChatScreen(
                     maxLines = 1,
                     softWrap = false,
                 )
+            }
+
+            if (prefs.agentModeEnabled) {
+                GlassPill(
+                    onClick = {
+                        viewModel.soundEngine.playToggle(!prefs.agentAutoContinue)
+                        scope.launch {
+                            viewModel.prefsStore.updateAgentAutoContinue(!prefs.agentAutoContinue)
+                        }
+                    },
+                    selected = prefs.agentAutoContinue,
+                    modifier = Modifier.testTag("agent_auto_run_toggle"),
+                ) {
+                    Icon(
+                        Icons.Rounded.Autorenew,
+                        contentDescription = "Auto-Run Agent",
+                        tint = if (prefs.agentAutoContinue) CelEmeraldThought else CelTextSecondary,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Text(
+                        text = if (prefs.agentAutoContinue) "Auto-Run ON" else "Auto-Run",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (prefs.agentAutoContinue) CelEmeraldThought else CelTextSecondary,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                }
             }
 
             // Dynamic Thinking Level Dropdown Pill (right behind Agent toggle)

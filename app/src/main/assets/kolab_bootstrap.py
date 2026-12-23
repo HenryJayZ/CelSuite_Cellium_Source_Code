@@ -850,9 +850,14 @@ def start_tailscale_bridge(port=7681, auth_timeout=300):
 
     up_log = work / "ctl-up.log"
     up_handle = up_log.open("w")
+    up_cmd = [str(ts), "--socket=" + str(sock), "up", "--hostname=kolab-box", "--accept-dns=false"]
+    auth_key = str(CFG.get("tailscale_auth_key") or "").strip()
+    if auth_key:
+        up_cmd.append("--auth-key=" + auth_key)
+        log("Authenticating Tailscale with saved auth key")
     try:
         up_proc = subprocess.Popen(
-            [str(ts), "--socket=" + str(sock), "up", "--hostname=kolab-box", "--accept-dns=false"],
+            up_cmd,
             stdin=subprocess.DEVNULL, stdout=up_handle, stderr=subprocess.STDOUT,
         )
     except OSError as error:
