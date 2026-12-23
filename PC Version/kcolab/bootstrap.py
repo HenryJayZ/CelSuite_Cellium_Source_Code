@@ -1416,8 +1416,20 @@ def install_checkpoint_loop():
         stderr=subprocess.DEVNULL,
         check=False,
     )
+    try:
+        _interval = max(1, int(CFG.get("checkpoint_minutes") or 10))
+    except (TypeError, ValueError):
+        _interval = 10
+    try:
+        _workspace = max(0, int(CFG.get("checkpoint_workspace_minutes") or 360))
+    except (TypeError, ValueError):
+        _workspace = 360
     subprocess.run(
-        ["tmux", "new-session", "-d", "-s", "kcbackup", "python3", str(path)],
+        [
+            "tmux", "new-session", "-d", "-s", "kcbackup",
+            "python3", str(path), "watch", str(_interval),
+            "--workspace-minutes", str(_workspace),
+        ],
         check=False,
     )
     print("kcolab: checkpoint loop armed", flush=True)
@@ -1533,8 +1545,13 @@ def main():
     stop_event.set()
     if checkpoint_minutes > 0:
         try:
+            _ws = int(CFG.get("checkpoint_workspace_minutes") or 360)
             subprocess.run(
-                ["python3", "/root/.kcolab-checkpoint-loop.py", "--once"],
+                [
+                    "python3", "/root/.kcolab-checkpoint-loop.py",
+                    "watch", str(int(checkpoint_minutes)),
+                    "--workspace-minutes", str(_ws), "--once",
+                ],
                 timeout=600,
                 check=False,
             )
