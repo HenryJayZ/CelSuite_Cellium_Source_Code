@@ -21,7 +21,7 @@ DIST_DIR = PROJECT_DIR / "dist"
 APP_NAME = "Cellium"
 
 EXCLUDE_MODULES = [
-    "tkinter", "unittest", "pydoc", "doctest", "email", "xmlrpc",
+    "tkinter", "unittest", "pydoc", "doctest", "xmlrpc",
     "distutils", "setuptools", "pip", "pkg_resources", "curses", "idlelib",
     "turtledemo",
     "PySide6.QtNetwork", "PySide6.QtSql", "PySide6.QtQml", "PySide6.QtQuick",
