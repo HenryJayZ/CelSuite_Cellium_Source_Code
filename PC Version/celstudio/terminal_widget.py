@@ -64,8 +64,20 @@ BRIGHT_COLORS = {
 }
 
 #: A persistent error stays on screen; these keep it from spamming alerts.
-ATTENTION_KIND_COOLDOWN = 45.0
+ATTENTION_KIND_COOLDOWN = 90.0
+#: The TUI repaints the same error with changing status counters; normalize
+#: those away and suppress the exact same error signature for 30 minutes.
+ATTENTION_SIGNATURE_COOLDOWN = 1800.0
 ATTENTION_LINE_COOLDOWN = 300.0
+
+_ATTENTION_NOISE_RES = (
+    # "Context 432,091 tokens - 43% used", "Context 432,091 tokens 43% used"
+    re.compile(r"(?i)\bcontext\s*[:\-]?\s*[\d,.]+\s*(?:tokens?|tok)?\s*[-\u2013\u00b7|]?\s*\d{1,3}\s*%\s*used\b"),
+    re.compile(r"(?i)\b\d{1,3}\s*%\s*(?:used|cached)\b"),
+    re.compile(r"(?i)\b\d{1,3}(?:\.\d+)?\s*%\s*cached"),
+    re.compile(r"(?i)\bcached\s*\d{1,3}(?:\.\d+)?\s*%"),
+    re.compile(r"[\u2800-\u28ff]"),  # braille spinner glyphs
+)
 
 _RATE_STRONG_RE = re.compile(
     r"(?i)(?:"
@@ -101,7 +113,8 @@ _API_ERROR_RE = re.compile(
     r"service[\s_-]?unavailable|bad[\s_-]?gateway|"
     r"connection[\s_-]?(?:refused|reset|error|failed|closed)|"
     r"request[\s_-]?timed[\s_-]?out|timed[\s_-]?out|"
-    r"provider[\s_-]?error|no[\s_-]?provider[^\n]{0,30}(?:available|found)|"
+    r"provider[\s_-]?error\s*(?:[:\\(\\[]|\d{3})|"
+    r"no[\s_-]?provider[^\n]{0,30}(?:available|found)|"
     r"model[^\n]{0,30}not[\s_-]?found)"
 )
 
@@ -119,6 +132,22 @@ def _attention_kind(text: str) -> str:
     if _API_ERROR_RE.search(text):
         return "api-error"
     return ""
+
+
+def _clean_attention_text(text: str) -> str:
+    """Strip volatile TUI status counters from an alert message."""
+    out = " ".join(str(text or "").split())
+    for rx in _ATTENTION_NOISE_RES:
+        out = rx.sub(" ", out)
+    return " ".join(out.split())
+
+
+def _attention_signature(text: str) -> str:
+    """Stable key for the same underlying error regardless of redraw/glyphs/numbers."""
+    cleaned = _clean_attention_text(text).lower()
+    cleaned = re.sub(r"\d+", "#", cleaned)
+    cleaned = re.sub(r"[^a-z#:/\- ]+", " ", cleaned)
+    return " ".join(cleaned.split())[:180]
 
 
 def _hex_color(name: str, default: str) -> QColor:
@@ -212,6 +241,7 @@ class TerminalWidget(QWidget):
         self._reconnect_on_pause = False
         self._attention_at: dict[str, float] = {}
         self._attention_lines: dict[str, float] = {}
+        self._attention_signatures: dict[str, float] = {}
         self._line_cache: dict[int, QPixmap] = {}
         self._dirty_rows: set[int] = set(range(self.screen.lines))
         self._cache_sel_rows: set[int] = set()
@@ -475,17 +505,25 @@ class TerminalWidget(QWidget):
         return self._emit_attention(kind, line)
 
     def _emit_attention(self, kind: str, message: str) -> bool:
-        text = " ".join(str(message or "").split())[:220]
+        text = _clean_attention_text(message)[:220]
         if not text:
             return False
         now = time.monotonic()
-        line_key = f"{kind}:{text}"
-        if now - self._attention_lines.get(line_key, 0.0) < ATTENTION_LINE_COOLDOWN:
+        signature = _attention_signature(text)
+        if not signature:
+            return False
+        if now - self._attention_signatures.get(signature, 0.0) < ATTENTION_SIGNATURE_COOLDOWN:
             return False
         if now - self._attention_at.get(kind, 0.0) < ATTENTION_KIND_COOLDOWN:
             return False
         self._attention_at[kind] = now
-        self._attention_lines[line_key] = now
+        self._attention_signatures[signature] = now
+        # Keep the signature cache bounded.
+        if len(self._attention_signatures) > 400:
+            cutoff = now - ATTENTION_SIGNATURE_COOLDOWN
+            for key, stamp in list(self._attention_signatures.items()):
+                if stamp < cutoff:
+                    self._attention_signatures.pop(key, None)
         self.attention.emit(kind, text)
         return True
 
