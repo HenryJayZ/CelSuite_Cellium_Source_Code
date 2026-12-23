@@ -37,6 +37,8 @@ jobs:
         env:
           CELSTUDIO_PYTHON_BIN: python
           NUITKA_JOBS: '4'
+          PYTHONIOENCODING: utf-8
+          PYTHONUTF8: '1'
         run: |
           python -m nuitka --version
           python build_nuitka.py --run=onefile
