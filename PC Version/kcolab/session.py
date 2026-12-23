@@ -25,6 +25,7 @@ from . import (
     auth,
     bootstrap,
     browser_lane,
+    checkpoint,
     cloudflared,
     config,
     opencode_sync,
@@ -464,6 +465,9 @@ def start(
     cancel: threading.Event | None = None,
 ) -> LiveSession:
     paths.ensure_dirs()
+    _checkpoint_repo = config.resolve_checkpoint_repo(cfg)
+    if _checkpoint_repo:
+        checkpoint.REPO = _checkpoint_repo
     creds = auth.creds(cfg.active)
     username = cfg.profile().username or creds.username
     if not username:
@@ -522,6 +526,9 @@ def start(
             long_session=hours >= 2.0,
             checkpoint_minutes=cfg.checkpoint_minutes,
             tunnel=config.normalize_tunnel(cfg.tunnel),
+            tailscale_auth_key=tailscale.load_auth_key(),
+            kaggle_refresh_token=auth.refresh_token(cfg.active),
+            kaggle_username=username,
         )
         try:
             response = api.save_kernel(
@@ -603,8 +610,9 @@ def start(
         _apply_ssh(cfg, host, port, tunnel)
 
         on_log("Waiting for SSH to answer…")
-        if _wait_ssh(cfg.ssh_alias, timeout=120):
+        if _wait_ssh(cfg.ssh_alias, timeout=120, host=host, tunnel=tunnel):
             on_log("SSH is answering.")
+            _require_tailscale_online(host, tunnel)
         else:
             on_log("SSH is not answering yet; the tunnel may still be registering.")
 
@@ -613,8 +621,6 @@ def start(
         else:
             restored = False
             try:
-                from . import checkpoint
-
                 checkpoint.restore(cfg.ssh_alias, on_log)
                 restored = _box_has_state(cfg.ssh_alias)
             except Exception as error:  # noqa: BLE001 - the box is usable either way
@@ -643,6 +649,16 @@ def start(
         except Exception as error:  # noqa: BLE001 - the box is usable either way
             detail = error.pretty() if isinstance(error, KcolabError) else str(error)
             on_log(f"OpenCode config sync skipped: {detail}")
+
+    if tunnel != "sshx" and not sshcfg.reachable(cfg.ssh_alias, timeout=8):
+        _raise_if_tailscale_gone(
+            host, tunnel, "while CelStudio was syncing your config"
+        )
+        raise KcolabError(
+            "The box stopped answering while CelStudio was syncing your config.",
+            "Kaggle likely ended the session (idle, memory, or a session limit). "
+            "Press “↻ Restart box” in CelStudio to launch a fresh one.",
+        )
 
     live_session = LiveSession(
         host=host or "sshx.io",
@@ -673,18 +689,10 @@ def start(
 def _arm_persistence(alias: str) -> None:
     """Let the box mirror OpenCode data into /kaggle/working every 2 min."""
     try:
-        subprocess.run(
-            [
-                "ssh",
-                "-o",
-                "BatchMode=yes",
-                "-o",
-                "ConnectTimeout=10",
-                alias,
-                "mkdir -p /kaggle/working/.kcolab && "
-                "touch /kaggle/working/.kcolab/opencode-ready",
-            ],
-            capture_output=True,
+        sshcfg.run_ssh(
+            alias,
+            "mkdir -p /kaggle/working/.kcolab && "
+            "touch /kaggle/working/.kcolab/opencode-ready",
             timeout=30,
         )
     except (OSError, subprocess.SubprocessError):
@@ -733,19 +741,7 @@ def _parse_box_chat_counts(output: str) -> tuple[int, int]:
 def _box_chat_counts(alias: str) -> tuple[int, int]:
     """(root sessions, working-mirror sessions) currently on the box."""
     try:
-        proc = subprocess.run(
-            [
-                "ssh",
-                "-o",
-                "BatchMode=yes",
-                "-o",
-                "ConnectTimeout=10",
-                alias,
-                _BOX_CHAT_COUNT_SCRIPT,
-            ],
-            capture_output=True,
-            timeout=30,
-        )
+        proc = sshcfg.run_ssh(alias, _BOX_CHAT_COUNT_SCRIPT, timeout=30)
     except (OSError, subprocess.SubprocessError):
         return 0, 0
     output = (proc.stdout or b"").decode("utf-8", "replace")
@@ -767,19 +763,22 @@ def _ensure_oc(alias: str, on_log: Callable[[str], None]) -> None:
         "echo KCOLAB_OC_STARTED)"
     )
     try:
-        proc = subprocess.run(
+        proc = sshcfg.run_argv(
             [
                 "ssh",
                 "-o",
                 "BatchMode=yes",
                 "-o",
-                "ConnectTimeout=15",
+                "ConnectTimeout=12",
+                "-o",
+                "ServerAliveInterval=15",
+                "-o",
+                "ServerAliveCountMax=4",
                 alias,
                 "bash",
                 "-lc",
                 remote,
             ],
-            capture_output=True,
             timeout=60,
         )
     except (OSError, subprocess.SubprocessError):
@@ -799,6 +798,9 @@ def start_interactive(
 ) -> LiveSession:
     """Fast lane: start a CPU interactive session through the Kaggle editor."""
     paths.ensure_dirs()
+    _checkpoint_repo = config.resolve_checkpoint_repo(cfg)
+    if _checkpoint_repo:
+        checkpoint.REPO = _checkpoint_repo
     creds = auth.creds(cfg.active)
     username = cfg.profile().username or creds.username
     if not username:
@@ -808,15 +810,12 @@ def start_interactive(
     if not cfg.notebook_id:
         cfg.notebook_id = api.kernel_id(creds, slug)
 
-    # The cell's hold time is baked into the notebook source; trust it over
-    # the slider so the countdown matches when the tunnel really dies.
+    # The countdown uses the requested session length. Regenerate the notebook
+    # cell when hold_seconds changes instead of nesting shorter holds each launch.
     hours = float(hours or INTERACTIVE_HOURS)
     source = ""
     try:
         source = str(api.get_kernel(creds, slug).get("source") or "")
-        found = re.search(r'"hold_seconds"\s*:\s*(\d+)', source)
-        if found:
-            hours = min(hours, max(1.0, int(found.group(1)) / 3600.0))
     except (api.KaggleError, TypeError, ValueError):
         pass
 
@@ -834,12 +833,20 @@ def start_interactive(
     key_marker = key_parts[1] if len(key_parts) > 1 else public_key.strip()
     hold = int(max(300, min(hours * 3600 - 120, 43000)))
     wanted_tunnel = config.normalize_tunnel(cfg.tunnel)
+    ts_key_saved = tailscale.has_auth_key()
+    ts_key_in_source = bool(re.search(r'"tailscale_auth_key"\s*:\s*"[^"]+"', source))
+    checkpoint_interval = checkpoint.effective_interval(cfg.checkpoint_minutes)
+    source_saved = False
     if (
         "KCOLAB_READY" not in source
         or not key_marker
         or key_marker not in source
         or f'"bootstrap_version": {bootstrap.BOOTSTRAP_VERSION}' not in source
         or f'"tunnel": "{wanted_tunnel}"' not in source
+        or f'"browser_tools": {str(bool(cfg.browser_tools)).lower()}' not in source
+        or f'"checkpoint_minutes": {checkpoint_interval}' not in source
+        or f'"hold_seconds": {hold}' not in source
+        or (wanted_tunnel == "tailscale" and ts_key_saved and not ts_key_in_source)
     ):
         on_stage("save")
         on_log(f"Saving the box cell to {slug} …")
@@ -858,6 +865,9 @@ def start_interactive(
             long_session=hours >= 2.0,
             checkpoint_minutes=cfg.checkpoint_minutes,
             tunnel=wanted_tunnel,
+            tailscale_auth_key=tailscale.load_auth_key(),
+            kaggle_refresh_token=auth.refresh_token(cfg.active),
+            kaggle_username=username,
         )
         try:
             api.save_kernel(
@@ -874,6 +884,7 @@ def start_interactive(
                 "Could not save the box cell to the notebook.",
                 str(error)[:200],
             ) from error
+        source_saved = True
 
     on_stage("boot")
     on_log("Fast lane: driving the Kaggle editor for a CPU interactive box…")
@@ -884,6 +895,7 @@ def start_interactive(
             kernel_id=cfg.notebook_id,
             on_log=on_log,
             cancel=cancel,
+            reload_from_server=source_saved,
         )
     except KcolabError as error:
         detail = error.pretty() if hasattr(error, "pretty") else str(error)
@@ -920,7 +932,9 @@ def start_interactive(
     _prepare_tunnel(lane_tunnel, on_log, cancel)
     _apply_ssh(cfg, lane.host, lane.port, lane_tunnel)
     on_log(f"Tunnel: {lane_tunnel} · waiting for SSH to answer…")
-    if not _wait_ssh(cfg.ssh_alias, timeout=180):
+    if not _wait_ssh(
+        cfg.ssh_alias, timeout=180, host=lane.host, tunnel=lane_tunnel
+    ):
         raise KcolabError(
             "The editor printed a tunnel but SSH never answered.",
             f"The {lane_tunnel} tunnel did not answer from this PC. Press “↻ Restart box” "
@@ -928,6 +942,7 @@ def start_interactive(
             "Settings and retry.",
         )
     on_log("SSH is answering.")
+    _require_tailscale_online(lane.host, lane_tunnel)
 
     if lane.adopted:
         _arm_persistence(cfg.ssh_alias)
@@ -940,11 +955,12 @@ def start_interactive(
             restored = mirror_chats > 0
             if not restored:
                 try:
-                    from . import checkpoint
-
                     checkpoint.restore(cfg.ssh_alias, on_log)
                     restored = _box_has_state(cfg.ssh_alias)
                 except Exception as error:  # noqa: BLE001 - the box is usable either way
+                    _raise_if_tailscale_gone(
+                        lane.host, lane_tunnel, "during the checkpoint restore"
+                    )
                     detail = error.pretty() if isinstance(error, KcolabError) else str(error)
                     on_log(f"GitHub checkpoint restore skipped: {detail}")
             if not restored:
@@ -952,6 +968,9 @@ def start_interactive(
                     persistence.restore_previous(creds, slug, before, cfg.ssh_alias, on_log)
                     restored = _box_has_state(cfg.ssh_alias)
                 except Exception as error:  # noqa: BLE001
+                    _raise_if_tailscale_gone(
+                        lane.host, lane_tunnel, "during the previous-session restore"
+                    )
                     detail = error.pretty() if isinstance(error, KcolabError) else str(error)
                     on_log(f"Previous session restore skipped: {detail}")
             if restored:
@@ -969,17 +988,21 @@ def start_interactive(
         else:
             restored = False
             try:
-                from . import checkpoint
-
                 checkpoint.restore(cfg.ssh_alias, on_log)
                 restored = _box_has_state(cfg.ssh_alias)
             except Exception as error:  # noqa: BLE001 - the box is usable either way
+                _raise_if_tailscale_gone(
+                    lane.host, lane_tunnel, "during the checkpoint restore"
+                )
                 detail = error.pretty() if isinstance(error, KcolabError) else str(error)
                 on_log(f"GitHub checkpoint restore skipped: {detail}")
             if not restored:
                 try:
                     persistence.restore_previous(creds, slug, before, cfg.ssh_alias, on_log)
                 except Exception as error:  # noqa: BLE001
+                    _raise_if_tailscale_gone(
+                        lane.host, lane_tunnel, "during the previous-session restore"
+                    )
                     detail = error.pretty() if isinstance(error, KcolabError) else str(error)
                     on_log(f"Previous session restore skipped: {detail}")
         try:
@@ -1001,10 +1024,17 @@ def start_interactive(
         on_log(f"OpenCode config sync skipped: {detail}")
 
     _ensure_oc(cfg.ssh_alias, on_log)
+    if not sshcfg.reachable(cfg.ssh_alias, timeout=8):
+        _raise_if_tailscale_gone(
+            lane.host, lane_tunnel, "while CelStudio was syncing your config"
+        )
+        raise KcolabError(
+            "The box stopped answering while CelStudio was syncing your config.",
+            "Kaggle likely ended the session (idle, memory, or a session limit). "
+            "Press “↻ Restart box” in CelStudio to launch a fresh one.",
+        )
     if int(getattr(cfg, "checkpoint_minutes", 0) or 0) > 0:
         try:
-            from . import checkpoint
-
             checkpoint.install_watch(
                 cfg.ssh_alias,
                 int(cfg.checkpoint_minutes),
@@ -1262,14 +1292,38 @@ def _apply_ssh(cfg: config.Config, host: str, port: int, tunnel: str) -> None:
     sshcfg.write_block(cfg.ssh_alias, host, local)
 
 
-def _wait_ssh(alias: str, timeout: float = 120) -> bool:
+def _wait_ssh(
+    alias: str, timeout: float = 120, *, host: str = "", tunnel: str = ""
+) -> bool:
     """Quick tunnels register a few seconds after they announce a hostname."""
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
+        if tunnel == "tailscale" and host and not tailscale.peer_online(host):
+            # The tailnet already knows the node is offline; do not spend a
+            # full SSH connect (and a ProxyCommand child) on it every 3 s.
+            time.sleep(2)
+            continue
         if sshcfg.reachable(alias, timeout=6):
             return True
         time.sleep(3)
     return False
+
+
+def _raise_if_tailscale_gone(host: str, tunnel: str, context: str) -> None:
+    """Fail fast when a Tailscale box drops off the tailnet."""
+    if tunnel != "tailscale" or not host:
+        return
+    reason = tailscale.peer_detail(host)
+    if reason:
+        raise KcolabError(
+            f"The Tailscale tunnel died {context}.",
+            f"{reason}. Kaggle probably stopped the box (idle, memory, or a "
+            "session limit). Press “↻ Restart box” in CelStudio to launch a fresh one.",
+        )
+
+
+def _require_tailscale_online(host: str, tunnel: str) -> None:
+    _raise_if_tailscale_gone(host, tunnel, "right after the box printed its address")
 
 
 def _sync_quiet(alias: str) -> None:
@@ -1433,19 +1487,7 @@ def request_flush(cfg: config.Config) -> str:
     """Ask the running box to snapshot OpenCode data and exit cleanly."""
     alias = cfg.ssh_alias
     try:
-        proc = subprocess.run(
-            [
-                "ssh",
-                "-o",
-                "BatchMode=yes",
-                "-o",
-                "ConnectTimeout=10",
-                alias,
-                "touch /kaggle/working/.kcolab-stop",
-            ],
-            capture_output=True,
-            timeout=25,
-        )
+        proc = sshcfg.run_ssh(alias, "touch /kaggle/working/.kcolab-stop", timeout=25)
     except (OSError, subprocess.SubprocessError) as error:
         return f"flush skipped: {error}"
     if proc.returncode != 0:

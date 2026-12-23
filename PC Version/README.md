@@ -6,7 +6,7 @@
 
 **Offline Local LLM Studio, Desktop Voice Companion & Multi-Model Orchestrator with 1,520 Procedural Dot-Matrix Expressions.**
 
-[![Release](https://img.shields.io/github/v/release/HenryCarm/CelSuite_Cellium?style=for-the-badge&color=9333ea)](https://github.com/HenryCarm/CelSuite_Cellium/releases/latest)
+[![Release](https://img.shields.io/github/v/release/HenryJayZ/CelSuite_Cellium?style=for-the-badge&color=9333ea)](https://github.com/HenryJayZ/CelSuite_Cellium/releases/latest)
 [![Platform](https://img.shields.io/badge/Platform-Android%20%7C%20Windows%20%7C%20Linux-blue?style=for-the-badge)](#-downloads--releases)
 [![GUI](https://img.shields.io/badge/GUI-PySide6%20LGPL-success?style=for-the-badge)](https://www.qt.io/qt-for-python)
 [![Android](https://img.shields.io/badge/Android-Kotlin%20Native-orange?style=for-the-badge)](https://developer.android.com/kotlin)
@@ -32,7 +32,7 @@
 
 All desktop packages and mobile clients are built automatically in the cloud via GitHub Actions.
 
-👉 **[Download the Latest Release (v2612.19.4)](https://github.com/HenryJayZ/CelSuite_Cellium_Source_Code/releases/latest)**
+👉 **[Download the Latest Release](https://github.com/HenryJayZ/CelSuite_Cellium/releases/latest)**
 
 | Platform | Edition | Format | Compression | Description |
 | :--- | :--- | :--- | :--- | :--- |
@@ -40,6 +40,7 @@ All desktop packages and mobile clients are built automatically in the cloud via
 | 🪟 **Windows** | Standalone Folder | `.7z` | Ultra LZMA2 | Maximum compression archive for Windows 10/11 |
 | 🪟 **Windows** | Standalone Folder | `.zip` | Standard Deflate | Instant extraction folder with native MSVC runtime |
 | 🪟 **Windows** | Portable Single-File | `.exe` | Portable Onefile | Zero-install standalone executable |
+| 🐧 **Linux PC** | Portable AppImage | `.AppImage` | Single File | Native PySide6 desktop build with bundled Qt, Python & avatar archive (`chmod +x` and launch) |
 | 🐧 **Linux** | Standalone Folder | `.7z` | Ultra LZMA2 | Linux distribution with all bundled Qt and ONNX shared libraries |
 | 🐧 **Linux** | Standalone Folder | `.zip` | Standard Deflate | Standard portable distribution folder |
 | 🐧 **Linux** | Portable Single-File | `.bin` | Portable Onefile | `chmod +x` and launch directly |
@@ -84,13 +85,13 @@ User Voice / Text Input                       Cellium Core Engine
 ## 🛠️ Quick Setup
 
 ### 📱 Android Setup:
-1. Download `Cel.Cellium-v2612.19.4-arm64-v8a-release.apk` from the Releases page.
+1. Download `Cel.Cellium-v2612.22.1-arm64-v8a-release.apk` from the Releases page.
 2. Install the APK on your device (grant microphone and overlay permissions).
 3. Enter your API key in **Model Hub** or message `/key <gemini_api_key>` in chat.
 
 ### 💻 PC Setup (Windows / Linux):
-1. Download and extract `CelSuite_Cellium-Windows-Standalone.7z` or `CelSuite_Cellium-Linux-Standalone.7z`.
-2. Launch `Cellium.exe` (Windows) or `./Cellium` (Linux).
+1. Download `CelSuite.Cellium-v2612.22.1-Linux-x86_64.AppImage` from the Releases page (or the standalone archive when available).
+2. Make it executable and launch: `chmod +x CelSuite.Cellium-v2612.22.1-Linux-x86_64.AppImage && ./CelSuite.Cellium-v2612.22.1-Linux-x86_64.AppImage`.
 3. Chat, customize your avatar, or switch to Live Call mode.
 
 ---

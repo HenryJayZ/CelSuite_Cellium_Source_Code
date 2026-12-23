@@ -1031,6 +1031,18 @@ fun SettingsScreen(
                                     valueRange = 4f..200f,
                                 )
 
+                                SettingSwitchRow("Smart Auto-Compact at 90% Context", prefs.autoCompactEnabled) {
+                                    scope.launch {
+                                        viewModel.prefsStore.updateAutoCompact(it)
+                                        viewModel.notifyPrefsChangedForSync()
+                                    }
+                                }
+                                Text(
+                                    "Off: the chat suggests Compact now at 90% usage. On: it compacts automatically and keeps the last 7 messages verbatim.",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = CelTextSecondary,
+                                )
+
                                 HorizontalDivider(color = visuals.subtleBorder, modifier = Modifier.padding(vertical = 8.dp))
                                 Text("Offline .gguf llama.cpp Knobs (No Caps)", style = MaterialTheme.typography.titleSmall, color = visuals.primary)
                                 Spacer(Modifier.height(6.dp))

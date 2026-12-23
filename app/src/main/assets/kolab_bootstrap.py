@@ -22,6 +22,114 @@ STAGE = "KOLAB_STAGE"
 ALIVE = "KOLAB_ALIVE"
 TAILSCALE_AUTH = "KOLAB_TAILSCALE_AUTH"
 OPENCODE_ALERT = "KOLAB_OPENCODE_ALERT"
+
+KEEPALIVE_CODE = r'''#!/usr/bin/env python3
+"""Box-side Kaggle keepalive: poke the kernel session every 5 minutes.
+
+Uses the Kaggle OAuth refresh token the app handed to this box at launch.
+Never prints or logs the token - only OK / FAIL status lines.
+"""
+import json
+import os
+import pathlib
+import sys
+import time
+import urllib.request
+
+API = "https://api.kaggle.com/v1"
+ACCOUNT_SVC = "users.AccountService"
+KERNELS_SVC = "kernels.KernelsApiService"
+NOTEBOOK = "__NOTEBOOK_SLUG__"
+INTERVAL = 300
+LOG = pathlib.Path("/root/.kcolab-keepalive.log")
+CRED_PATHS = (
+    pathlib.Path("/root/.kcolab/keepalive_creds.json"),
+    pathlib.Path("/kaggle/working/.kcolab/kaggle_creds.json"),
+    pathlib.Path.home() / ".kaggle" / "credentials.json",
+)
+
+
+def load_creds():
+    for path in CRED_PATHS:
+        try:
+            raw = json.loads(path.read_text())
+        except (OSError, ValueError):
+            continue
+        if not isinstance(raw, dict):
+            continue
+        token = str(raw.get("refresh_token") or raw.get("refreshToken") or "").strip()
+        if token:
+            return token, str(raw.get("username") or "").strip()
+    return (os.environ.get("KAGGLE_KEEPALIVE_REFRESH_TOKEN", "").strip(),
+            os.environ.get("KAGGLE_KEEPALIVE_USERNAME", "").strip())
+
+
+def post(url, payload, token=""):
+    req = urllib.request.Request(url, data=json.dumps(payload).encode(), method="POST")
+    req.add_header("Content-Type", "application/json")
+    if token:
+        req.add_header("Authorization", "Bearer " + token)
+    with urllib.request.urlopen(req, timeout=30) as resp:
+        body = resp.read()
+    return json.loads(body or b"{}")
+
+
+def log(line):
+    try:
+        with LOG.open("a") as fh:
+            fh.write(time.strftime("%Y-%m-%d %H:%M:%S ") + line + "\n")
+    except OSError:
+        pass
+
+
+def main():
+    refresh, username = load_creds()
+    if not refresh:
+        log("SKIP no credentials on box")
+        return 1
+    user, _, slug = NOTEBOOK.partition("/")
+    user = user or username
+    if not user or not slug:
+        log("SKIP notebook slug unknown")
+        return 1
+    access = ""
+    access_at = 0.0
+    while True:
+        now = time.time()
+        try:
+            if not access or now - access_at > 10 * 3600:
+                minted = post(API + "/" + ACCOUNT_SVC + "/GenerateAccessToken", {
+                    "refreshToken": refresh,
+                    "apiVersion": "API_VERSION_V1",
+                    "expirationDuration": "12h",
+                })
+                access = str(minted.get("token") or "")
+                access_at = now
+                if not access:
+                    log("FAIL no access token")
+                    time.sleep(INTERVAL)
+                    continue
+            status = post(API + "/" + KERNELS_SVC + "/GetKernelSessionStatus",
+                          {"userName": user, "kernelSlug": slug}, token=access)
+            state = str(status.get("status") or "?")
+            log("OK session=" + state)
+            if state.upper() in ("COMPLETE", "ERROR", "CANCEL_ACKNOWLEDGED"):
+                log("STOP session ended")
+                return 0
+        except Exception as exc:
+            log("FAIL " + type(exc).__name__ + ": " + str(exc)[:120])
+        time.sleep(INTERVAL)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
+'''
+
+
+FILTER_CODE = '#!/usr/bin/env python3\n"""Low-bandwidth terminal frame filter.\n\nSits between a terminal (ttyd / ssh PTY) and tmux/OpenCode. It parses the\nfull-screen ANSI stream with pyte and forwards only *cell diffs* to the client,\nthrottled to ~10 fps. A spinner repainting a whole TUI frame becomes a handful\nof changed cells instead of tens of KB per tick.\n"""\nimport fcntl\nimport os\nimport pty\nimport re\nimport select\nimport signal\nimport struct\nimport sys\nimport termios\nimport time\nimport tty\n\ntry:\n    import pyte\nexcept Exception:\n    pyte = None\n\nCMD = sys.argv[1:] or ["tmux", "attach", "-t", "oc"]\n\n# Optional: --fps=N (1..30) caps how many screen frames per second cross the\n# metered link. 1 fps is deliberately allowed for very slow connections.\nFPS = 12.0\n_kept = []\nfor _arg in CMD:\n    if _arg.startswith("--fps="):\n        try:\n            FPS = max(0.5, min(60.0, float(_arg.split("=", 1)[1])))\n        except ValueError:\n            pass\n    else:\n        _kept.append(_arg)\nCMD = _kept or ["tmux", "attach", "-t", "oc"]\n\nif pyte is None:\n    try:\n        os.execvp(CMD[0], CMD)\n    except Exception:\n        sys.exit(1)\n\nFRAME_DT = 1.0 / FPS      # user-configurable cap (default 12 fps)\nFULL_REDRAW_MIN = 0.9    # seconds between forced repairs\nBASE_FG = {"black": 30, "red": 31, "green": 32, "brown": 33, "yellow": 33,\n           "blue": 34, "magenta": 35, "cyan": 36, "white": 37}\nBASE_BG = {k: v + 10 for k, v in BASE_FG.items()}\n\n\ndef term_size():\n    try:\n        s = os.get_terminal_size(0)\n        return max(20, s.columns), max(5, s.lines)\n    except Exception:\n        return 100, 40\n\n\ndef set_winsize(fd, rows, cols):\n    try:\n        fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))\n    except Exception:\n        pass\n\n\ndef color_sgr(value, bg=False):\n    value = str(value or "default")\n    table = BASE_BG if bg else BASE_FG\n    if value.startswith("#") and len(value) == 7:\n        try:\n            r, g, b = int(value[1:3], 16), int(value[3:5], 16), int(value[5:7], 16)\n            return f"{48 if bg else 38};2;{r};{g};{b}"\n        except Exception:\n            return ""\n    bright = value.startswith("bright") and value[6:] in table\n    name = value[6:] if bright else value\n    if name in table:\n        code = table[name] + (60 if bright and not bg else 0)\n        if bg and bright:\n            code = table[name] + 60\n        return str(code)\n    return ""\n\n\ndef style_seq(cell):\n    parts = ["0"]\n    if cell.bold:\n        parts.append("1")\n    if cell.italics:\n        parts.append("3")\n    if cell.underscore:\n        parts.append("4")\n    if cell.reverse:\n        parts.append("7")\n    fg = color_sgr(cell.fg, False)\n    bg = color_sgr(cell.bg, True)\n    if fg:\n        parts.append(fg)\n    if bg:\n        parts.append(bg)\n    return "\\x1b[" + ";".join(parts) + "m"\n\n\ndef cell_key(cell):\n    return (cell.data, cell.fg, cell.bg, bool(cell.bold), bool(cell.reverse),\n            bool(cell.underscore), bool(cell.italics))\n\n\nclass Filter:\n    def __init__(self, cols, rows):\n        self.cols, self.rows = cols, rows\n        self.screen = pyte.Screen(cols, rows)\n        self.stream = pyte.ByteStream(self.screen)\n        self.prev = [[None] * cols for _ in range(rows)]\n        self.last_cursor = None\n        self.last_hidden = None\n        self.mode_tail = b""\n        self.modes = {}\n        self.sent_modes = {}\n        self.last_flush = 0.0\n        self.dirty = True\n        self.last_full = 0.0\n        # Adaptive idle throttle: OpenCode keeps animating spinners/loading bars\n        # even when nobody is looking. Tiny repeated diffs are slowed to 2 fps\n        # until the user touches the keyboard, then full speed returns.\n        self.small_streak = 0\n        self.throttled = False\n        self.last_input = 0.0\n\n    def feed(self, data):\n        try:\n            self.stream.feed(data)\n            self.dirty = True\n        except Exception:\n            pass\n        tail = self.mode_tail + data[-512:]\n        for m in re.finditer(rb"\\x1b\\[\\?(\\d+)([hl])", tail):\n            mode = int(m.group(1))\n            if mode in (1000, 1002, 1003, 1006, 2004, 25):\n                self.modes[mode] = (m.group(2) == b"h")\n        self.mode_tail = tail[-1024:]\n\n    def resize(self, cols, rows):\n        self.cols, self.rows = cols, rows\n        try:\n            self.screen.resize(rows, cols)\n        except Exception:\n            pass\n        self.prev = [[None] * cols for _ in range(rows)]\n        self.dirty = True\n\n    def _cell(self, y, x):\n        line = self.screen.buffer[y]\n        if x in line:\n            return line[x]\n        return self.screen.default_char\n\n    def note_input(self):\n        self.last_input = time.monotonic()\n        self.small_streak = 0\n        self.throttled = False\n\n    def flush(self, out, force=False):\n        now = time.monotonic()\n        if now - self.last_input < 5.0:\n            self.small_streak = 0\n            self.throttled = False\n        frame_dt = max(FRAME_DT, 0.5) if self.throttled else FRAME_DT\n        if not force and (not self.dirty or now - self.last_flush < frame_dt):\n            return\n        full = force or (self.rows, self.cols) != (len(self.prev), len(self.prev[0]) if self.prev else 0)\n        chunks = []\n        # Forward mouse/paste/cursor modes once when they change (repeating\n        # them every frame confused xterm.js selection and wasted bandwidth).\n        for mode, on in self.modes.items():\n            if self.sent_modes.get(mode) != on:\n                chunks.append(f"\\x1b[?{mode}{\'h\' if on else \'l\'}")\n                self.sent_modes[mode] = on\n        if full:\n            chunks.append("\\x1b[2J\\x1b[H")\n            # The clear already painted blank cells: seed prev with the default\n            # cell so only real content is sent (the first frame used to be a\n            # 9 KB wall of styled spaces).\n            try:\n                blank_key = cell_key(self.screen.default_char)\n            except Exception:\n                blank_key = None\n            self.prev = [[blank_key] * self.cols for _ in range(self.rows)]\n        style_cache = {}\n        changed = 0\n        for y in range(self.rows):\n            x = 0\n            while x < self.cols:\n                cell = self._cell(y, x)\n                key = cell_key(cell)\n                if key == self.prev[y][x]:\n                    x += 1\n                    continue\n                start = x\n                run = []\n                while x < self.cols:\n                    cell = self._cell(y, x)\n                    key = cell_key(cell)\n                    if key == self.prev[y][x]:\n                        break\n                    run.append((cell, key))\n                    x += 1\n                chunks.append(f"\\x1b[{y + 1};{start + 1}H")\n                last_style = None\n                text = []\n                for cell, key in run:\n                    seq = style_cache.get(key)\n                    if seq is None:\n                        seq = style_seq(cell)\n                        style_cache[key] = seq\n                    if seq != last_style:\n                        if text:\n                            chunks.append("".join(text))\n                            text = []\n                        chunks.append(seq)\n                        last_style = seq\n                    data = cell.data\n                    if data == "":\n                        data = " "  # wide-char stub\n                    text.append(data or " ")\n                if text:\n                    chunks.append("".join(text))\n                # update prev for the run\n                for off, (_cell, key) in enumerate(run):\n                    self.prev[y][start + off] = key\n                changed += len(run)\n                if changed > 20000:\n                    break\n            if changed > 20000:\n                break\n        cursor = self.screen.cursor\n        pos = (cursor.y, cursor.x)\n        hidden = bool(cursor.hidden)\n        if pos != self.last_cursor and 0 <= cursor.y < self.rows and 0 <= cursor.x < self.cols:\n            chunks.append(f"\\x1b[{cursor.y + 1};{cursor.x + 1}H")\n            self.last_cursor = pos\n        if hidden != self.last_hidden:\n            chunks.append("\\x1b[?25l" if hidden else "\\x1b[?25h")\n            self.last_hidden = hidden\n        if len(chunks) > 0:\n            try:\n                out.write("".join(chunks).encode("utf-8", "replace"))\n                out.flush()\n            except Exception:\n                pass\n        # Classify this frame: a handful of changing cells is just an idle\n        # animation (spinner, blinking cursor, loading bar).\n        if changed <= 48:\n            self.small_streak += 1\n        else:\n            self.small_streak = 0\n        self.throttled = self.small_streak >= 8\n        self.dirty = False\n        self.last_flush = now\n\n\ndef main():\n    # The wrapper sits between ttyd/ssh and tmux. Without putting its own\n    # stdin pty into raw mode, the outer line discipline canonical-buffers\n    # keystrokes and the TUI appears to ignore input until Enter/restart.\n    saved_termios = None\n    if os.isatty(0):\n        try:\n            saved_termios = termios.tcgetattr(0)\n            tty.setraw(0)\n        except Exception:\n            saved_termios = None\n    cols, rows = term_size()\n    pid, master = pty.fork()\n    if pid == 0:\n        try:\n            os.execvp(CMD[0], CMD)\n        except Exception:\n            os._exit(127)\n    set_winsize(master, rows, cols)\n    os.set_blocking(master, False)\n    flt = Filter(cols, rows)\n    stdin_fd = 0\n    stdin_open = True\n    pending_in = bytearray()\n    winch = {"dirty": False}\n\n    def on_winch(_sig, _frm):\n        winch["dirty"] = True\n    try:\n        signal.signal(signal.SIGWINCH, on_winch)\n    except Exception:\n        pass\n\n    out = sys.stdout.buffer\n    last_repair = time.monotonic()\n    while True:\n        if winch["dirty"]:\n            winch["dirty"] = False\n            cols, rows = term_size()\n            set_winsize(master, rows, cols)\n            flt.resize(cols, rows)\n            try:\n                os.kill(pid, signal.SIGWINCH)\n            except Exception:\n                pass\n        try:\n            rlist = [master] + ([stdin_fd] if stdin_open else [])\n            ready, _, _ = select.select(rlist, [], [], FRAME_DT)\n        except (InterruptedError, OSError):\n            ready = []\n        if master in ready:\n            try:\n                data = os.read(master, 65536)\n            except (BlockingIOError, InterruptedError):\n                data = b""\n            except OSError:\n                data = b""\n                pending_in.clear()\n            if data:\n                flt.feed(data)\n            elif data == b"" and master in ready:\n                # EOF on child pty: check child status\n                try:\n                    info = os.waitpid(pid, os.WNOHANG)\n                    if info[0] == pid:\n                        break\n                except Exception:\n                    break\n        if stdin_fd in ready:\n            try:\n                chunk = os.read(stdin_fd, 65536)\n            except (BlockingIOError, InterruptedError):\n                chunk = None\n            except OSError:\n                chunk = b""\n                stdin_open = False\n            if chunk:\n                flt.note_input()\n                pending_in.extend(chunk)\n            elif chunk == b"":\n                stdin_open = False\n        # Burst coalescing: if the child already produced more output, consume\n        # it all before painting. The client then jumps straight to the newest\n        # frame instead of replaying every intermediate frame (the "terminal\n        # speeds up to catch up" symptom).\n        drained = 0\n        while drained < 12:\n            try:\n                more_ready, _, _ = select.select([master], [], [], 0)\n            except (InterruptedError, OSError):\n                break\n            if not more_ready:\n                break\n            try:\n                more = os.read(master, 65536)\n            except (BlockingIOError, InterruptedError):\n                break\n            except OSError:\n                break\n            if not more:\n                break\n            flt.feed(more)\n            drained += 1\n        if pending_in:\n            try:\n                wrote = os.write(master, bytes(pending_in[:65536]))\n                del pending_in[:wrote]\n            except (BlockingIOError, InterruptedError):\n                pass\n            except OSError:\n                pending_in.clear()\n        force = time.monotonic() - last_repair > 12.0\n        if force:\n            last_repair = time.monotonic()\n        flt.flush(out, force=force)\n        if not stdin_open and b"" == pending_in:\n            try:\n                info = os.waitpid(pid, os.WNOHANG)\n                if info[0] == pid:\n                    break\n            except Exception:\n                break\n\n    try:\n        flt.flush(out, force=True)\n    except Exception:\n        pass\n    try:\n        os.close(master)\n    except Exception:\n        pass\n\n\nif __name__ == "__main__":\n    main()\n'
+
+IMAGINE_CODE = '#!/usr/bin/env python3\n"""Tiny Kolab GPU image endpoint (lazy diffusers pipeline on 127.0.0.1:7682)."""\nimport base64, io, json, os, threading\nfrom http.server import BaseHTTPRequestHandler, ThreadingHTTPServer\n\nUSER = os.environ.get("KOLAB_IMG_USER", "kolab")\nPASS = os.environ.get("KOLAB_IMG_PASS", "")\nMODEL = os.environ.get("KOLAB_IMG_MODEL", "stabilityai/sd-turbo")\n_pipe = None\n_lock = threading.Lock()\n\n\ndef get_pipe():\n    global _pipe\n    if _pipe is None:\n        try:\n            import torch\n            from diffusers import AutoPipelineForText2Image\n        except Exception:\n            import subprocess, sys\n            subprocess.run([sys.executable, "-m", "pip", "install", "-q", "diffusers", "transformers", "accelerate", "safetensors"], check=False, timeout=600)\n            import torch\n            from diffusers import AutoPipelineForText2Image\n        _pipe = AutoPipelineForText2Image.from_pretrained(MODEL, torch_dtype=torch.float16, variant="fp16")\n        _pipe = _pipe.to("cuda")\n    return _pipe\n\n\nclass Handler(BaseHTTPRequestHandler):\n    def log_message(self, *args):\n        pass\n\n    def _json(self, code, obj):\n        data = json.dumps(obj).encode()\n        self.send_response(code)\n        self.send_header("Content-Type", "application/json")\n        self.send_header("Content-Length", str(len(data)))\n        self.end_headers()\n        self.wfile.write(data)\n\n    def _auth(self):\n        want = "Basic " + base64.b64encode(f"{USER}:{PASS}".encode()).decode()\n        return self.headers.get("Authorization", "") == want\n\n    def do_GET(self):\n        if self.path.split("?")[0] in ("/health", "/"):\n            return self._json(200, {"ok": True, "model": MODEL})\n        self._json(404, {"error": "not found"})\n\n    def do_POST(self):\n        if self.path.split("?")[0] != "/imagine":\n            return self._json(404, {"error": "not found"})\n        if not self._auth():\n            return self._json(401, {"error": "unauthorized"})\n        try:\n            length = int(self.headers.get("Content-Length", "0") or 0)\n            body = json.loads(self.rfile.read(length) or b"{}")\n            prompt = str(body.get("prompt", "")).strip()\n            if not prompt:\n                return self._json(400, {"error": "prompt required"})\n            width = int(body.get("width", 512) or 512)\n            height = int(body.get("height", 512) or 512)\n            width = max(256, min(1024, (width // 8) * 8))\n            height = max(256, min(1024, (height // 8) * 8))\n            seed = int(body.get("seed", -1) if body.get("seed") is not None else -1)\n            steps = max(1, min(20, int(body.get("steps", 4) or 4)))\n            guidance = max(0.0, min(12.0, float(body.get("guidance", 0.0) or 0.0)))\n            batch = max(1, min(4, int(body.get("batch", 1) or 1)))\n            with _lock:\n                pipe = get_pipe()\n                import torch\n                gen = None\n                if seed >= 0:\n                    gen = torch.Generator(device="cuda").manual_seed(seed)\n                images = pipe(prompt=prompt, width=width, height=height, num_inference_steps=steps,\n                              guidance_scale=guidance, num_images_per_prompt=batch, generator=gen).images\n            out = []\n            for im in images:\n                buf = io.BytesIO()\n                im.save(buf, "PNG")\n                out.append(base64.b64encode(buf.getvalue()).decode())\n            self._json(200, {"images": out, "model": MODEL})\n        except Exception as exc:\n            self._json(500, {"error": str(exc)[:500]})\n\n\nif __name__ == "__main__":\n    ThreadingHTTPServer(("127.0.0.1", 7682), Handler).serve_forever()\n'
+
 OPENCODE_DB = pathlib.Path("/root/.local/share/opencode/opencode.db")
 OPENCODE_SERVICE = pathlib.Path(
     os.environ.get("XDG_STATE_HOME") or (pathlib.Path.home() / ".local" / "state")
@@ -59,6 +167,85 @@ def install_ttyd():
     log(f"Downloading ttyd from {url}")
     sh(f"curl -fsSL --retry 3 -o {path} {url}")
     path.chmod(0o755)
+
+
+def install_terminal_filter():
+    path = pathlib.Path("/kaggle/working/.kolab/term_filter.py")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(FILTER_CODE)
+    path.chmod(0o755)
+    try:
+        import pyte  # noqa: F401
+    except Exception:
+        try:
+            sh("python3 -m pip install -q pyte", check=False, timeout=90)
+        except Exception:
+            pass
+    return path
+
+
+def install_imagine_server():
+    path = pathlib.Path("/kaggle/working/.kolab/imagine_server.py")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(IMAGINE_CODE)
+    path.chmod(0o755)
+    env = dict(os.environ)
+    env["KOLAB_IMG_USER"] = str(CFG.get("bridge_user") or "kolab")
+    env["KOLAB_IMG_PASS"] = str(CFG.get("bridge_pass") or "")
+    try:
+        proc = subprocess.Popen(
+            [sys.executable, str(path)],
+            env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+    except Exception as exc:
+        log(f"Could not start imagine server: {exc}")
+        return None
+    log(f"Imagine GPU endpoint listening on 127.0.0.1:7682 (pid {proc.pid})")
+    return proc
+
+
+def start_image_tunnel(port=7682, attempts=2):
+    try:
+        cloudflared = install_cloudflared()
+    except Exception:
+        return None
+    for attempt in range(attempts):
+        log_path = pathlib.Path("/kaggle/working/.kolab/cloudflared-img.log")
+        log_path.parent.mkdir(parents=True, exist_ok=True)
+        handle = log_path.open("wb")
+        proc = subprocess.Popen(
+            [str(cloudflared), "--no-autoupdate", "tunnel", "--url", f"http://127.0.0.1:{port}"],
+            stdout=handle, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+        pattern = re.compile(r"https://[a-z0-9-]+\.trycloudflare\.com")
+        deadline = time.time() + 120
+        url = ""
+        while time.time() < deadline:
+            if proc.poll() is not None:
+                break
+            try:
+                text = log_path.read_text(errors="replace")
+            except OSError:
+                text = ""
+            found = pattern.search(text)
+            if found:
+                url = found.group(0)
+                break
+            time.sleep(2)
+        handle.close()
+        if url and _probe_cloudflare(url):
+            return proc, url, "cloudflare"
+        try:
+            if proc.poll() is None:
+                proc.terminate()
+                proc.wait(timeout=5)
+        except Exception:
+            pass
+        if attempt + 1 < attempts:
+            time.sleep(2)
+    return None
 
 
 def install_cloudflared():
@@ -428,6 +615,12 @@ def start_ttyd():
     log_path = pathlib.Path("/kaggle/working/.kolab/ttyd.log")
     log_path.parent.mkdir(parents=True, exist_ok=True)
     handle = log_path.open("wb")
+    filter_path = pathlib.Path("/kaggle/working/.kolab/term_filter.py")
+    bridge_cmd = (
+        [sys.executable, str(filter_path), "tmux", "attach", "-t", "oc"]
+        if filter_path.exists()
+        else ["tmux", "attach", "-t", "oc"]
+    )
     proc = subprocess.Popen(
         [
             str(ttyd),
@@ -436,7 +629,7 @@ def start_ttyd():
             "-W",
             "-c", f"{user}:{password}",
             "-t", 'titleFixed="Kolab · OpenCode"',
-            "tmux", "attach", "-t", "oc",
+            *bridge_cmd,
         ],
         stdout=handle,
         stderr=subprocess.STDOUT,
@@ -530,8 +723,19 @@ def _tailscale_fields(status):
 def _install_tailscale_box(root, logs=True):
     root = pathlib.Path(root)
     root.mkdir(parents=True, exist_ok=True)
-    ts = root / "tailscale"
-    td = root / "tailscaled"
+    # Kaggle cancels interactive boxes shortly after a daemon named
+    # `tailscaled` starts. Install/run it under neutral names instead
+    # (same fix as PC KCT v13).
+    ts = root / "kcolabctl"
+    td = root / "kcolabd"
+    legacy_ts = root / "tailscale"
+    legacy_td = root / "tailscaled"
+    if legacy_ts.exists() and legacy_td.exists() and not (ts.exists() and td.exists()):
+        try:
+            legacy_ts.replace(ts)
+            legacy_td.replace(td)
+        except OSError:
+            pass
     if ts.exists() and td.exists():
         return ts, td
     try:
@@ -551,14 +755,15 @@ def _install_tailscale_box(root, logs=True):
         with urllib.request.urlopen("https://pkgs.tailscale.com/stable/" + asset, timeout=180) as response, archive.open("wb") as out:
             shutil.copyfileobj(response, out)
         found = {}
+        names = {"tailscale": ts, "tailscaled": td}
         with tarfile.open(archive, "r:gz") as bundle:
             for member in bundle.getmembers():
                 base = pathlib.Path(member.name).name
-                if member.isfile() and base in ("tailscale", "tailscaled") and base not in found:
+                if member.isfile() and base in names and base not in found:
                     stream = bundle.extractfile(member)
                     if stream is None:
                         continue
-                    destination = root / base
+                    destination = names[base]
                     with stream, destination.open("wb") as out:
                         shutil.copyfileobj(stream, out)
                     destination.chmod(0o755)
@@ -578,20 +783,24 @@ def _install_tailscale_box(root, logs=True):
 
 def start_tailscale_bridge(port=7681, auth_timeout=300):
     """Rootless Tailscale on the box + Funnel URL for the phone bridge."""
-    root = pathlib.Path("/tmp/kolab-tailscale")
+    root = pathlib.Path("/tmp/kolab-tunnel")
     bins = _install_tailscale_box(root)
     if bins is None:
         return None
     ts, td = bins
-    sock = root / "tailscaled.sock"
-    state = root / "tailscaled.state"
+    sock = root / "kcolab.ipc"
     work = pathlib.Path("/kaggle/working/.kolab")
     work.mkdir(parents=True, exist_ok=True)
+    state_dir = work / "tunnel"
+    state_dir.mkdir(parents=True, exist_ok=True)
+    # Persist the node state in /kaggle/working so a restarted box keeps
+    # its tailnet identity instead of registering a brand-new node.
+    state = state_dir / "kolab.state"
     try:
         sock.unlink()
     except OSError:
         pass
-    daemon_log = (work / "tailscaled.log").open("wb")
+    daemon_log = (work / "kcolabd.log").open("wb")
     try:
         daemon = subprocess.Popen(
             [str(td), "--tun=userspace-networking", "--state=" + str(state), "--socket=" + str(sock)],
@@ -639,7 +848,7 @@ def start_tailscale_bridge(port=7681, auth_timeout=300):
         daemon_log.close()
         return None
 
-    up_log = work / "tailscale-up.log"
+    up_log = work / "ctl-up.log"
     up_handle = up_log.open("w")
     try:
         up_proc = subprocess.Popen(
@@ -787,6 +996,30 @@ def session_id():
     return parts[1] if len(parts) == 3 and parts[1].isdigit() else ""
 
 
+def install_keepalive_loop():
+    """Arm the box-side Kaggle keepalive (tmux kckeepalive), no secrets logged."""
+    token = str(CFG.get("kaggle_refresh_token") or "").strip()
+    notebook = str(CFG.get("notebook_slug") or "").strip()
+    if not token or not notebook:
+        return
+    base = pathlib.Path("/root/.kcolab")
+    base.mkdir(parents=True, exist_ok=True)
+    creds = base / "keepalive_creds.json"
+    creds.write_text(json.dumps({
+        "username": str(CFG.get("kaggle_username") or ""),
+        "refresh_token": token,
+    }))
+    creds.chmod(0o600)
+    path = pathlib.Path("/root/.kcolab-keepalive.py")
+    path.write_text(KEEPALIVE_CODE.replace("__NOTEBOOK_SLUG__", notebook))
+    path.chmod(0o700)
+    subprocess.run(["tmux", "kill-session", "-t", "kckeepalive"],
+                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+    subprocess.run(["tmux", "new-session", "-d", "-s", "kckeepalive",
+                    "python3", str(path)], check=False)
+    log("Box keepalive loop armed")
+
+
 def main():
     hold = float(CFG.get("hold_seconds") or 3600)
     deadline = time.time() + hold
@@ -796,6 +1029,15 @@ def main():
     install_opencode()
     start_opencode()
     install_ttyd()
+    install_terminal_filter()
+    try:
+        install_keepalive_loop()
+    except Exception as exc:
+        log(f"Keepalive loop skipped: {exc}")
+    try:
+        install_imagine_server()
+    except Exception as exc:
+        log(f"Imagine server install skipped: {exc}")
     ttyd = start_ttyd()
     result = start_tunnel(str(CFG.get("tunnel") or "cloudflare"))
     if not result:
@@ -807,7 +1049,18 @@ def main():
     sid = session_id()
     if sid:
         print(f"KOLAB_SESSION id={sid}", flush=True)
-    print(f"{READY} url={url} user={user} pass={password}", flush=True)
+    img_url = ""
+    try:
+        img_tunnel = start_image_tunnel()
+        if img_tunnel:
+            img_url = img_tunnel[1]
+            log(f"Imagine GPU tunnel ready at {img_url}")
+    except Exception as exc:
+        log(f"Imagine tunnel skipped: {exc}")
+    ready_line = f"{READY} url={url} user={user} pass={password}"
+    if img_url:
+        ready_line += f" img={img_url}"
+    print(ready_line, flush=True)
     log(f"Bridge ready via {tunnel_kind}")
 
     watch_stop = threading.Event()

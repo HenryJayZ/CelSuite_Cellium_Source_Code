@@ -221,12 +221,42 @@ fun ArenaScreen(
     var deviceLivePartial by remember { mutableStateOf("") }
     var deviceManualActive by remember { mutableStateOf(false) }
     var deviceStopConsumed by remember { mutableStateOf(false) }
+    var voiceGateJob by remember { mutableStateOf<Job?>(null) }
+
+    fun acceptVoiceTranscript(raw: String, onApproved: () -> Unit) {
+        val cleaned = CelliumSttEngine.sanitizeTranscript(raw).trim()
+        if (cleaned.isBlank()) {
+            autoSendAfterVoice = false
+            return
+        }
+        if (!prefs.voiceAiFilterEnabled) {
+            onApproved()
+            return
+        }
+        voiceGateJob?.cancel()
+        isTranscribingVoice = true
+        recordingEngineLabel = "Checking voice…"
+        voiceGateJob = scope.launch {
+            val approved = viewModel.approveVoiceTranscript(cleaned)
+            if (!approved) {
+                isTranscribingVoice = false
+                autoSendAfterVoice = false
+                recordingEngineLabel = ""
+                exportNotice = "Ignored background noise/music."
+                return@launch
+            }
+            isTranscribingVoice = false
+            recordingEngineLabel = ""
+            onApproved()
+        }
+    }
 
     DisposableEffect(Unit) {
         onDispose {
             deviceStopConsumed = true
             deviceManualActive = false
             deviceTimerJob?.cancel()
+            voiceGateJob?.cancel()
             runCatching {
                 deviceRecognizer?.setRecognitionListener(null)
                 deviceRecognizer?.cancel()
@@ -298,13 +328,14 @@ fun ArenaScreen(
                 } else {
                     deviceStopConsumed = true
                     val finalTxt = deviceCapturedChunks.trim()
+                    deviceCapturedChunks = ""
+                    isRecordingVoice = false
+                    isTranscribingVoice = false
                     if (finalTxt.isNotBlank()) {
-                        injectedComposerText = finalTxt
+                        acceptVoiceTranscript(finalTxt) { injectedComposerText = finalTxt }
                     } else {
                         autoSendAfterVoice = false
                     }
-                    isRecordingVoice = false
-                    isTranscribingVoice = false
                 }
             }
             override fun onError(error: Int) {
@@ -314,12 +345,14 @@ fun ArenaScreen(
                 } else {
                     deviceStopConsumed = true
                     val finalTxt = listOf(deviceCapturedChunks, deviceLivePartial).filter { it.isNotBlank() }.joinToString(" ").trim()
+                    deviceCapturedChunks = ""
+                    deviceLivePartial = ""
                     deviceManualActive = false
                     deviceTimerJob?.cancel()
                     isRecordingVoice = false
                     isTranscribingVoice = false
                     if (finalTxt.isNotBlank()) {
-                        injectedComposerText = finalTxt
+                        acceptVoiceTranscript(finalTxt) { injectedComposerText = finalTxt }
                     } else {
                         autoSendAfterVoice = false
                     }
@@ -363,8 +396,9 @@ fun ArenaScreen(
                     isRecordingVoice = false
                     isTranscribingVoice = false
                     res.onSuccess { txt ->
-                        if (txt.isNotBlank()) {
-                            injectedComposerText = txt
+                        val cleaned = CelliumSttEngine.sanitizeTranscript(txt).trim()
+                        if (cleaned.isNotBlank()) {
+                            acceptVoiceTranscript(cleaned) { injectedComposerText = cleaned }
                         } else {
                             autoSendAfterVoice = false
                         }
@@ -390,15 +424,15 @@ fun ArenaScreen(
                 deviceRecognizer?.stopListening()
             }
             val combined = listOf(deviceCapturedChunks, deviceLivePartial).filter { it.isNotBlank() }.joinToString(" ").trim()
+            deviceCapturedChunks = ""
+            deviceLivePartial = ""
+            isRecordingVoice = false
+            isTranscribingVoice = false
             if (combined.isNotBlank()) {
-                injectedComposerText = combined
-                deviceCapturedChunks = ""
-                deviceLivePartial = ""
+                acceptVoiceTranscript(combined) { injectedComposerText = combined }
             } else {
                 autoSendAfterVoice = false
             }
-            isRecordingVoice = false
-            isTranscribingVoice = false
         } else {
             viewModel.sttEngine.requestStopRecording()
         }
@@ -411,6 +445,10 @@ fun ArenaScreen(
 
     val cancelVoiceRecording: () -> Unit = {
         autoSendAfterVoice = false
+        voiceGateJob?.cancel()
+        voiceGateJob = null
+        isTranscribingVoice = false
+        recordingEngineLabel = ""
         if (prefs.sttEngine == CelliumSttEngine.ENGINE_DEVICE) {
             deviceStopConsumed = true
             deviceManualActive = false
@@ -1336,6 +1374,17 @@ fun ArenaScreen(
                         Icon(Icons.Rounded.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.size(8.dp))
                         Text("Edit / Edit & Re-send")
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            actionMessage = null
+                            viewModel.arenaController.deleteArenaMessage(msg)
+                            exportNotice = "Deleted message from Arena."
+                        },
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = CelRedError),
+                        modifier = Modifier.fillMaxWidth().testTag("arena_delete_message"),
+                    ) {
+                        Text("Delete This Message")
                     }
                 }
             },

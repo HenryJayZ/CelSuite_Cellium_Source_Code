@@ -2,6 +2,55 @@
 
 All notable changes to **CelSuite - Cellium** will be documented in this file.
 
+## [v2612.22.1] - 2026-12-22 - Context meter + auto-compact, Live/Floating fixes, chat rename, human-like taps
+
+### Added
+- **Context meter + smart auto-compact (Android + PC):** a slim meter above the composer/input dock shows estimated used / total tokens for the active model with percent and tokens left. At 90% it warns and offers **Compact now** when auto-compact is off; when Smart Auto-Compact is enabled it compacts automatically and re-splices the last 7 messages verbatim after the fresh summary (never loses recent turns).
+- **Onboarding name field (Android):** "What should Cel call you?" on the welcome/sign-in step (Guest + Google), stored in PreferencesStore and shown on user chat bubbles instead of "You".
+- **Chat rename (Android):** hold any chat in the Sessions drawer or wide sidebar to rename it.
+- **Live Mode swipe panel (Android):** the model pill opens the full provider/model picker; the status row scrolls horizontally; Fog and Wave toggles now live inside the swipe row as its last items (no longer floating over the swipe area).
+- **Human-like screen taps (Android agent):** screenshots now label grid lines with real display pixel coordinates (fixes previous 2x-4x offset misses), capture at higher resolution, and taps/swipes use a realistic touchscreen press duration (55-115 ms) plus micro-slip and curved swipe variation instead of zero-duration bot clicks.
+- **Floating Cel fixes (Android):** resumes the chat selected in Cellium / floating picker and persists it across restarts; never creates a stray chat for ambient lines; legacy "Floating: ..." titles are renamed from their first user message; thinking traces, tool pills and action results are saved to chat history; every idle/wake line while screen-sharing is about the on-screen content (never random tips); starts the mic with the user's chosen assistant start-up sound while muting the system recognizer beep; Stop Listening also turns Auto mode off; new floating chats get smart titles from the first message.
+- **Page scrolling:** PageUp/PageDown move a true viewport page on PC (pending-target accumulation so rapid presses are never lost) and hardware PageUp/PageDown scroll the Android chat list.
+- **Send button ring:** the ready-to-send arrow uses the same animated velocity ring as the "Latest" jump button once there is content to send.
+- **Slice-1 QoL:** disk-persistent Files listing cache and the KCT checkpoint browser (manifest listing + single-file restore).
+
+### Fixed
+- Live Mode model could not be changed, Fog/Wave buttons blocked the swipe, chats titled "Floating: Hearts", Floating mic beep, lost floating thoughts/actions, stray floating chats, screen-aware idle behavior, inaccurate taps, and swallowed PageUp/PageDown presses.
+- Android versionCode 26 / v2612.22.1, PC v2612.22.1.
+
+## [v2612.22.0] - 2026-12-22 - Pocket OpenCode sensors, Live cleanup, Arena & Canvas, KCT streaming/files
+
+### Added
+- **Kolab alert sensors (Android):** every alert kind and unique provider error is listed as its own sensor with a clickable bell to mute/unmute it; muted signatures persist and are skipped before vibrating/notifying.
+- **Kolab box adoption + OAuth fix (Android):** Kaggle sign-in now listens on the registered loopback port `127.0.0.1:37475` (with random fallback), so the browser's Approve redirect reaches the app. Launching while a box is already running harvests `KOLAB_READY` from its logs and attaches instead of spawning a new container.
+- **Termux-style KCT terminal helper (Android):** pinch-to-zoom, floating rotate button beside X, helper lifted above the keyboard with `imePadding`, collapsible quick-key tray with sticky Ctrl/Alt modifiers and chunked paste for huge text.
+- **Arena (Android + PC):** reorder moves #1 to the next speaker, per-message Delete, auto-retry for empty / "(No Response)" replies, and Stop cancels retry loops immediately.
+- **Live Mode cleanup (Android + PC):** removed the horizontal scrolling status strip, independent Fog Smoke and Background Wave toggles, ~30 fps capped aurora simulation, and a multi-ring cinematic end-call transition.
+- **Illume reliability (Android + PC):** offline image jobs persist to disk, stay queued without failing, and retry automatically when connectivity returns. Kaggle jobs route to the active Kolab GPU box when its GPU image endpoint is available and fall back to the classic/Kaggle backend on failure.
+- **Rich chat content (Android + PC):** previewable link cards with copyable raw URLs, rich blocks for Google Play/app cards, Device settings and Quick launch apps, streamed `<live_visual type="svg|html">` sandboxed previews with Copy raw / Export, and full-screen Canvas viewer.
+- **PC KCT:** normal arrow cursor (I-beam only with Shift), canonical settings reload/save for externally edited files, multiple terminal viewer tabs, flow-controlled paste queue, cloud-computed folder sizes with cached listings + Refresh, and hard pause/resume with pyte cell-diff frame filtering (box-side `term_filter.py`) plus synchronized drop of spinner-only redraws.
+- **Terminal bandwidth + FPS control (Android + PC):** Settings → Terminal stream lets you pick 1–30 fps (1 fps for metered links); the box filter coalesces bursts to the newest frame, throttles idle spinner animations to ≤2 fps, and seeds full redraws blank so no styled-space walls are sent.
+- **Smarter checkpoint pull:** restore skips the archive when the box already has as many chats as the backup, and never downloads/overwrites the workspace when the source tree is already present. Chromium and tunnel state are excluded from both checkpoints and restores.
+- **Floating Live agent + fast voice:** floating Cel now chains up to 8 Shizuku actions with a labelled coordinate-grid screenshot after every step, can run `shell`/`key` actions, and screen-share replies focus on the shared screen. Long replies are spoken in ~15-word chunks with the next chunk synthesized while the current one plays.
+- **KCT Tailscale survival fix:** box daemon/CLI run as `kcolabd`/`kcolabctl` with persisted tunnel state (Kaggle was cancelling boxes that ran a process named `tailscaled`), resumable verified download, auto-auth-key support and 60 s dead-peer detection.
+- **Terminal bandwidth (Android + PC):** box bootstrap ships a pyte-based ANSI cell-diff filter (~10 fps coalescing) so spinner frames cost tiny diffs instead of full TUI redraws; pause fully detaches so resume never replays a multi-MB backlog.
+
+### Fixed
+- Kolab OAuth localhost redirect, mobile box reattach, Arena ordering, blank Arena replies, Live scrolling dots/lag, huge terminal paste, Illume offline failures, permanent I-beam cursor, stale settings toggles, single-viewer limitation, missing cloud folder sizes, and pause/resume bandwidth blowups.
+- Android versionCode 25 / v2612.22.0, PC v2612.22.0.
+
+## [v2612.20.0] - 2026-12-20 - Background AI voice gate, steady-noise detection, aligned avatars, PC release
+
+### Added
+- **Background AI voice gate (Android + PC):** every voice transcript from Chat, Live Mode, Arena, Floating Cel / Assistant and the desktop pet is reviewed against recent chat context by the active model before any words appear or send. Music, TV/lyrics, gibberish and noise fragments are rejected while the microphone stays live. Toggle in Voice & Audio (Android) or Live Mode settings (PC), default ON; fails open when offline or unreachable.
+- **Steady-sound detection + stronger noise suppression (Android + PC):** hardware NoiseSuppressor on Android, software high-pass / spectral denoise, loudness-plateau tracking, and short-flush handling for steady music/fan beds. A level that drops from speech peaks to a steady 10-30% still ends the turn cleanly, and captured speech is tested through the AI gate instead of being dropped.
+- **PC release availability:** desktop Linux AppImage/standalone build assets are prepared alongside Android split APKs so the release page no longer ships Android-only downloads.
+
+### Fixed
+- **Avatar alignment and blinking for all 5 genders x 76 expressions:** centered faces, aligned eyebrows with eyelids, exact per-expression eyelid closure travel, shared micro-jitter so eye and eyebrow dots no longer drift apart, and consistent draw ordering. Repacked `cel_expressions.bin` (380 expressions) and added `tools/avatar_alignment.py` + `tools/pack_avatar_binary.py` with preview contact sheets and automated geometry/blink regression checks.
+- Android versionCode 24 / v2612.20.0, PC v2612.20.0.
+
 ## [v2612.19.4] - 2026-12-19 - OpenCode done and question notifications on Android
 
 ### Added

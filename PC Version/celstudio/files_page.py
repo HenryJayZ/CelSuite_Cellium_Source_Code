@@ -12,6 +12,7 @@ GUI thread.
 from __future__ import annotations
 
 import base64
+import json
 import time
 from pathlib import Path, PurePosixPath
 
@@ -51,7 +52,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from kcolab import files as kfiles
+from kcolab import files as kfiles, paths
 from kcolab.uploads import REMOTE_DIR as UPLOAD_DIR
 from kcolab.errors import KcolabError
 
@@ -176,6 +177,8 @@ class FilesPage(QWidget):
         self._editor_path = ""
         self._editor_dirty = False
         self._pixmap: QPixmap | None = None
+        self._dir_cache: dict[str, tuple[float, dict]] = {}
+        self._cache_alias = ""
         self._icons = QFileIconProvider()
         self._cancel = None
         self._on_state = None
@@ -244,7 +247,7 @@ class FilesPage(QWidget):
         self.refresh_btn = QPushButton("⟳")
         self.refresh_btn.setObjectName("tiny")
         self.refresh_btn.setFixedWidth(34)
-        self.refresh_btn.setToolTip("Refresh (Ctrl+R)")
+        self.refresh_btn.setToolTip("Refresh (Ctrl+R) — clear cache and fetch fresh cloud listing")
         self.refresh_btn.clicked.connect(lambda: self.refresh())
         top.addWidget(self.refresh_btn)
 
@@ -445,6 +448,10 @@ class FilesPage(QWidget):
     # ------------------------------------------------------------------ target
 
     def set_target(self, alias: str, ssh_ok: bool) -> None:
+        if alias != getattr(self, "alias", "") or alias != self._cache_alias:
+            self._dir_cache.clear()
+            self._cache_alias = alias or ""
+            self._dir_cache.update(self._load_disk_cache())
         changed = (alias != self.alias) or (ssh_ok != self.ssh_ok)
         self.alias = alias
         self.ssh_ok = ssh_ok
@@ -507,6 +514,61 @@ class FilesPage(QWidget):
         self.save_btn.setEnabled(self.ssh_ok and bool(self._editor_path) and self._editor_dirty)
         self.reload_btn.setEnabled(self.ssh_ok and bool(self._editor_path))
 
+    # ------------------------------------------------------ persistent cache
+
+    def _cache_file(self) -> Path | None:
+        alias = (self._cache_alias or self.alias or "").strip()
+        if not alias:
+            return None
+        safe = "".join(ch if ch.isalnum() or ch in "-_." else "_" for ch in alias)
+        return paths.CONFIG_DIR / "files-cache" / f"{safe}.json"
+
+    def _load_disk_cache(self) -> dict[str, tuple[float, dict]]:
+        """Restore the last listing for this box so browsing is instant after a restart."""
+        path = self._cache_file()
+        if path is None or not path.exists():
+            return {}
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
+        if not isinstance(raw, dict):
+            return {}
+        now = time.time()
+        out: dict[str, tuple[float, dict]] = {}
+        entries = raw.get("entries") if isinstance(raw.get("entries"), dict) else {}
+        for key, value in entries.items():
+            if not isinstance(value, dict):
+                continue
+            stamp = float(value.get("t") or 0)
+            payload = value.get("payload")
+            if not isinstance(payload, dict):
+                continue
+            # Seven days is plenty; stale cloud listings self-heal on Refresh.
+            if now - stamp > 7 * 86400:
+                continue
+            out[str(key)] = (stamp, payload)
+        return out
+
+    def _save_disk_cache(self) -> None:
+        path = self._cache_file()
+        if path is None:
+            return
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            # Keep the newest 200 folders; a listing is a few KB each.
+            newest = sorted(self._dir_cache.items(), key=lambda item: item[1][0], reverse=True)[:200]
+            payload = {
+                "alias": self._cache_alias,
+                "saved": time.time(),
+                "entries": {key: {"t": stamp, "payload": data} for key, (stamp, data) in newest},
+            }
+            tmp = path.with_suffix(".tmp")
+            tmp.write_text(json.dumps(payload, separators=(",", ":")), encoding="utf-8")
+            tmp.replace(path)
+        except (OSError, ValueError, TypeError):
+            pass
+
     def _notice(self, text: str) -> None:
         self.notice.setText(text)
         self.preview.setCurrentWidget(self.notice)
@@ -554,6 +616,8 @@ class FilesPage(QWidget):
     def refresh(self, path: str | None = None) -> None:
         if not self.ssh_ok:
             return
+        self._dir_cache.clear()
+        self._save_disk_cache()
         self._navigate(path or self.path or "/kaggle/working", force=True)
 
     def _navigate(self, path: str, force: bool = False) -> None:
@@ -561,6 +625,12 @@ class FilesPage(QWidget):
             return
         if not force and path == self.path:
             return
+        if not force:
+            cached = self._dir_cache.get(path)
+            if cached is not None:
+                self._apply(cached[1])
+                self._notice(f"Cached listing for {path} · press ⟳ to fetch fresh")
+                return
         alias = self.alias
         self._token += 1
         token = self._token
@@ -571,6 +641,8 @@ class FilesPage(QWidget):
             if token != self._token:
                 return
             self._finish_op()
+            self._dir_cache[path] = (time.time(), payload)
+            self._save_disk_cache()
             self._apply(payload)
 
         def fail(message: str) -> None:
@@ -638,8 +710,9 @@ class FilesPage(QWidget):
                 name_item.setText(f"{entry.get('name')} → {entry.get('target')}")
 
             if entry.get("dir"):
-                size_item = QStandardItem("-")
-                size_item.setData(-1, _SORT)
+                folder_size = int(entry.get("size") or 0)
+                size_item = QStandardItem(human_bytes(folder_size) if folder_size > 0 else "0 B")
+                size_item.setData(folder_size, _SORT)
             else:
                 size_item = QStandardItem(human_bytes(entry.get("size") or 0))
                 size_item.setData(int(entry.get("size") or 0), _SORT)
@@ -666,7 +739,7 @@ class FilesPage(QWidget):
             root.setObjectName("crumbLast")
             root.setCursor(Qt.CursorShape.PointingHandCursor)
             root.setFlat(True)
-            root.clicked.connect(lambda _checked=False: self.refresh("/"))
+            root.clicked.connect(lambda _checked=False: self._navigate("/"))
             self.crumbs.addWidget(root)
             self.crumbs.addStretch(1)
             return
@@ -678,7 +751,7 @@ class FilesPage(QWidget):
             button.setObjectName("crumbLast" if last else "crumb")
             button.setCursor(Qt.CursorShape.PointingHandCursor)
             button.setFlat(True)
-            button.clicked.connect(lambda _checked=False, p=target: self.refresh(p))
+            button.clicked.connect(lambda _checked=False, p=target: self._navigate(p))
             self.crumbs.addWidget(button)
             if not last:
                 sep = QLabel("›")
@@ -695,10 +768,10 @@ class FilesPage(QWidget):
 
     def _up(self) -> None:
         if self.ssh_ok and self.path not in {"/", ""}:
-            self.refresh(self.parent_path)
+            self._navigate(self.parent_path)
 
     def _home(self) -> None:
-        self.refresh("/kaggle/working")
+        self._navigate("/kaggle/working")
 
     def _on_filter(self, text: str) -> None:
         text = (text or "").strip()
@@ -746,7 +819,7 @@ class FilesPage(QWidget):
         if not entry:
             return
         if entry.get("dir"):
-            self.refresh(entry["path"])
+            self._navigate(entry["path"])
         else:
             self._load_file(entry)
 

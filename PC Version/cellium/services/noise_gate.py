@@ -15,6 +15,7 @@ through untouched so transcription never breaks.
 from __future__ import annotations
 
 import io
+import time
 import wave
 from pathlib import Path
 from typing import Optional, Tuple
@@ -35,8 +36,87 @@ _nr = "unloaded"          # lazy noisereduce module | None | "unloaded"
 __all__ = [
     "configure", "has_profile", "save_profile", "clear_profile", "profile_rms",
     "denoise", "measure", "estimate_reduction", "profile_gate",
-    "effective_gate", "PROFILE_FILE",
+    "effective_gate", "SteadyNoiseTracker", "PROFILE_FILE",
 ]
+
+
+class SteadyNoiseTracker:
+    """Detect a steady fan/AC/music bed from the live linear RMS stream.
+
+    A short plateau (low variance/range for ~0.8s) is background, not a
+    syllable: callers can stop extending the speech timeout and use modulated
+    bursts for barge-in. Returns plain values so Qt slots need no allocs.
+    """
+
+    class State:
+        __slots__ = ("mean", "std", "is_steady_noise", "is_modulated_speech", "ambient")
+
+        def __init__(self, mean, std, steady, modulated, ambient):
+            self.mean = mean
+            self.std = std
+            self.is_steady_noise = steady
+            self.is_modulated_speech = modulated
+            self.ambient = ambient
+
+    def __init__(self, window: int = 30, min_frames: int = 18, max_gap_s: float = 2.5):
+        self.window = max(6, int(window))
+        self.min_frames = max(4, min(int(min_frames), self.window))
+        self.max_gap_s = float(max_gap_s)
+        self._levels = []
+        self._last_t = 0.0
+        self._ambient = 0.002
+        self.is_steady_noise = False
+        self.mean = 0.0
+        self.std = 0.0
+
+    def reset(self) -> None:
+        self._levels.clear()
+        self._last_t = 0.0
+        self._ambient = 0.002
+        self.is_steady_noise = False
+        self.mean = 0.0
+        self.std = 0.0
+
+    def on_level(self, level, now: float | None = None):
+        try:
+            v = max(0.0, min(1.0, float(level)))
+        except (TypeError, ValueError):
+            v = 0.0
+        now = time.monotonic() if now is None else float(now)
+        if self._last_t and now - self._last_t > self.max_gap_s:
+            self.reset()
+        self._last_t = now
+        self._levels.append(v)
+        if len(self._levels) > self.window:
+            del self._levels[:-self.window]
+        n = len(self._levels)
+        mean = sum(self._levels) / n
+        var = sum((x - mean) ** 2 for x in self._levels) / n
+        std = var ** 0.5
+        lo, hi = min(self._levels), max(self._levels)
+        spread = hi - lo
+        audible = mean >= max(0.0015, self._ambient * 1.08)
+        steady = (
+            n >= self.min_frames
+            and audible
+            and std <= max(0.0015, mean * 0.10)
+            and spread <= max(0.005, mean * 0.32)
+        )
+        if not steady and v < self._ambient * 1.25:
+            # Keep the quiet-room floor while a steady bed is active, otherwise
+            # ambient chases the bed and the plateau test toggles itself off.
+            self._ambient = 0.88 * self._ambient + 0.12 * v
+        # A sudden syllable on top of a steady bed is still modulated for
+        # barge-in even before the plateau window rolls over.
+        modulated = (
+            v >= max(0.006, self._ambient * 1.35 + 0.004)
+            and (not steady or v > mean * 1.35)
+        )
+        self.is_steady_noise = bool(steady)
+        self.mean = mean
+        self.std = std
+        return self.State(mean, std, bool(steady), bool(modulated), self._ambient)
+
 
 
 # ── settings bridge ────────────────────────────────────────────────────────

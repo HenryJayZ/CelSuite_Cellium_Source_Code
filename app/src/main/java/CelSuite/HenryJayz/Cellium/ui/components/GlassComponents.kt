@@ -98,6 +98,8 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
 import CelSuite.HenryJayz.Cellium.R
+import CelSuite.HenryJayz.Cellium.ui.chat.LinkPreviewCard
+import CelSuite.HenryJayz.Cellium.ui.chat.RichActionBlock
 import CelSuite.HenryJayz.Cellium.ui.theme.CelBorderSubtle
 import CelSuite.HenryJayz.Cellium.ui.theme.CelEmeraldThought
 import CelSuite.HenryJayz.Cellium.ui.theme.CelLavender
@@ -479,6 +481,24 @@ private sealed interface MdBlock {
     data class Heading(val level: Int, val text: String) : MdBlock
     data class Bullet(val text: String) : MdBlock
     data class Code(val language: String, val code: String) : MdBlock
+    data class Link(val url: String, val label: String) : MdBlock
+}
+
+private fun parseStandaloneLink(rawLine: String): MdBlock.Link? {
+    val line = rawLine.trim()
+    if (line.isEmpty() || line.contains(' ')) return null
+    val md = Regex("""^\[([^\]]+)\]\(([^)]+)\)$""").matchEntire(line)
+    if (md != null) {
+        val label = md.groupValues[1].trim()
+        val url = md.groupValues[2].trim()
+        if (url.startsWith("http://", true) || url.startsWith("https://", true) ||
+            url.startsWith("www.", true) || url.startsWith("market://", true)
+        ) return MdBlock.Link(url, label)
+    }
+    if (line.startsWith("http://", true) || line.startsWith("https://", true) ||
+        line.startsWith("www.", true) || line.startsWith("market://", true)
+    ) return MdBlock.Link(line, "")
+    return null
 }
 
 private fun parseMarkdownBlocks(raw: String): List<MdBlock> {
@@ -507,6 +527,12 @@ private fun parseMarkdownBlocks(raw: String): List<MdBlock> {
                 i++
             }
             blocks.add(MdBlock.Code(lang.ifEmpty { "code" }, codeSb.toString()))
+            i++
+            continue
+        }
+        parseStandaloneLink(trimmed)?.let { link ->
+            flushPara()
+            blocks.add(link)
             i++
             continue
         }
@@ -716,6 +742,7 @@ private sealed interface CompiledMdBlock {
     data class Heading(val level: Int, val formatted: AnnotatedString) : CompiledMdBlock
     data class Bullet(val formatted: AnnotatedString) : CompiledMdBlock
     data class Code(val language: String, val code: String) : CompiledMdBlock
+    data class Link(val url: String, val label: String) : CompiledMdBlock
 }
 
 private val MARKDOWN_BLOCK_CACHE = object : LruCache<String, List<CompiledMdBlock>>(256) {}
@@ -730,6 +757,7 @@ private fun getCachedMarkdownBlocks(text: String): List<CompiledMdBlock> {
             is MdBlock.Bullet -> CompiledMdBlock.Bullet(formatInlineMarkdown(block.text))
             is MdBlock.Paragraph -> CompiledMdBlock.Paragraph(formatInlineMarkdown(block.text))
             is MdBlock.Code -> CompiledMdBlock.Code(block.language, block.code)
+            is MdBlock.Link -> CompiledMdBlock.Link(block.url, block.label)
         }
     }
     if (text.length <= 24_000) {
@@ -793,11 +821,19 @@ fun MarkdownMessageContent(
                             color = CelTextPrimary,
                         )
                     }
-                    is CompiledMdBlock.Code -> CodeCard(
-                        language = block.language,
-                        code = block.code,
-                        defaultWordWrap = defaultWordWrap,
-                    )
+                    is CompiledMdBlock.Code -> {
+                        val lang = block.language.lowercase()
+                        if (lang in setOf("play", "app", "settings", "quicklaunch", "quick_launch", "apps")) {
+                            RichActionBlock(language = lang, body = block.code)
+                        } else {
+                            CodeCard(
+                                language = block.language,
+                                code = block.code,
+                                defaultWordWrap = defaultWordWrap,
+                            )
+                        }
+                    }
+                    is CompiledMdBlock.Link -> LinkPreviewCard(url = block.url, label = block.label)
                 }
             }
         }

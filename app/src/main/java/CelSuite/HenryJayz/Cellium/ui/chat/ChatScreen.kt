@@ -17,7 +17,10 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.FileProvider
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -96,6 +99,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalScrollCaptureInProgress
 import androidx.compose.ui.platform.testTag
@@ -117,6 +123,7 @@ import CelSuite.HenryJayz.Cellium.core.DocumentExtractor
 import CelSuite.HenryJayz.Cellium.core.VideoProcessor
 import CelSuite.HenryJayz.Cellium.data.local.ProviderProfileEntity
 import CelSuite.HenryJayz.Cellium.data.local.SessionEntity
+import CelSuite.HenryJayz.Cellium.ai.ContextBudget
 import CelSuite.HenryJayz.Cellium.ai.UniversalLlmClient
 import CelSuite.HenryJayz.Cellium.ui.components.AgentBackgroundTasksBar
 import CelSuite.HenryJayz.Cellium.ui.components.CelliumIcons
@@ -223,12 +230,42 @@ fun ChatScreen(
     var deviceLivePartial by remember { mutableStateOf("") }
     var deviceManualActive by remember { mutableStateOf(false) }
     var deviceStopConsumed by remember { mutableStateOf(false) }
+    var voiceGateJob by remember { mutableStateOf<Job?>(null) }
+
+    fun acceptVoiceTranscript(raw: String, onApproved: () -> Unit) {
+        val cleaned = CelliumSttEngine.sanitizeTranscript(raw).trim()
+        if (cleaned.isBlank()) {
+            autoSendAfterVoice = false
+            return
+        }
+        if (!prefs.voiceAiFilterEnabled) {
+            onApproved()
+            return
+        }
+        voiceGateJob?.cancel()
+        isTranscribingVoice = true
+        recordingEngineLabel = "Checking voice…"
+        voiceGateJob = scope.launch {
+            val approved = viewModel.approveVoiceTranscript(cleaned)
+            if (!approved) {
+                isTranscribingVoice = false
+                autoSendAfterVoice = false
+                recordingEngineLabel = ""
+                viewModel.showBanner("Ignored background noise/music.")
+                return@launch
+            }
+            isTranscribingVoice = false
+            recordingEngineLabel = ""
+            onApproved()
+        }
+    }
 
     DisposableEffect(Unit) {
         onDispose {
             deviceStopConsumed = true
             deviceManualActive = false
             deviceTimerJob?.cancel()
+            voiceGateJob?.cancel()
             runCatching {
                 deviceRecognizer?.setRecognitionListener(null)
                 deviceRecognizer?.cancel()
@@ -304,13 +341,14 @@ fun ChatScreen(
                 } else {
                     deviceStopConsumed = true
                     val finalTxt = deviceCapturedChunks.trim()
+                    deviceCapturedChunks = ""
+                    isRecordingVoice = false
+                    isTranscribingVoice = false
                     if (finalTxt.isNotBlank()) {
-                        injectedComposerText = finalTxt
+                        acceptVoiceTranscript(finalTxt) { injectedComposerText = finalTxt }
                     } else {
                         autoSendAfterVoice = false
                     }
-                    isRecordingVoice = false
-                    isTranscribingVoice = false
                 }
             }
             override fun onError(error: Int) {
@@ -320,12 +358,14 @@ fun ChatScreen(
                 } else {
                     deviceStopConsumed = true
                     val finalTxt = listOf(deviceCapturedChunks, deviceLivePartial).filter { it.isNotBlank() }.joinToString(" ").trim()
+                    deviceCapturedChunks = ""
+                    deviceLivePartial = ""
                     deviceManualActive = false
                     deviceTimerJob?.cancel()
                     isRecordingVoice = false
                     isTranscribingVoice = false
                     if (finalTxt.isNotBlank()) {
-                        injectedComposerText = finalTxt
+                        acceptVoiceTranscript(finalTxt) { injectedComposerText = finalTxt }
                     } else {
                         autoSendAfterVoice = false
                     }
@@ -369,8 +409,9 @@ fun ChatScreen(
                     isRecordingVoice = false
                     isTranscribingVoice = false
                     res.onSuccess { txt ->
-                        if (txt.isNotBlank()) {
-                            injectedComposerText = txt
+                        val cleaned = CelliumSttEngine.sanitizeTranscript(txt).trim()
+                        if (cleaned.isNotBlank()) {
+                            acceptVoiceTranscript(cleaned) { injectedComposerText = cleaned }
                         } else {
                             autoSendAfterVoice = false
                         }
@@ -396,15 +437,15 @@ fun ChatScreen(
                 deviceRecognizer?.stopListening()
             }
             val combined = listOf(deviceCapturedChunks, deviceLivePartial).filter { it.isNotBlank() }.joinToString(" ").trim()
+            deviceCapturedChunks = ""
+            deviceLivePartial = ""
+            isRecordingVoice = false
+            isTranscribingVoice = false
             if (combined.isNotBlank()) {
-                injectedComposerText = combined
-                deviceCapturedChunks = ""
-                deviceLivePartial = ""
+                acceptVoiceTranscript(combined) { injectedComposerText = combined }
             } else {
                 autoSendAfterVoice = false
             }
-            isRecordingVoice = false
-            isTranscribingVoice = false
         } else {
             viewModel.sttEngine.requestStopRecording()
         }
@@ -417,6 +458,10 @@ fun ChatScreen(
 
     val cancelVoiceRecording: () -> Unit = {
         autoSendAfterVoice = false
+        voiceGateJob?.cancel()
+        voiceGateJob = null
+        isTranscribingVoice = false
+        recordingEngineLabel = ""
         if (prefs.sttEngine == CelliumSttEngine.ENGINE_DEVICE) {
             deviceStopConsumed = true
             deviceManualActive = false
@@ -549,6 +594,16 @@ fun ChatScreen(
 
     val persona = ui.resolvedPersona
     val activeProv = ui.activeProvider
+    val contextUsage = remember(ui.activeMessages, ui.activeProvider, ui.streamingContent.length, ui.isStreaming, prefs.contextModify.ggufContextLength) {
+        ContextBudget.snapshot(
+            provider = ui.activeProvider,
+            model = ui.activeProvider?.selectedModel.orEmpty(),
+            messages = ui.activeMessages,
+            prefs = prefs,
+            streamingText = ui.streamingContent,
+            isStreaming = ui.isStreaming,
+        )
+    }
     val isOfflineProvider = activeProv?.protocol == "on_device"
     val scrollCaptureActive = LocalScrollCaptureInProgress.current
 
@@ -559,7 +614,25 @@ fun ChatScreen(
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
-            .imePadding(),
+            .imePadding()
+            .onPreviewKeyEvent { event ->
+                if (event.type == KeyEventType.KeyDown) {
+                    when (event.nativeKeyEvent.keyCode) {
+                        android.view.KeyEvent.KEYCODE_PAGE_UP -> {
+                            val page = listState.layoutInfo.viewportSize.height.toFloat().coerceAtLeast(200f)
+                            userPausedAutoScroll = true
+                            scope.launch { listState.animateScrollBy(-page) }
+                            true
+                        }
+                        android.view.KeyEvent.KEYCODE_PAGE_DOWN -> {
+                            val page = listState.layoutInfo.viewportSize.height.toFloat().coerceAtLeast(200f)
+                            scope.launch { listState.animateScrollBy(page) }
+                            true
+                        }
+                        else -> false
+                    }
+                } else false
+            },
     ) {
         val isWideScreen = maxWidth >= 760.dp
 
@@ -580,6 +653,7 @@ fun ChatScreen(
                         viewModel.startNewSession()
                     },
                     onOpenFullDrawer = { showSessionsSheet = true },
+                    onRenameSession = { id, title -> viewModel.renameSession(id, title) },
                     modifier = Modifier
                         .width(272.dp)
                         .fillMaxHeight(),
@@ -980,6 +1054,7 @@ fun ChatScreen(
                         ChatMessageBubble(
                             message = msg,
                             personaName = persona.name,
+                            userName = prefs.userName,
                             branchInfo = ui.branchInfoById[msg.id],
                             messagesBelowCount = (ui.activeMessages.lastIndex - idx).coerceAtLeast(0),
                             codeWordWrap = prefs.codeWordWrap,
@@ -1148,6 +1223,12 @@ fun ChatScreen(
 
         // Isolated Zero-Lag Composer Bar (hidden during Android/Samsung Scroll Capture)
         if (!scrollCaptureActive) {
+            ContextMeterBar(
+                usage = contextUsage,
+                autoCompactEnabled = prefs.autoCompactEnabled,
+                onCompactNow = { viewModel.compactFromMeter() },
+                modifier = Modifier.padding(horizontal = 12.dp),
+            )
             ChatComposerBar(
                 personaName = persona.name,
                 isStreaming = ui.isStreaming || isActiveSessionOfflineQueued,
@@ -1480,6 +1561,7 @@ fun ChatScreen(
             onTogglePin = { viewModel.togglePinSession(it) },
             onToggleArchive = { viewModel.toggleArchiveSession(it) },
             onDelete = { viewModel.deleteSession(it) },
+            onRename = { session, newTitle -> viewModel.renameSession(session.id, newTitle) },
             onExportMd = {
                 viewModel.exportActiveSessionMarkdown()?.let {
                     copyTextToClipboard(context, it)
@@ -1751,6 +1833,7 @@ private fun EmptyChatHero(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun AntigravityWideSessionsSidebar(
     sessions: List<SessionEntity>,
@@ -1763,10 +1846,13 @@ private fun AntigravityWideSessionsSidebar(
     onOpenArenaSession: (String) -> Unit,
     onNewChat: () -> Unit,
     onOpenFullDrawer: () -> Unit,
+    onRenameSession: (String, String) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier,
 ) {
     val visuals = LocalCelliumVisuals.current
     var query by remember { mutableStateOf("") }
+    var renameTargetId by remember { mutableStateOf<String?>(null) }
+    var renameDraft by remember { mutableStateOf("") }
     val visible = remember(sessions, query) {
         val q = query.trim().lowercase()
         sessions.filter { !it.archived && !it.isLocked }
@@ -1833,9 +1919,15 @@ private fun AntigravityWideSessionsSidebar(
                             color = if (isActive) visuals.activeBorder else Color.Transparent,
                             shape = RoundedCornerShape(10.dp),
                         )
-                        .clickable {
-                            if (s.isArena) onOpenArenaSession(s.id) else onSelectSession(s.id)
-                        }
+                        .combinedClickable(
+                            onClick = {
+                                if (s.isArena) onOpenArenaSession(s.id) else onSelectSession(s.id)
+                            },
+                            onLongClick = {
+                                renameTargetId = s.id
+                                renameDraft = s.title
+                            },
+                        )
                         .padding(horizontal = 10.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -1869,6 +1961,32 @@ private fun AntigravityWideSessionsSidebar(
                     }
                 }
             }
+        }
+        renameTargetId?.let { targetId ->
+            AlertDialog(
+                onDismissRequest = { renameTargetId = null },
+                containerColor = Color(0xFF130B24),
+                title = { Text("Rename chat", style = MaterialTheme.typography.titleMedium, color = CelTextPrimary) },
+                text = {
+                    OutlinedTextField(
+                        value = renameDraft,
+                        onValueChange = { renameDraft = it.take(120) },
+                        label = { Text("Chat name") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        val newTitle = renameDraft.trim()
+                        if (newTitle.isNotEmpty()) onRenameSession(targetId, newTitle)
+                        renameTargetId = null
+                    }) { Text("Save", color = CelLavender, fontWeight = FontWeight.SemiBold) }
+                },
+                dismissButton = {
+                    TextButton(onClick = { renameTargetId = null }) { Text("Cancel", color = CelTextSecondary) }
+                },
+            )
         }
     }
 }

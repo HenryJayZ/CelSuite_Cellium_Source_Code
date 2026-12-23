@@ -30,7 +30,7 @@ from cellium.core.logger import dev_log
 
 # ─── Constants ──────────────────────────────────────────────────────────────
 KAGGLE_API_BASE = "https://www.kaggle.com/api/v1"
-KAGGLE_KERNEL_SLUG = "cloud-render-w1"
+KAGGLE_KERNEL_SLUG = "cellium-imagine"
 POLL_INTERVAL = 5.0
 TOTAL_TIMEOUT = 15 * 60  # 15 minutes
 MAX_PUSH_RETRIES = 3

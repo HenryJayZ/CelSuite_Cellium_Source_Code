@@ -418,6 +418,9 @@ class CelliumSttEngine(context: Context) {
         private val prevNormSpec = DoubleArray(6)
         private var hasPrevSpec = false
         private var calibratedFrames = 0
+        private val rmsHistory = FloatArray(32)
+        private var rmsHistoryCount = 0
+        private var rmsHistoryIndex = 0
         var ambientRms: Float = 160f
             private set
 
@@ -434,6 +437,9 @@ class CelliumSttEngine(context: Context) {
             prevNormSpec.fill(0.0)
             hasPrevSpec = false
             calibratedFrames = 0
+            rmsHistory.fill(0f)
+            rmsHistoryCount = 0
+            rmsHistoryIndex = 0
             ambientRms = 160f
         }
 
@@ -452,6 +458,9 @@ class CelliumSttEngine(context: Context) {
                 sumSq += centered * centered
             }
             val rms = sqrt(sumSq / count.toDouble()).toFloat()
+            rmsHistory[rmsHistoryIndex] = rms.coerceIn(1f, 30000f)
+            rmsHistoryIndex = (rmsHistoryIndex + 1) % rmsHistory.size
+            if (rmsHistoryCount < rmsHistory.size) rmsHistoryCount++
 
             // Compute 8-band Goertzel magnitudes (zero heap allocations)
             val invN = 1.0 / count.toDouble()
@@ -515,9 +524,27 @@ class CelliumSttEngine(context: Context) {
                 return FrameDecision(rms, false, false, false, calibratedFrames >= 4)
             }
 
+            // Loudness plateau detector: steady fan/AC/music bed has low RMS variance
+            // even when its harmonic content varies. 32 frames (~1s) of steady level
+            // is treated as background, so loud rooms still converge to silence after speech.
+            var plateauSteady = false
+            if (rmsHistoryCount >= 26) {
+                var meanRms = 0.0
+                for (k in 0 until rmsHistoryCount) meanRms += rmsHistory[k]
+                meanRms /= rmsHistoryCount.toDouble()
+                var varRms = 0.0
+                for (k in 0 until rmsHistoryCount) {
+                    val d = rmsHistory[k] - meanRms
+                    varRms += d * d
+                }
+                val stdRms = sqrt(varRms / rmsHistoryCount.toDouble())
+                val cv = if (meanRms > 1e-6) stdRms / meanRms else 1.0
+                plateauSteady = cv < 0.16 && meanRms > 45.0
+            }
             // A frame is stationary background noise if its frequency profile barely changes (low flux)
             // AND it either sits near the noise floor or looks spectrally flat like a fan/crowd.
             val isStationaryBackground =
+                plateauSteady ||
                 (flux < 0.16 && overallSnr < 1.65) ||
                 (flux < 0.14 && sfm > 0.60 && overallSnr < 2.25)
 
@@ -767,7 +794,8 @@ class CelliumSttEngine(context: Context) {
 
             val speechDurationMs = if (speechStartMs > 0L) (lastSpeechMs - speechStartMs).coerceAtLeast(200L) else 2000L
             withContext(Dispatchers.Main) { onTranscribing() }
-            val wavBytes = wrapPcmAsWav(pcmBytes, sampleRate)
+            val cleanPcm = runCatching { VoiceNoiseGate.denoisePcm16(pcmBytes, sampleRate) }.getOrDefault(pcmBytes)
+            val wavBytes = wrapPcmAsWav(cleanPcm, sampleRate)
             val res = transcribeWav(engineId, apiKey.trim(), modelOverride.trim(), wavBytes, onModelAutoSelected)
                 .map { raw -> sanitizeTranscript(raw, speechDurationMs) }
 

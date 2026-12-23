@@ -125,6 +125,7 @@ import java.util.Locale
 fun ChatMessageBubble(
     message: MessageEntity,
     personaName: String,
+    userName: String = "",
     branchInfo: BranchSlotInfo?,
     messagesBelowCount: Int = 0,
     codeWordWrap: Boolean = true,
@@ -347,7 +348,7 @@ fun ChatMessageBubble(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 val leftLabel = if (isUser) {
-                    "You"
+                    userName.ifBlank { "You" }
                 } else {
                     val speaker = message.speakerLabel.ifBlank { personaName }
                     val cleanModel = message.modelName.removePrefix("models/")
@@ -1410,9 +1411,21 @@ fun InlineRichMessageContent(
     onImageClick: (String) -> Unit = {},
 ) {
     val visuals = LocalCelliumVisuals.current
-    val segments = remember(text) { parseInlineSegments(text) }
+    val chunks = remember(text) { splitLiveVisuals(text) }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        segments.forEach { seg ->
+        chunks.forEach { chunk ->
+            if (chunk is LiveMessageChunk.Visual) {
+                LiveVisualCard(
+                    type = chunk.type,
+                    content = chunk.content,
+                    complete = chunk.complete,
+                    modifier = Modifier.testTag("live_visual_card"),
+                )
+                return@forEach
+            }
+            val chunkText = (chunk as? LiveMessageChunk.Text)?.text ?: return@forEach
+            val segments = remember(chunkText) { parseInlineSegments(chunkText) }
+            segments.forEach { seg ->
             when (seg) {
                 is InlineContentSegment.Markdown -> {
                     MarkdownMessageContent(text = seg.text, defaultWordWrap = codeWordWrap)
@@ -1460,6 +1473,7 @@ fun InlineRichMessageContent(
                         )
                     }
                 }
+            }
             }
         }
     }

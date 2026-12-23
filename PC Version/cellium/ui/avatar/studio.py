@@ -148,6 +148,8 @@ class AvatarStage(QWidget):
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         self._phase = 0.0
         self._audio_level = 0.0
+        self.smoke_enabled = True
+        self.wave_enabled = True
         self._timer = QTimer(self)
         self._timer.setInterval(33)
         self._timer.timeout.connect(self._tick)
@@ -189,10 +191,10 @@ class AvatarStage(QWidget):
         glow.setColorAt(1.0, c2)
         p.fillRect(r, QBrush(glow))
 
-        # Bug 7: Gemini-style ambient audio-reactive smoke aura
+        # Bug 7: Gemini-style ambient audio-reactive smoke aura (toggleable)
         audio_boost = getattr(self, "_audio_level", 0.0)
         smoke_count = 5
-        for i in range(smoke_count):
+        for i in (range(smoke_count) if getattr(self, "smoke_enabled", True) else ()):
             angle = (self._phase * 0.8 + i * (math.tau / smoke_count)) % math.tau
             drift_r = 30.0 + 70.0 * audio_boost
             sx = cx + math.cos(angle) * drift_r
@@ -207,25 +209,26 @@ class AvatarStage(QWidget):
             smoke_grad.setColorAt(1.0, sc_out)
             p.fillRect(r, QBrush(smoke_grad))
 
-        grid = QPen(QColor(167, 139, 250, 24))
-        grid.setWidth(1.0)
-        p.setPen(grid)
-        step = 46
-        x = step
-        while x < r.width():
-            p.drawLine(x, 0, x, r.height())
-            x += step
-        y = step
-        while y < r.height():
-            p.drawLine(0, y, r.width(), y)
-            y += step
+        if getattr(self, "wave_enabled", True):
+            grid = QPen(QColor(167, 139, 250, 24))
+            grid.setWidth(1.0)
+            p.setPen(grid)
+            step = 46
+            x = step
+            while x < r.width():
+                p.drawLine(x, 0, x, r.height())
+                x += step
+            y = step
+            while y < r.height():
+                p.drawLine(0, y, r.width(), y)
+                y += step
 
-        ring = QPen(QColor(192, 132, 252, int(40 + 45 * pulse)))
-        ring.setWidth(1.6)
-        p.setPen(ring)
-        p.setBrush(Qt.BrushStyle.NoBrush)
-        inset = QRectF(r).adjusted(1.0, 1.0, -1.0, -1.0)
-        p.drawRoundedRect(inset, 16, 16)
+            ring = QPen(QColor(192, 132, 252, int(40 + 45 * pulse)))
+            ring.setWidth(1.6)
+            p.setPen(ring)
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            inset = QRectF(r).adjusted(1.0, 1.0, -1.0, -1.0)
+            p.drawRoundedRect(inset, 16, 16)
         p.end()
 
     @property

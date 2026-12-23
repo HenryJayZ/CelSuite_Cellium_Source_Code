@@ -2,7 +2,9 @@ package CelSuite.HenryJayz.Cellium.ui.chat
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -573,7 +575,7 @@ fun ProviderSearchDropdownSheet(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun SessionsDrawerSheet(
     sessions: List<SessionEntity>,
@@ -586,6 +588,7 @@ fun SessionsDrawerSheet(
     onTogglePin: (SessionEntity) -> Unit,
     onToggleArchive: (SessionEntity) -> Unit,
     onDelete: (String) -> Unit,
+    onRename: (SessionEntity, String) -> Unit = { _, _ -> },
     onExportMd: () -> Unit,
     onExportJson: () -> Unit,
     onDismiss: () -> Unit,
@@ -606,6 +609,8 @@ fun SessionsDrawerSheet(
     var showVaultDialog by remember { mutableStateOf(false) }
     var vaultCreatePinMode by remember { mutableStateOf(false) }
     var pendingSessionToLock by remember { mutableStateOf<SessionEntity?>(null) }
+    var renameTarget by remember { mutableStateOf<SessionEntity?>(null) }
+    var renameDraft by remember { mutableStateOf("") }
 
     LaunchedEffect(search) {
         contentMatchIds = if (search.trim().length >= 2) onSearchContent(search) else emptySet()
@@ -726,10 +731,16 @@ fun SessionsDrawerSheet(
                             .clip(RoundedCornerShape(14.dp))
                             .background(if (active) visuals.primary.copy(alpha = 0.22f) else visuals.glassSurface)
                             .border(1.dp, if (active) visuals.activeBorder else visuals.subtleBorder, RoundedCornerShape(14.dp))
-                            .clickable {
-                                onDismiss()
-                                if (s.isArena) onOpenArenaSession(s.id) else onSelect(s.id)
-                            }
+                            .combinedClickable(
+                                onClick = {
+                                    onDismiss()
+                                    if (s.isArena) onOpenArenaSession(s.id) else onSelect(s.id)
+                                },
+                                onLongClick = {
+                                    renameTarget = s
+                                    renameDraft = s.title
+                                },
+                            )
                             .padding(horizontal = 12.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -823,6 +834,43 @@ fun SessionsDrawerSheet(
             }
             Spacer(Modifier.height(14.dp))
         }
+    }
+
+    renameTarget?.let { target ->
+        AlertDialog(
+            onDismissRequest = { renameTarget = null },
+            containerColor = Color(0xFF130B24),
+            title = {
+                Text("Rename chat", style = MaterialTheme.typography.titleMedium, color = CelTextPrimary)
+            },
+            text = {
+                OutlinedTextField(
+                    value = renameDraft,
+                    onValueChange = { renameDraft = it.take(120) },
+                    label = { Text("Chat name") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("rename_chat_field"),
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val newTitle = renameDraft.trim()
+                        if (newTitle.isNotEmpty()) {
+                            onRename(target, newTitle)
+                        }
+                        renameTarget = null
+                    },
+                ) {
+                    Text("Save", color = CelLavender, fontWeight = FontWeight.SemiBold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { renameTarget = null }) {
+                    Text("Cancel", color = CelTextSecondary)
+                }
+            },
+        )
     }
 
     if (showVaultDialog) {

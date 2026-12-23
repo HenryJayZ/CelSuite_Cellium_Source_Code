@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
+import subprocess
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
@@ -74,8 +76,13 @@ class Config:
     cpu_lane: bool = True
     #: Box-side snapshot cadence in minutes (capped to 10 min); 0 turns checkpoints off.
     checkpoint_minutes: int = 30
+    #: Private GitHub repo for checkpoints (owner/repo). Empty = auto-detect
+    #: from the signed-in GitHub account (your login + "/kcolab-chats-backup").
+    checkpoint_repo: str = ""
     #: Preferred tunnel: "cloudflare" (Quick Tunnel + Tailscale fallback) or "tailscale".
     tunnel: str = "cloudflare"
+    #: Terminal stream frames per second (1 = maximum data saving on metered links).
+    terminal_fps: int = 12
 
     def profile(self, name: str = "") -> Profile:
         name = name or self.active or "main"
@@ -113,6 +120,71 @@ def auto_launch_due(at: str, when) -> bool:
     except (TypeError, ValueError):
         return False
     return when.hour == hour and when.minute == minute
+
+
+def _github_token_for_repo() -> str:
+    for name in ("GITHUB_TOKEN_ADMIN", "GITHUB_ADMIN", "GH_TOKEN", "GITHUB_TOKEN"):
+        value = os.environ.get(name)
+        if value:
+            return value.strip()
+    for path in (
+        paths.CONFIG_DIR / "github_token",
+        Path.home() / ".config" / "kcolab" / "github_token",
+        Path.home() / ".config" / "github_token",
+        Path.home() / ".config" / "henny_github_token",
+    ):
+        try:
+            value = path.read_text().strip()
+        except OSError:
+            continue
+        if value:
+            return value
+    return ""
+
+
+def resolve_checkpoint_repo(cfg: "Config") -> str:
+    """The checkpoint repo for this user: explicit setting, else GitHub login."""
+    explicit = (getattr(cfg, "checkpoint_repo", "") or os.environ.get("KCOLAB_CHECKPOINT_REPO", "")).strip()
+    if explicit:
+        return explicit if "/" in explicit else ""
+    cache = paths.CONFIG_DIR / "github_login.txt"
+    login = ""
+    try:
+        login = cache.read_text().strip()
+    except OSError:
+        pass
+    if not login:
+        token = _github_token_for_repo()
+        if token and shutil.which("gh"):
+            try:
+                env = os.environ.copy()
+                env["GH_TOKEN"] = token
+                env["GITHUB_TOKEN"] = token
+                proc = subprocess.run(
+                    ["gh", "api", "user", "--jq", ".login"],
+                    capture_output=True, text=True, timeout=12, env=env,
+                )
+                if proc.returncode == 0 and proc.stdout.strip():
+                    login = proc.stdout.strip().splitlines()[-1].strip()
+                    if login:
+                        try:
+                            paths.ensure_dirs()
+                            cache.write_text(login)
+                        except OSError:
+                            pass
+            except (OSError, subprocess.SubprocessError):
+                pass
+        if not login:
+            try:
+                proc = subprocess.run(
+                    ["git", "config", "--global", "github.user"],
+                    capture_output=True, text=True, timeout=5,
+                )
+                if proc.returncode == 0 and proc.stdout.strip():
+                    login = proc.stdout.strip()
+            except (OSError, subprocess.SubprocessError):
+                pass
+    return f"{login}/kcolab-chats-backup" if login else ""
 
 
 def slugify(value: str) -> str:
@@ -206,6 +278,7 @@ def apply_settings(cfg: Config, data: dict) -> None:
     cfg.overlay = max(0.2, min(0.95, float(cfg.overlay or 0.74)))
     cfg.glass = max(0.2, min(0.92, float(cfg.glass or 0.55)))
     cfg.checkpoint_minutes = max(0, min(180, int(cfg.checkpoint_minutes or 0)))
+    cfg.terminal_fps = max(1, min(30, int(cfg.terminal_fps or 12)))
     cfg.tunnel = normalize_tunnel(cfg.tunnel)
     if cfg.notebook and not NOTEBOOK_RE.match(cfg.notebook):
         cfg.notebook = ""

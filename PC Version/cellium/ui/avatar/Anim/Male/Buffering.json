@@ -80,12 +80,6 @@
       true
     ],
     [
-      360,
-      110,
-      "eyebrow",
-      false
-    ],
-    [
       370,
       110,
       "eyebrow",
@@ -146,277 +140,283 @@
       false
     ],
     [
-      130,
+      470,
+      110,
+      "eyebrow",
+      false
+    ],
+    [
+      135,
       200,
       "eyelid",
       true
     ],
     [
-      130,
+      135,
       210,
       "eyelid",
       true
     ],
     [
-      140,
+      145,
       200,
       "eyelid",
       true
     ],
     [
-      140,
+      145,
       210,
       "eyelid",
       true
     ],
     [
-      150,
+      155,
       200,
       "eyelid",
       true
     ],
     [
-      150,
+      155,
       210,
       "eyelid",
       true
     ],
     [
-      160,
+      165,
       200,
       "eyelid",
       true
     ],
     [
-      160,
+      165,
       210,
       "eyelid",
       true
     ],
     [
-      170,
+      175,
       200,
       "eyelid",
       true
     ],
     [
-      170,
+      175,
       210,
       "eyelid",
       true
     ],
     [
-      180,
+      185,
       200,
       "eyelid",
       true
     ],
     [
-      180,
+      185,
       210,
       "eyelid",
       true
     ],
     [
-      190,
+      195,
       200,
       "eyelid",
       true
     ],
     [
-      190,
+      195,
       210,
       "eyelid",
       true
     ],
     [
-      200,
-      200,
-      "eyelid",
-      true
-    ],
-    [
-      200,
-      210,
-      "eyelid",
-      true
-    ],
-    [
-      210,
+      205,
       200,
       "eyelid",
       true
     ],
     [
-      210,
-      210,
-      "eyelid",
-      true
-    ],
-    [
-      220,
-      200,
-      "eyelid",
-      true
-    ],
-    [
-      220,
+      205,
       210,
       "eyelid",
       true
     ],
     [
-      370,
+      215,
+      200,
+      "eyelid",
+      true
+    ],
+    [
+      215,
+      210,
+      "eyelid",
+      true
+    ],
+    [
+      225,
+      200,
+      "eyelid",
+      true
+    ],
+    [
+      225,
+      210,
+      "eyelid",
+      true
+    ],
+    [
+      375,
       200,
       "eyelid",
       false
     ],
     [
-      370,
+      375,
       210,
       "eyelid",
       false
     ],
     [
-      380,
+      385,
       200,
       "eyelid",
       false
     ],
     [
-      380,
+      385,
       210,
       "eyelid",
       false
     ],
     [
-      390,
+      395,
       200,
       "eyelid",
       false
     ],
     [
-      390,
+      395,
       210,
       "eyelid",
       false
     ],
     [
-      400,
+      405,
       200,
       "eyelid",
       false
     ],
     [
-      400,
+      405,
       210,
       "eyelid",
       false
     ],
     [
-      410,
+      415,
       200,
       "eyelid",
       false
     ],
     [
-      410,
+      415,
       210,
       "eyelid",
       false
     ],
     [
-      420,
+      425,
       200,
       "eyelid",
       false
     ],
     [
-      420,
+      425,
       210,
       "eyelid",
       false
     ],
     [
-      430,
+      435,
       200,
       "eyelid",
       false
     ],
     [
-      430,
+      435,
       210,
       "eyelid",
       false
     ],
     [
-      440,
+      445,
       200,
       "eyelid",
       false
     ],
     [
-      440,
+      445,
       210,
       "eyelid",
       false
     ],
     [
-      450,
+      455,
       200,
       "eyelid",
       false
     ],
     [
-      450,
+      455,
       210,
       "eyelid",
       false
     ],
     [
-      460,
+      465,
       200,
       "eyelid",
       false
     ],
     [
-      460,
+      465,
       210,
       "eyelid",
       false
     ],
     [
-      270,
+      275,
       90,
       "exclamation",
       true
     ],
     [
-      276,
+      281,
       90,
       "exclamation",
       true
     ],
     [
-      300,
+      305,
       90,
       "exclamation",
       true
     ],
     [
-      306,
+      311,
       90,
       "exclamation",
       true
     ],
     [
-      330,
+      335,
       90,
       "exclamation",
       true
     ],
     [
-      336,
+      341,
       90,
       "exclamation",
       true

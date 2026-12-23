@@ -41,7 +41,7 @@ TAG = "kcolab-checkpoints"
 FORMAT = 4
 MAX_INTERVAL_MINUTES = 10
 WORKSPACE_INTERVAL_MINUTES = 360
-MAX_DELTAS = 10
+MAX_DELTAS = 4
 
 CORE_MANIFEST_ASSET = "kcolab-checkpoint-v4-core-manifest.json"
 CORE_BASE_PREFIX = "kcolab-checkpoint-v4-core-base-"
@@ -71,6 +71,11 @@ WATCH_LOG = "/root/.kcolab-checkpoint.log"
 
 #: Regenerable and huge; a core checkpoint is for user data, not caches.
 CORE_EXCLUDES = (
+    # Node-specific tunnel state (Tailscale node keys must never leave the box).
+    ".kcolab/tunnel",
+    ".kcolab/tailscale",
+    # Optional cloud-desktop logs / helper: recreated on demand.
+    ".kcolab/desktop",
     ".kcolab/pw-browsers",
     ".kcolab/cache",
     ".kcolab/apt",
@@ -78,11 +83,51 @@ CORE_EXCLUDES = (
     ".virtual_documents",
     SOURCE_DIR,
     "toolchains",
+    "PC_Release",
     "__pycache__",
     ".pytest_cache",
     ".mypy_cache",
+    ".ruff_cache",
+    ".tox",
     ".ipynb_checkpoints",
     ".kcolab/checkpoint-cache.json",
+    # Heavy, regenerable build/runtime trees at ANY depth. Agents routinely
+    # create these in sibling project repos; including them made every core
+    # checkpoint a 1.3 GB upload instead of a tiny changed-files delta.
+    "node_modules",
+    ".venv",
+    "venv",
+    "site-packages",
+    ".cache",
+    ".npm",
+    ".yarn",
+    ".pnpm-store",
+    ".bun",
+    ".deno",
+    ".cargo",
+    ".rustup",
+    ".gradle",
+    ".kotlin",
+    ".next",
+    ".nuxt",
+    ".turbo",
+    ".parcel-cache",
+    ".svelte-kit",
+    ".angular",
+    ".expo",
+    ".dart_tool",
+    ".m2",
+    ".pub-cache",
+    "build",
+    "dist",
+    "out",
+    "target",
+    "coverage",
+    "htmlcov",
+    "wandb",
+    "checkpoints",
+    "playwright-report",
+    "test-results",
 )
 
 #: Build output and git history are reproducible from GitHub.
@@ -97,7 +142,21 @@ WORKSPACE_EXCLUDES = (
     "__pycache__",
     ".pytest_cache",
     ".mypy_cache",
+    ".ruff_cache",
+    ".tox",
     ".ipynb_checkpoints",
+    "node_modules",
+    ".venv",
+    "venv",
+    "site-packages",
+    ".next",
+    ".nuxt",
+    ".turbo",
+    ".parcel-cache",
+    "dist",
+    "build",
+    "target",
+    "coverage",
 )
 
 #: Kept for older imports; the core scope is the default.
@@ -154,6 +213,9 @@ WATCH_LOCK = LOCK.with_name(LOCK.name + ".watch")
 CACHE = pathlib.Path("/tmp/kcolab-checkpoint-cache.json")
 LOG = pathlib.Path("/root/.kcolab-checkpoint.log")
 FORMAT = 4
+#: Skip single files larger than this in checkpoints (model weights, VM images,
+#: giant archives). They made the first snapshot take many minutes.
+MAX_FILE_BYTES = 128 * 1024 * 1024
 
 
 def log(message, to_stdout=True):
@@ -357,6 +419,11 @@ def scan_files(root, excludes, cached_files, prefix=""):
                 continue
             if not abs_path.is_file() or abs_path.is_symlink():
                 continue
+            if int(st.st_size) > MAX_FILE_BYTES and not key.startswith(".kcolab/opencode-data/"):
+                # Skip huge single files (model weights, VM images, giant
+                # archives), but NEVER skip the OpenCode chat mirror: chats are
+                # the entire point of the backup even when the DB is 250 MB+.
+                continue
             cached = cached_files.get(key) if isinstance(cached_files, dict) else None
             if (
                 isinstance(cached, dict)
@@ -421,6 +488,15 @@ def persist_chats():
                     try:
                         src.backup(dst)
                         dst.execute("PRAGMA journal_mode=DELETE")
+                        # Reclaim free pages after chat pruning so every
+                        # checkpoint doesn't re-upload megabytes of dead space.
+                        try:
+                            page = dst.execute("PRAGMA page_count").fetchone()[0]
+                            free = dst.execute("PRAGMA freelist_count").fetchone()[0]
+                            if page and free * 100 // max(1, page) >= 8:
+                                dst.execute("VACUUM")
+                        except sqlite3.Error:
+                            pass
                     finally:
                         dst.close()
                 finally:
@@ -449,12 +525,16 @@ def persist_chats():
             subprocess.run(
                 ["rsync", "-a", "--exclude=auth.json", "--exclude=opencode.db",
                  "--exclude=opencode.db-wal", "--exclude=opencode.db-shm",
+                 "--exclude=log", "--exclude=logs", "--exclude=tmp",
+                 "--exclude=cache", "--exclude=node_modules",
                  str(root) + "/", str(share) + "/"],
                 check=False,
             )
         if root_state.exists():
             subprocess.run(
-                ["rsync", "-a", str(root_state) + "/", str(state) + "/"],
+                ["rsync", "-a", "--exclude=log", "--exclude=logs", "--exclude=tmp",
+                 "--exclude=cache", "--exclude=node_modules",
+                 str(root_state) + "/", str(state) + "/"],
                 check=False,
             )
         repo = WORK / SOURCE_DIR
@@ -571,6 +651,21 @@ def extract_archive(archive_path, target):
     return False
 
 
+def extract_member(archive_path, target, rel):
+    """Extract a single member from a checkpoint archive (gz/zst/tar)."""
+    target = pathlib.Path(target)
+    target.mkdir(parents=True, exist_ok=True)
+    name = str(archive_path).lower()
+    if name.endswith(".zst") or name.endswith(".zstd"):
+        cmd = ["tar", "--zstd", "-xf", str(archive_path), "-C", str(target), "--", rel]
+    elif name.endswith(".tar.gz") or name.endswith(".tgz"):
+        cmd = ["tar", "-xzf", str(archive_path), "-C", str(target), "--", rel]
+    else:
+        cmd = ["tar", "-xf", str(archive_path), "-C", str(target), "--", rel]
+    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=900)
+    return proc.returncode == 0 and (target / rel).exists()
+
+
 def apply_deleted(target, deleted):
     root = pathlib.Path(target).resolve()
     for rel in deleted or []:
@@ -645,7 +740,7 @@ def snapshot(args, scope=None):
             fcntl.flock(lock_handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             print("KCOLAB_BACKUP_BUSY", flush=True)
-            return 0
+            return 2
         ensure_release(env)
         assets = list_assets(env)
         with tempfile.TemporaryDirectory(prefix="kcolab-ckpt-") as td:
@@ -752,6 +847,13 @@ def snapshot(args, scope=None):
                 "created": time.time(),
                 "compression": ext,
             }
+            if scope == "core":
+                # Lets a restore decide in one tiny manifest read whether the
+                # box already has as many chats as the backup (then it pulls
+                # nothing at all instead of re-downloading the whole chain).
+                new_manifest["sessions"] = session_count(
+                    WORK / ".kcolab/opencode-data/share/opencode.db"
+                )
             manifest_path = pathlib.Path(td) / cfg["manifest"]
             manifest_path.write_text(
                 json.dumps(new_manifest, separators=(",", ":")),
@@ -761,7 +863,11 @@ def snapshot(args, scope=None):
                 return 1
 
             referenced = {str(s.get("asset")) for s in steps if s.get("asset")}
-            legacy_scope = set(cfg["legacy"])
+            has_v4_base = any(
+                str(step.get("asset", "")).startswith(cfg["base_prefix"])
+                for step in steps
+            )
+            legacy_scope = set(cfg["legacy"]) if has_v4_base else set()
             for old_name in list_assets(env):
                 if old_name == cfg["manifest"] or old_name in referenced:
                     continue
@@ -787,6 +893,13 @@ def snapshot(args, scope=None):
 def restore_scope(env, td, target, cfg, require_chats):
     manifest = load_manifest(td, env, cfg["manifest"])
     if manifest is not None:
+        if require_chats:
+            remote_sessions = int(manifest.get("sessions") or 0)
+            local_sessions = session_count(target / ".kcolab/opencode-data/share/opencode.db")
+            if remote_sessions > 0 and local_sessions >= remote_sessions:
+                # The box already has every chat the backup knows about; do not
+                # pull the multi-GB archive chain just to overwrite newer files.
+                return "current", local_sessions
         steps = manifest.get("steps", [])
         names = [str(step.get("asset") or "") for step in steps]
         downloaded = download_assets(names, td, env)
@@ -862,6 +975,75 @@ def restore(args):
         return 0
 
 
+def inspect_snapshot(args):
+    token = token_text(args.token)
+    if not token:
+        print("KCOLAB_BACKUP_NO_TOKEN", flush=True)
+        return 1
+    env = gh_env(token)
+    with tempfile.TemporaryDirectory(prefix="kcolab-inspect-") as td:
+        manifest = load_manifest(td, env, CORE_MANIFEST_ASSET)
+        if manifest is None:
+            print("KCOLAB_INSPECT_NONE", flush=True)
+            return 1
+        files = manifest.get("files", {}) if isinstance(manifest.get("files"), dict) else {}
+        rows = sorted(
+            ((int(info.get("s", 0) or 0), str(path)) for path, info in files.items() if isinstance(info, dict)),
+            reverse=True,
+        )
+        payload = {
+            "generation": int(manifest.get("generation") or 0),
+            "created": float(manifest.get("created") or 0),
+            "sessions": int(manifest.get("sessions") or 0),
+            "steps": len(manifest.get("steps") or []),
+            "count": len(rows),
+            "total": sum(size for size, _path in rows),
+            "files": [{"p": path, "s": size} for size, path in rows[:600]],
+        }
+        print("KCOLAB_INSPECT " + json.dumps(payload), flush=True)
+    return 0
+
+
+def restore_one(args):
+    token = token_text(args.token)
+    if not token:
+        print("KCOLAB_BACKUP_NO_TOKEN", flush=True)
+        return 1
+    rel = str(args.path or "").strip().replace(os.sep, "/").lstrip("/")
+    if not rel or ".." in pathlib.PurePosixPath(rel).parts:
+        print("KCOLAB_RESTORE_ONE_BAD_PATH", flush=True)
+        return 1
+    target = pathlib.Path(args.target or WORK)
+    env = gh_env(token)
+    with tempfile.TemporaryDirectory(prefix="kcolab-one-") as td:
+        manifest = load_manifest(td, env, CORE_MANIFEST_ASSET)
+        if manifest is None or rel not in (manifest.get("files") or {}):
+            print("KCOLAB_RESTORE_ONE_MISSING", flush=True)
+            return 1
+        steps = manifest.get("steps", [])
+        names = [str(step.get("asset") or "") for step in steps]
+        downloaded = download_assets(names, td, env)
+        restored = False
+        for step in steps:
+            asset = str(step.get("asset") or "")
+            if asset:
+                archive = downloaded.get(asset)
+                if archive is None:
+                    print("KCOLAB_RESTORE_ONE_DOWNLOAD_FAILED", flush=True)
+                    return 1
+                if extract_member(archive, target, rel):
+                    restored = True
+            for gone in step.get("deleted") or []:
+                if str(gone) == rel:
+                    try:
+                        (target / rel).unlink()
+                    except OSError:
+                        pass
+                    restored = False
+        print("KCOLAB_RESTORE_ONE_OK" if restored else "KCOLAB_RESTORE_ONE_ABSENT", flush=True)
+        return 0 if restored else 1
+
+
 def watch(args):
     watch_handle = WATCH_LOCK.open("a")
     try:
@@ -883,14 +1065,29 @@ def watch(args):
         return 0
     next_core = 0.0
     next_workspace = time.time() + 120
+    request_path = WORK / ".kcolab" / "checkpoint-request"
     while True:
         now = time.time()
-        if now >= next_core:
+        try:
+            requested = request_path.exists()
+        except OSError:
+            requested = False
+        if requested:
             try:
-                snapshot(args, "core")
+                request_path.unlink()
+            except OSError:
+                pass
+            log("manual checkpoint requested")
+            now = next_core = 0.0
+        if now >= next_core:
+            rc = 0
+            try:
+                rc = snapshot(args, "core")
             except Exception:
                 log("core snapshot error:\n" + traceback.format_exc()[-800:])
-            next_core = time.time() + minutes * 60
+            # If another upload held the lock, retry in 45s instead of waiting a
+            # whole interval; otherwise use the configured cadence.
+            next_core = time.time() + (45 if rc == 2 else minutes * 60)
         if workspace_minutes > 0 and now >= next_workspace:
             try:
                 snapshot(args, "workspace")
@@ -930,6 +1127,10 @@ def parse_args(argv):
     p_rest = sub.add_parser("restore")
     p_rest.add_argument("target", nargs="?")
     p_rest.add_argument("--no-workspace", action="store_true")
+    sub.add_parser("inspect")
+    p_one = sub.add_parser("restore-one")
+    p_one.add_argument("path")
+    p_one.add_argument("--target", default="")
     p_watch = sub.add_parser("watch")
     p_watch.add_argument("minutes", type=int, nargs="?", default=10)
     p_watch.add_argument("--workspace-minutes", type=int, default=360)
@@ -977,6 +1178,10 @@ def parse_args(argv):
     if args.cmd == "restore":
         args.target = args.target or str(WORK)
         return restore(args)
+    if args.cmd == "inspect":
+        return inspect_snapshot(args)
+    if args.cmd == "restore-one":
+        return restore_one(args)
     if args.cmd == "watch":
         return watch(args)
     return 1
@@ -1139,6 +1344,25 @@ def _snapshot_result(
     return {"ok": True, "bytes": size, "asset": label}
 
 
+def request_snapshot(alias: str, on_log: Callable[[str], None] | None = None) -> bool:
+    """Ask the box watch loop for an immediate checkpoint (no lock collision).
+
+    Returns False when no box-side loop is armed, so the caller can fall back
+    to a direct snapshot.
+    """
+    say = on_log or (lambda _message: None)
+    command = (
+        "mkdir -p /kaggle/working/.kcolab; "
+        "if tmux has-session -t kcbackup 2>/dev/null; then "
+        "touch /kaggle/working/.kcolab/checkpoint-request; echo KCOLAB_REQUEST_OK; "
+        "else echo KCOLAB_NO_WATCH; fi"
+    )
+    output = _ssh(alias, command, timeout=60)
+    ok = "KCOLAB_REQUEST_OK" in output
+    say("Checkpoint requested from the box watch loop." if ok else "Box checkpoint loop is not running.")
+    return ok
+
+
 def snapshot(alias: str, on_log: Callable[[str], None] | None = None) -> dict:
     """Incrementally snapshot the small core data (chats + user files) on the box."""
     return _snapshot_result(alias, "core", on_log)
@@ -1163,6 +1387,20 @@ def restore(
     say = on_log or (lambda _message: None)
     _install_helper(alias)
     workspace_flag = "" if with_workspace else " --no-workspace"
+    if with_workspace:
+        # The workspace checkpoint is only for a box that lost its files.
+        # Restoring it over an existing source tree is how a live session's
+        # uncommitted work got reverted - so check first and never overwrite.
+        probe = _ssh(
+            alias,
+            "if [ -d /kaggle/working/CelSuite_Cellium_Source_Code ] && "
+            "[ -n \"$(ls -A /kaggle/working/CelSuite_Cellium_Source_Code 2>/dev/null | head -1)\" ]; "
+            "then echo KCOLAB_WORKSPACE_PRESENT; else echo KCOLAB_WORKSPACE_MISSING; fi",
+            timeout=60,
+        )
+        if "KCOLAB_WORKSPACE_PRESENT" in probe:
+            workspace_flag = " --no-workspace"
+            say("Workspace already on the box - skipping the workspace archive download.")
     output = _ssh(
         alias,
         f"python3 {shlex.quote(HELPER_PATH)} restore {shlex.quote(target)}{workspace_flag}",
@@ -1191,6 +1429,37 @@ def restore(
     if "KCOLAB_BACKUP_WORKSPACE" in output:
         say("Source workspace restored too (build output and toolchains stay regenerable).")
     return 1
+
+
+def inspect(alias: str, on_log: Callable[[str], None] | None = None) -> dict:
+    """Read the checkpoint manifest and return the summary + largest files."""
+    _install_helper(alias)
+    output = _ssh(alias, f"python3 {shlex.quote(HELPER_PATH)} inspect", timeout=240)
+    for line in output.splitlines():
+        if line.startswith("KCOLAB_INSPECT "):
+            try:
+                data = json.loads(line.split(" ", 1)[1])
+                return data if isinstance(data, dict) else {}
+            except ValueError:
+                return {}
+    return {}
+
+
+def restore_file(
+    alias: str,
+    rel_path: str,
+    on_log: Callable[[str], None] | None = None,
+    target: str = WORK_DIR,
+) -> bool:
+    """Restore exactly one file from the checkpoint chain (no full archive apply)."""
+    _install_helper(alias)
+    output = _ssh(
+        alias,
+        f"python3 {shlex.quote(HELPER_PATH)} restore-one {shlex.quote(rel_path)} "
+        f"--target {shlex.quote(target)}",
+        timeout=1800,
+    )
+    return "KCOLAB_RESTORE_ONE_OK" in output
 
 
 def render_watch_script(

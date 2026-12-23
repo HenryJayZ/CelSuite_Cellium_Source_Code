@@ -1,0 +1,62 @@
+name: Build Cellium Windows Desktop
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag_name:
+        description: 'Release label (for the artifact name)'
+        required: false
+        default: 'v2612.22.1'
+
+permissions:
+  contents: read
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    timeout-minutes: 150
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12 x64
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          architecture: x64
+
+      - name: Install build + runtime dependencies
+        shell: bash
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install nuitka ordered-set zstandard PySide6-Essentials requests openai numpy mistune emoji pygame sounddevice soundfile edge-tts Pillow scipy httpx pyte kaggle playwright
+
+      - name: Build compact Windows onefile
+        shell: bash
+        working-directory: 'PC Version'
+        env:
+          CELSTUDIO_PYTHON_BIN: python
+          NUITKA_JOBS: '4'
+        run: |
+          python -m nuitka --version
+          python build_nuitka.py --run=onefile
+
+      - name: Collect executable
+        shell: bash
+        run: |
+          mkdir -p out
+          ls -la "PC Version/dist" || true
+          find "PC Version/dist" -maxdepth 1 -type f -iname '*.exe' -exec cp {} out/ \;
+          cd out
+          for f in *.exe; do
+            [ -f "$f" ] || continue
+            mv "$f" "CelSuite.Cellium-${{ github.event.inputs.tag_name || 'v2612.22.1' }}-Windows-x86_64.exe"
+          done
+          ls -lh
+
+      - name: Upload Windows artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: cellium-windows-x64
+          path: out/*.exe
+          if-no-files-found: error

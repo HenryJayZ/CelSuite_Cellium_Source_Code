@@ -1404,6 +1404,30 @@ fun VoiceAndAudioLabCard(
             }
         }
 
+        // 3b. Background AI Voice Noise Filter
+        GlassCard(shape = RoundedCornerShape(22.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Icon(Icons.Rounded.Shield, contentDescription = null, tint = CelEmeraldThought)
+                Column {
+                    Text("AI Voice Noise Filter", style = MaterialTheme.typography.titleMedium, color = CelTextPrimary)
+                    Text("Background AI checks each transcript against the chat before it appears or sends. Mic stays live; steady music/background noise is rejected.", style = MaterialTheme.typography.labelSmall, color = CelTextSecondary)
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            SettingSwitchRow("Filter music/noise with background AI (Chat & Live)", prefs.voiceAiFilterEnabled) { enabled ->
+                scope.launch {
+                    viewModel.prefsStore.updateVoiceAiFilter(enabled)
+                    viewModel.notifyPrefsChangedForSync()
+                    viewModel.showSettingsFeedback(if (enabled) "AI voice noise filter enabled." else "AI voice noise filter disabled.")
+                }
+            }
+            Text(
+                text = "Also active: hardware NoiseSuppressor, software high-pass/spectral gate, and steady-loudness detection so loud rooms do not keep the mic stuck.",
+                style = MaterialTheme.typography.labelSmall,
+                color = CelTextMuted,
+            )
+        }
+
         // 4. Cel Typing Speed, Mood Engine & Sound Effects
         GlassCard(shape = RoundedCornerShape(22.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {

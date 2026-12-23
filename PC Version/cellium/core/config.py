@@ -41,7 +41,7 @@ warnings.filterwarnings(
     category=UserWarning,
 )
 
-APP_VERSION = "v2612.19.4"
+APP_VERSION = "v2612.22.1"
 
 # ============================================================
 # GLOBAL REAL-TIME LOGGING SYSTEM - Immediate stdout/stderr flush
@@ -648,6 +648,7 @@ DEFAULT_SETTINGS = {
     # Live mic behaviour
     "live_push_to_talk": False,
     "live_auto_send": True,
+    "voice_ai_filter_enabled": True,
     "live_mic_muted": False,
     # How long the mic must hear near-silence before it decides you stopped
     # talking, then transcribes and sends. 2 s is a natural end of sentence;
@@ -704,6 +705,7 @@ DEFAULT_SETTINGS = {
     "offline_top_p": 0.9,
     "offline_repeat_penalty": 1.1,
     "auto_load_offline_to_ram": False,
+    "auto_compact": False,
     # Offline GGUF label switches. Size is shown by default, the word
     # "Offline" is hidden by default, and the size trails the filename.
     "show_offline_model_size": True,

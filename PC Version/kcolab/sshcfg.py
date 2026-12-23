@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import shlex
+import signal
 import subprocess
 from pathlib import Path
 
@@ -109,8 +110,10 @@ def _write_managed(alias: str, host: str, extra: list[str]) -> None:
         f"    HostName {host}",
         *extra,
         "    User root",
-        "    ServerAliveInterval 30",
-        "    ServerAliveCountMax 240",
+        "    ConnectTimeout 10",
+        "    ServerAliveInterval 15",
+        # 15 s x 4 = a dead tunnel is detected in ~60 s, not two hours.
+        "    ServerAliveCountMax 4",
         "    TCPKeepAlive yes",
         "    StrictHostKeyChecking no",
         "    UserKnownHostsFile /dev/null",
@@ -154,11 +157,81 @@ def clear_block() -> None:
         config.unlink(missing_ok=True)
 
 
+def _kill_group(proc: subprocess.Popen) -> None:
+    """Kill SSH *and* its ProxyCommand child (``tailscale nc``, cloudflared…).
+
+    ``subprocess.run(timeout=…)`` only kills the direct child.  The proxy keeps
+    its own pipe open and the orphaned process holds the tunnel forever, which
+    is exactly how a dead box produced a 15-minute restore hang.
+    """
+    try:
+        os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+    except (OSError, ProcessLookupError):
+        try:
+            proc.kill()
+        except OSError:
+            pass
+
+
+def run_argv(
+    argv: list[str],
+    *,
+    timeout: float = 60,
+    data: bytes | None = None,
+) -> subprocess.CompletedProcess:
+    """Run *argv* in its own process group; kill the whole group on timeout."""
+    proc = subprocess.Popen(
+        argv,
+        stdin=subprocess.PIPE if data is not None else subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        start_new_session=True,
+    )
+    try:
+        out, err = proc.communicate(data, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        _kill_group(proc)
+        try:
+            proc.communicate(timeout=5)
+        except subprocess.TimeoutExpired:
+            pass
+        raise
+    return subprocess.CompletedProcess(argv, proc.returncode, out, err)
+
+
+def run_ssh(
+    alias: str,
+    command: str,
+    *,
+    timeout: float = 60,
+    data: bytes | None = None,
+    extra: tuple[str, ...] = (),
+) -> subprocess.CompletedProcess:
+    """SSH with short keepalives and process-group cleanup on timeout."""
+    argv = [
+        "ssh",
+        "-o",
+        "BatchMode=yes",
+        "-o",
+        "ConnectTimeout=12",
+        "-o",
+        "ConnectionAttempts=1",
+        "-o",
+        "ServerAliveInterval=15",
+        "-o",
+        "ServerAliveCountMax=4",
+        *extra,
+        alias,
+        command,
+    ]
+    return run_argv(argv, timeout=timeout, data=data)
+
+
 def reachable(alias: str, timeout: int = 8) -> bool:
     if not alias:
         return False
     try:
-        proc = subprocess.run(
+        proc = run_argv(
             [
                 "ssh",
                 "-T",
@@ -166,11 +239,14 @@ def reachable(alias: str, timeout: int = 8) -> bool:
                 "BatchMode=yes",
                 "-o",
                 f"ConnectTimeout={timeout}",
+                "-o",
+                "ServerAliveInterval=10",
+                "-o",
+                "ServerAliveCountMax=2",
                 alias,
                 "true",
             ],
-            capture_output=True,
-            timeout=timeout + 15,
+            timeout=timeout + 12,
         )
     except (OSError, subprocess.SubprocessError):
         return False

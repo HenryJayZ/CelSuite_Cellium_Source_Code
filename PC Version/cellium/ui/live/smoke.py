@@ -70,14 +70,23 @@ class SmokeField(QWidget):
         self._speaker_mode = "idle"
         self._talking = False
         self._user_rms = 0.0
+        self._enabled = True
 
         self._timer = QTimer(self)
         self._timer.setInterval(33)
         self._timer.timeout.connect(self._tick)
         self._timer.start()
 
+    def set_enabled(self, enabled: bool) -> None:
+        self._enabled = bool(enabled)
+        if self._enabled:
+            self.start()
+        else:
+            self._timer.stop()
+        self.update()
+
     def start(self) -> None:
-        if not self._timer.isActive():
+        if not self._timer.isActive() and self._enabled:
             self._last_t = time.monotonic()
             self._timer.start()
 
@@ -122,6 +131,8 @@ class SmokeField(QWidget):
         self._target_energy = max(self._target_energy, min(1.0, float(strength)))
 
     def _tick(self) -> None:
+        if not self._enabled:
+            return
         now = time.monotonic()
         dt = max(0.005, min(0.10, now - self._last_t))
         self._last_t = now
@@ -140,6 +151,8 @@ class SmokeField(QWidget):
             self.update()
 
     def paintEvent(self, _event) -> None:
+        if not getattr(self, "_enabled", True):
+            return
         w = float(self.width())
         h = float(self.height())
         if w < 10 or h < 10:

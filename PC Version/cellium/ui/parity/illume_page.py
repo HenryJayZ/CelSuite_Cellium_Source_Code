@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import html
+import json
 import os
 import time
 from datetime import datetime
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import Qt, QThread, QTimer, Signal
 from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import (
     QComboBox,
@@ -51,9 +52,104 @@ class IllumePage(QWidget):
         self._kaggle_worker = None
         self._generating = False
         self._artworks: list[dict] = []
+        self._active_spec: dict | None = None
+        self._kolab_worker = None
         self._build_ui()
         self._load_from_settings()
         self.refresh_gallery()
+        self._queue_timer = QTimer(self)
+        self._queue_timer.setInterval(20000)
+        self._queue_timer.timeout.connect(self._drain_offline_queue)
+        self._queue_timer.start()
+        QTimer.singleShot(4000, self._drain_offline_queue)
+
+    # ------------------------------------------------------------------ offline queue
+
+    @staticmethod
+    def _offline_queue_path():
+        return multi_imagine.GALLERY_DIR.parent / "illume_offline_queue.json"
+
+    def _load_offline_queue(self) -> list[dict]:
+        try:
+            path = self._offline_queue_path()
+            if not path.exists():
+                return []
+            data = json.loads(path.read_text(encoding="utf-8"))
+            return data if isinstance(data, list) else []
+        except Exception:
+            return []
+
+    def _save_offline_queue(self, queue: list[dict]) -> None:
+        try:
+            path = self._offline_queue_path()
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps(queue[-50:], ensure_ascii=False, indent=2), encoding="utf-8")
+        except Exception:
+            pass
+
+    def _enqueue_offline(self, spec: dict) -> None:
+        queue = self._load_offline_queue()
+        queue.append(spec)
+        self._save_offline_queue(queue)
+
+    @staticmethod
+    def _is_offline_error(message: str) -> bool:
+        low = str(message or "").lower()
+        return any(token in low for token in (
+            "unable to resolve", "getaddrinfo", "failed to resolve", "name or service not known",
+            "connection error", "connection refused", "connection reset", "max retries exceeded",
+            "network is unreachable", "offline", "timed out", "timeout", "no internet",
+            "nodename nor servname", "temporary failure in name resolution",
+        ))
+
+    def _snapshot_spec(self) -> dict:
+        return {
+            "provider": self._current_provider_id(),
+            "prompt": self.edit_prompt.toPlainText(),
+            "sticky": self.edit_sticky.text(),
+            "negative": self.edit_negative.text(),
+            "size": self.size_combo.currentText(),
+            "seed": self.edit_seed.text(),
+            "model": self.model_combo.currentText().strip(),
+            "batch": int(self.batch_spin.value()),
+        }
+
+    def _apply_spec(self, spec: dict) -> None:
+        pid = str(spec.get("provider") or "pollinations")
+        idx = self.provider_combo.findData(pid)
+        if idx >= 0:
+            self.provider_combo.blockSignals(True)
+            self.provider_combo.setCurrentIndex(idx)
+            self.provider_combo.blockSignals(False)
+            self._provider_changed()
+        self.edit_prompt.setPlainText(str(spec.get("prompt") or ""))
+        self.edit_sticky.setText(str(spec.get("sticky") or ""))
+        self.edit_negative.setText(str(spec.get("negative") or ""))
+        size = str(spec.get("size") or "")
+        if size and self.size_combo.findText(size) >= 0:
+            self.size_combo.setCurrentText(size)
+        self.edit_seed.setText(str(spec.get("seed") or ""))
+        model = str(spec.get("model") or "")
+        if model:
+            if self.model_combo.findText(model) < 0:
+                self.model_combo.addItem(model)
+            self.model_combo.setCurrentText(model)
+        try:
+            self.batch_spin.setValue(max(1, min(8, int(spec.get("batch") or 1))))
+        except Exception:
+            pass
+
+    def _drain_offline_queue(self) -> None:
+        if self._generating:
+            return
+        queue = self._load_offline_queue()
+        if not queue:
+            return
+        spec = queue.pop(0)
+        self._save_offline_queue(queue)
+        self._apply_spec(spec)
+        self.status_label.setText("Retrying queued Illume job…")
+        self._generate()
 
     def _settings(self) -> dict:
         settings = getattr(self.mw, "settings", None)
@@ -432,6 +528,7 @@ class IllumePage(QWidget):
         full_prompt = f"{prompt}, {sticky}" if sticky else prompt
         pid = self._current_provider_id()
         self._sync_settings_from_ui()
+        self._active_spec = self._snapshot_spec()
         self._generating = True
         self.btn_generate.setEnabled(False)
         self.btn_stop.setEnabled(True)
@@ -461,6 +558,47 @@ class IllumePage(QWidget):
 
     def _generate_kaggle(self, full_prompt: str) -> None:
         preset = self.model_combo.currentText().strip() or str(self._settings().get("kaggle_preset", ""))
+        settings = self._settings()
+        image_url = str(settings.get("kolab_image_url") or "").strip()
+        accel = str(settings.get("kolab_accelerator") or "GPU").lower()
+        gpu_on = bool(settings.get("kolab_gpu_enabled", True)) and not ("cpu" in accel and "gpu" not in accel)
+        if image_url and gpu_on:
+            width, height = multi_imagine.parse_size(self.size_combo.currentText(), (832, 1216))
+            seed = self._parse_seed()
+            batch = int(self.batch_spin.value())
+            preset_obj = next((p for p in MODEL_PRESETS if p.get("name") == preset), None) or {}
+            steps = int(preset_obj.get("steps", settings.get("kaggle_steps", 8)) or 8)
+            guidance = float(preset_obj.get("guidance", settings.get("kaggle_guidance", 2.0)) or 0.0)
+            outer = self
+
+            class _KolabGpuWorker(QThread):
+                done = Signal(object)
+                failed = Signal(str)
+
+                def run(self):
+                    try:
+                        results = multi_imagine.generate_kolab_gpu(
+                            settings, full_prompt,
+                            negative=outer.edit_negative.text().strip(),
+                            width=width, height=height, seed=seed,
+                            steps=steps, guidance=guidance, batch=batch,
+                        )
+                        self.done.emit(results)
+                    except Exception as exc:
+                        self.failed.emit(str(exc))
+
+            self._kolab_worker = _KolabGpuWorker(outer)
+            self._kolab_worker.done.connect(self._on_remote_done)
+            # Fall back to the classic/Kaggle backend if the Kolab box is unreachable.
+            self._kolab_worker.failed.connect(lambda msg: self._fallback_kaggle_backend(preset, full_prompt, f"Kolab GPU unavailable ({msg[:80]}) - using Kaggle backend…"))
+            self._kolab_worker.finished.connect(self._kolab_worker.deleteLater)
+            self._kolab_worker.start()
+            return
+        self._fallback_kaggle_backend(preset, full_prompt)
+
+    def _fallback_kaggle_backend(self, preset: str, full_prompt: str, notice: str = "") -> None:
+        if notice:
+            self.status_label.setText(notice)
         try:
             backend = self.mw._build_kaggle_backend(preset)
         except Exception as exc:
@@ -549,9 +687,17 @@ class IllumePage(QWidget):
         self._generation_finished(f"❌ {str(message)[:260]}", error=True)
 
     def _generation_finished(self, message: str, error: bool = False) -> None:
+        if error and self._is_offline_error(message) and self._active_spec:
+            self._enqueue_offline(self._active_spec)
+            self._active_spec = None
+            message = "📥 Offline - job saved to the Illume queue and will retry automatically when internet returns."
+            error = False
+        elif not error:
+            self._active_spec = None
         self._generating = False
         self._worker = None
         self._kaggle_worker = None
+        self._kolab_worker = None
         self.btn_generate.setEnabled(True)
         self.btn_stop.setEnabled(False)
         self.status_label.setText(message)
@@ -570,6 +716,9 @@ class IllumePage(QWidget):
                 backend = getattr(self._kaggle_worker, "_backend", None)
                 if backend is not None and hasattr(backend, "cancel_current"):
                     backend.cancel_current()
+            if self._kolab_worker is not None and self._kolab_worker.isRunning():
+                self._kolab_worker.terminate()
+                self._kolab_worker.wait(1500)
         except Exception:
             pass
         self.status_label.setText("Stopping render…")

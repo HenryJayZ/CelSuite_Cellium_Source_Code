@@ -6,6 +6,9 @@ import android.media.MediaPlayer
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -839,31 +842,85 @@ class CelliumTtsEngine(
         }
     }
 
+    /**
+     * Split speech into short (~15 word) chunks on sentence/word boundaries so the
+     * first words start playing almost immediately while later chunks are still
+     * being synthesized. Every chunk is played in order, so the result sounds like
+     * one continuous sentence with no error tone between pieces.
+     */
+    private fun splitSpeechChunks(text: String, maxWords: Int = 15, maxChars: Int = 190): List<String> {
+        val words = text.trim().split(Regex("\\s+")).filter { it.isNotBlank() }
+        if (words.isEmpty()) return emptyList()
+        val chunks = mutableListOf<String>()
+        val current = StringBuilder()
+        var count = 0
+        fun flush() {
+            if (current.isNotEmpty()) {
+                chunks.add(current.toString().trim())
+                current.clear()
+                count = 0
+            }
+        }
+        for (word in words) {
+            val projected = current.length + (if (current.isEmpty()) 0 else 1) + word.length
+            if (count >= maxWords || (projected > maxChars && count >= 4)) flush()
+            if (current.isNotEmpty()) current.append(' ')
+            current.append(word)
+            count++
+            if (count >= 6 && Regex("[.!?…,:;]$").containsMatchIn(word)) flush()
+        }
+        flush()
+        return chunks
+    }
+
     private suspend fun speakEdgeNeural(
         text: String,
         voiceName: String,
         pitch: Float,
         speechRate: Float,
         onStart: (() -> Unit)?,
-    ): Boolean {
+    ): Boolean = coroutineScope {
         val clampedPitch = pitch.coerceIn(0.25f, 2.50f)
         // Edge SSML handles moderate pitch cleanly; apply extra pitch multiplier on MediaPlayer for extreme low/high
         val ssmlPitch = clampedPitch.coerceIn(0.60f, 1.60f)
         val residualMediaPitch = (clampedPitch / ssmlPitch).coerceIn(0.40f, 2.00f)
-        val (firstBytes, shouldRetryClock) = synthesizeEdgeAttempt(text, voiceName, ssmlPitch, speechRate)
-        val mp3Bytes = if (firstBytes != null && firstBytes.size >= 256) {
-            firstBytes
-        } else if (shouldRetryClock) {
-            synthesizeEdgeAttempt(text, voiceName, ssmlPitch, speechRate).first
-        } else {
-            null
+        val chunks = splitSpeechChunks(text)
+        if (chunks.isEmpty()) return@coroutineScope false
+
+        suspend fun synth(chunk: String): ByteArray? {
+            val (firstBytes, shouldRetryClock) = synthesizeEdgeAttempt(chunk, voiceName, ssmlPitch, speechRate)
+            return if (firstBytes != null && firstBytes.size >= 256) {
+                firstBytes
+            } else if (shouldRetryClock) {
+                synthesizeEdgeAttempt(chunk, voiceName, ssmlPitch, speechRate).first
+            } else {
+                null
+            }
         }
-        if (mp3Bytes == null || mp3Bytes.size < 256) return false
-        val cacheFile = File(appContext.cacheDir, "cel_edge_tts.mp3")
-        runCatching {
-            FileOutputStream(cacheFile).use { it.write(mp3Bytes) }
-        }.onFailure { return false }
-        return playAudioFileBlocking(cacheFile, pitch = residualMediaPitch, speechRate = 1.0f, onStart = onStart)
+
+        var started = false
+        var next: Deferred<ByteArray?>? = async { synth(chunks[0]) }
+        for ((idx, _chunk) in chunks.withIndex()) {
+            val mp3Bytes = next?.await()
+            next = if (idx + 1 < chunks.size) async { synth(chunks[idx + 1]) } else null
+            if (mp3Bytes == null || mp3Bytes.size < 256) return@coroutineScope false
+            val cacheFile = File(appContext.cacheDir, "cel_edge_tts_$idx.mp3")
+            runCatching {
+                FileOutputStream(cacheFile).use { it.write(mp3Bytes) }
+            }.onFailure { return@coroutineScope false }
+            val played = playAudioFileBlocking(
+                cacheFile,
+                pitch = residualMediaPitch,
+                speechRate = 1.0f,
+                onStart = if (!started) {
+                    started = true
+                    onStart
+                } else null,
+            )
+            if (!played) return@coroutineScope false
+            runCatching { cacheFile.delete() }
+        }
+        true
     }
 
     private suspend fun synthesizeEdgeAttempt(
@@ -983,7 +1040,7 @@ class CelliumTtsEngine(
         speechRate: Float,
         onStart: (() -> Unit)?,
     ): Boolean {
-        val chunks = splitIntoTtsChunks(text, maxChars = 280)
+        val chunks = splitSpeechChunks(text, maxWords = 15, maxChars = 280)
         if (chunks.isEmpty()) return false
         var started = false
         for ((idx, chunk) in chunks.withIndex()) {
@@ -1046,7 +1103,7 @@ class CelliumTtsEngine(
         speechRate: Float,
         onStart: (() -> Unit)?,
     ): Boolean {
-        val chunks = splitIntoTtsChunks(text, maxChars = 240)
+        val chunks = splitSpeechChunks(text, maxWords = 15, maxChars = 240)
         if (chunks.isEmpty()) return false
         var started = false
         for ((idx, chunk) in chunks.withIndex()) {
@@ -1109,7 +1166,7 @@ class CelliumTtsEngine(
         speechRate: Float,
         onStart: (() -> Unit)?,
     ): Boolean {
-        val chunks = splitIntoTtsChunks(text, maxChars = 185)
+        val chunks = splitSpeechChunks(text, maxWords = 15, maxChars = 185)
         if (chunks.isEmpty()) return false
         var started = false
         for ((idx, chunk) in chunks.withIndex()) {

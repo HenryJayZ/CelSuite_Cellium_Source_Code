@@ -15,7 +15,7 @@ import subprocess
 from pathlib import PurePosixPath
 from typing import Callable
 
-from . import api
+from . import api, sshcfg
 from .errors import KcolabError
 
 #: Files that belong to the *current* session and must never be overwritten.
@@ -25,56 +25,44 @@ SKIP_RESTORE = {
     ".kcolab/pinggy.log",
     ".kcolab/sshx.log",
 }
-#: Regenerable directories that made previous-version restore slow and huge.
-SKIP_PREFIXES = (
-    ".kcolab/pw-browsers/",
-    ".kcolab/cache/",
-    ".kcolab/apt/",
-    ".virtual_documents/",
-)
-SKIP_PARTS = {"__pycache__", ".pytest_cache", ".mypy_cache", ".ipynb_checkpoints"}
 
-RESTORE_SCRIPT = r'''import concurrent.futures, json, pathlib, urllib.request
+#: Regenerable caches and node-specific Tailscale state must never be taken
+#: from an older Kaggle version output.
+SKIP_PREFIXES = (
+    ".kcolab/tunnel/",
+    ".kcolab/tailscale/",
+    ".kcolab/cache/",
+    ".kcolab/pw-browsers/",
+    ".kcolab/apt/",
+)
+
+RESTORE_SCRIPT = r'''import json, pathlib, urllib.request
 
 plan = json.load(open("/tmp/kcolab_restore.json"))
 root = pathlib.Path("/kaggle/working")
-
-
-def fetch_one(item):
+done = 0
+failed = 0
+for item in plan:
     name = str(item.get("name") or "")
     url = str(item.get("url") or "")
     if not name or not url:
-        return (name, "bad item")
+        continue
     parts = pathlib.PurePosixPath(name).parts
     if name.startswith("/") or ".." in parts:
-        return (name, "unsafe path")
+        continue
     target = root / name
     target.parent.mkdir(parents=True, exist_ok=True)
-    last_error = ""
-    for attempt in range(2):
-        try:
-            with urllib.request.urlopen(url, timeout=90) as src, target.open("wb") as dst:
-                while True:
-                    chunk = src.read(1 << 20)
-                    if not chunk:
-                        break
-                    dst.write(chunk)
-            return (name, "")
-        except Exception as error:
-            last_error = str(error)
-    return (name, last_error)
-
-
-workers = min(8, max(1, len(plan)))
-done = 0
-failed = 0
-with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
-    for name, error in pool.map(fetch_one, plan):
-        if error:
-            failed += 1
-            print("RESTORE_FAIL", name, error, flush=True)
-        else:
-            done += 1
+    try:
+        with urllib.request.urlopen(url, timeout=60) as src, target.open("wb") as dst:
+            while True:
+                chunk = src.read(1 << 20)
+                if not chunk:
+                    break
+                dst.write(chunk)
+        done += 1
+    except Exception as error:
+        failed += 1
+        print("RESTORE_FAIL", name, error, flush=True)
 print("KCOLAB_RESTORE_OK", done, failed, flush=True)
 '''
 
@@ -206,23 +194,16 @@ def _ssh(
     command: str,
     *,
     data: bytes | None = None,
-    timeout: int = 900,
+    timeout: int = 300,
 ) -> str:
     try:
-        proc = subprocess.run(
-            [
-                "ssh",
-                "-o",
-                "BatchMode=yes",
-                "-o",
-                "ConnectTimeout=15",
-                alias,
-                command,
-            ],
-            input=data,
-            capture_output=True,
-            timeout=timeout,
-        )
+        proc = sshcfg.run_ssh(alias, command, timeout=timeout, data=data)
+    except subprocess.TimeoutExpired as error:
+        raise KcolabError(
+            f"The box stopped answering after {int(timeout)}s during restore.",
+            "The SSH tunnel went silent mid-command. Kaggle probably stopped the "
+            "session. Press “↻ Restart box” in CelStudio to launch a fresh one.",
+        ) from error
     except (OSError, subprocess.SubprocessError) as error:
         raise KcolabError(f"Remote restore connection failed: {error}") from error
     if proc.returncode != 0:
@@ -241,14 +222,12 @@ def _restorable(files: list[dict]) -> list[dict]:
         name = item["name"]
         if name in SKIP_RESTORE:
             continue
-        if name.endswith("/auth.json") and ".kcolab/opencode-data" in name:
+        if any(name.startswith(prefix) for prefix in SKIP_PREFIXES):
             continue
-        if any(name == prefix.rstrip("/") or name.startswith(prefix) for prefix in SKIP_PREFIXES):
+        if name.endswith("/auth.json") and ".kcolab/opencode-data" in name:
             continue
         parts = PurePosixPath(name).parts
         if not parts or name.startswith("/") or ".." in parts:
-            continue
-        if any(part in SKIP_PARTS for part in parts):
             continue
         items.append(item)
     return items
@@ -290,10 +269,10 @@ def restore_previous(
         on_log("No previous Kaggle version output to restore.")
         return 0
 
-    items: list[dict] = []
-    for item in _restorable(files):
-        name = item["name"]
-        items.append({"name": name, "url": item["url"]})
+    items = [
+        {"name": item["name"], "url": item["url"]}
+        for item in _restorable(files)
+    ]
 
     if not items:
         on_log(f"{label} has no restorable files.")
@@ -302,7 +281,7 @@ def restore_previous(
     on_log(f"Restoring {len(items)} files from {label} into /kaggle/working…")
     _write(alias, "/tmp/kcolab_restore.py", RESTORE_SCRIPT.encode("utf-8"))
     _write(alias, "/tmp/kcolab_restore.json", json.dumps(items).encode("utf-8"))
-    output = _ssh(alias, "python3 /tmp/kcolab_restore.py", timeout=900)
+    output = _ssh(alias, "python3 /tmp/kcolab_restore.py", timeout=300)
     if "KCOLAB_RESTORE_OK" not in output:
         raise KcolabError("Previous session restore did not finish.", output[-240:])
     on_log(f"Restored {label}: {len(items)} files (plus OpenCode chats).")

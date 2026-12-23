@@ -1258,6 +1258,36 @@ def _poll_universal_cursor(view) -> None:
             view.dirt_counter = 0.1
 
 
+def _blink_geometry(expr):
+    """Return per-side (eyelid_bottom, closing_travel) in canonical units.
+
+    The archive's ``left_depth``/``right_depth`` roughly match the eye height,
+    but closed eyes (Winking/Relieved) and the Detailed styles have their own
+    geometry. Measuring the actual eye parts guarantees the lid lands exactly
+    on the lower eye edge for every expression and every gender.
+    """
+    lids = {True: [], False: []}
+    eye_parts = {True: [], False: []}
+    for p in getattr(expr, "points", []) or []:
+        kind = str(p[2] if isinstance(p, (list, tuple)) else getattr(p, "kind", ""))
+        left = bool(p[3] if isinstance(p, (list, tuple)) else getattr(p, "left", True))
+        y = float(p[1] if isinstance(p, (list, tuple)) else getattr(p, "y", 0.0))
+        if kind == "eyelid":
+            lids[left].append(y)
+            eye_parts[left].append(y)
+        elif kind in ("stem", "mid_bar", "bottom_bar"):
+            eye_parts[left].append(y)
+    out = {}
+    for left in (True, False):
+        if not lids[left] or len(eye_parts[left]) <= len(lids[left]):
+            out[left] = (max(lids[left]) if lids[left] else 0.0, 0.0)
+            continue
+        lid_bottom = max(lids[left])
+        gap = max(0.0, max(eye_parts[left]) - lid_bottom)
+        out[left] = (lid_bottom, gap)
+    return out
+
+
 def _step_cerebrium_physics_v2(view) -> None:
     _ensure_cerebrium_state(view)
     _poll_universal_cursor(view)
@@ -1357,10 +1387,19 @@ def _step_cerebrium_physics_v2(view) -> None:
         30.0 if any(k in bl for k in ("annoyed", "smug", "suspicious", "sus", "focused", "sad", "doomer", "shy")) else 0.0
     )
     eyelid_edge = (400.0 / 2.0) - 50.0 + extra_edge + view.current_blink_offset
+    if getattr(view, "_blink_geom_expr", None) is not expr:
+        view._blink_geom = _blink_geometry(expr)
+        view._blink_geom_expr = expr
+    blink_geom = getattr(view, "_blink_geom", {})
+    blink_progress = max(0.0, min(1.0, float(view.current_blink_offset) / 160.0))
 
     # Part 1: Continuous Breathing Float & Special Expression Offsets
     breath_y = math.sin(now_ms * 0.003) * 8.0 if getattr(view, "_idle_motion", True) else 0.0
     jitter_amp = 3.2 if any(k in bl for k in _INTENSE_SHAKE_EXPRESSIONS) else (0.45 if getattr(view, "_idle_motion", True) else 0.0)
+    # One shared micro-jitter for the whole face keeps eyebrows and eye pixels
+    # locked together instead of drifting apart per particle.
+    shared_jx = _random_mod.uniform(-jitter_amp, jitter_amp) if jitter_amp > 0.0 else 0.0
+    shared_jy = _random_mod.uniform(-jitter_amp, jitter_amp) if jitter_amp > 0.0 else 0.0
 
     laugh_dy = 0.0
     if any(k in bl for k in ("laugh", "chibi joy", "pepelaugh")):
@@ -1387,7 +1426,10 @@ def _step_cerebrium_physics_v2(view) -> None:
         kind = p["kind"]
         is_left = p["left"]
         side_blinks = (getattr(expr, "blink_left", True) if is_left else getattr(expr, "blink_right", True))
-        eff_blink = view.current_blink_offset if (can_blink and side_blinks) else 0.0
+        side_progress = blink_progress if (can_blink and side_blinks) else 0.0
+        lid_bottom, blink_gap = blink_geom.get(is_left, (0.0, 0.0))
+        side_drop = side_progress * blink_gap
+        side_edge = lid_bottom + side_drop
 
         if is_crash and kind == "dust":
             p["vy"] += 0.8
@@ -1446,22 +1488,21 @@ def _step_cerebrium_physics_v2(view) -> None:
                 ty -= ((t_sec * 18.0 + phase_seed * 2.0) % 18.0) - 6.0
 
         if kind == "eyelid":
-            ty = min(300.0, ty + eff_blink)
+            ty += side_drop
             p["alpha"] = 255.0
         elif kind == "mid_bar":
-            ty += min(eff_blink, 25.0)
-            if eff_blink > 1.5 and resting_ty < eyelid_edge:
+            if side_progress > 0.01 and resting_ty <= side_edge + 0.5:
                 p["alpha"] = max(0.0, p["alpha"] - 80.0)
             else:
                 p["alpha"] = min(255.0, p["alpha"] + 80.0)
         elif kind in ("stem", "bottom_bar"):
-            if eff_blink > 1.5 and resting_ty < eyelid_edge:
+            if side_progress > 0.01 and resting_ty <= side_edge + 0.5:
                 p["alpha"] = max(0.0, p["alpha"] - 80.0)
             else:
                 p["alpha"] = min(255.0, p["alpha"] + 80.0)
         elif kind == "eyebrow":
             dip = float(getattr(expr, "left_eyebrow_dip" if is_left else "right_eyebrow_dip", 4.0) or 4.0)
-            ty += min(eff_blink * 0.08, dip)
+            ty += dip * side_progress
             p["alpha"] = 255.0
         else:
             p["alpha"] = 255.0
@@ -1475,12 +1516,10 @@ def _step_cerebrium_physics_v2(view) -> None:
                 p["cx"] -= (mx - p["cx"]) * push - view._mouse_rel_x * (0.28 * falloff)
                 ty -= (my - ty) * push - view._mouse_rel_y * (0.28 * falloff)
 
-        # 25% spring snap-back so displaced pixels return smoothly right after movement stops
-        p["cx"] += (tx - p["cx"]) * 0.24
-        p["cy"] += (ty - p["cy"]) * 0.24
-        if jitter_amp > 0.0:
-            p["cx"] += _random_mod.uniform(-jitter_amp, jitter_amp)
-            p["cy"] += _random_mod.uniform(-jitter_amp, jitter_amp)
+        # 25% spring snap-back so displaced pixels return smoothly right after movement stops.
+        # The shared jitter moves the whole face together, never individual eye/brow dots.
+        p["cx"] += (tx - p["cx"]) * 0.24 + shared_jx
+        p["cy"] += (ty - p["cy"]) * 0.24 + shared_jy
 
     # Rapid velocity decay so repulsion stops the instant mouse stops moving
     view._mouse_rel_x *= 0.18

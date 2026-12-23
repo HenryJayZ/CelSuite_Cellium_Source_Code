@@ -45,7 +45,19 @@ class KaggleOAuthClient {
     suspend fun authorize(context: Context, timeoutMs: Long = 300_000L): Result<KaggleOAuthTokens> =
         withContext(Dispatchers.IO) {
             runCatching {
-                val server = ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))
+                // Kaggle's OAuth page is registered for the fixed loopback port
+                // 37475 (the screenshot's http://localhost:37475). A random port
+                // meant the browser's Approve redirect went nowhere. Bind the
+                // fixed port on all loopback interfaces so localhost works via
+                // both IPv4 and IPv6; only fall back to random if it is busy.
+                val server = runCatching {
+                    ServerSocket().apply {
+                        reuseAddress = true
+                        bind(java.net.InetSocketAddress(37475), 1)
+                    }
+                }.recoverCatching {
+                    ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))
+                }.getOrThrow()
                 try {
                     server.soTimeout = 2_500
                     val port = server.localPort
@@ -116,7 +128,7 @@ class KaggleOAuthClient {
                     val req = Request.Builder()
                         .url("https://www.kaggle.com/api/v1/oauth2/token")
                         .header("Content-Type", "application/json")
-                        .header("User-Agent", "Cel.Cellium-Android/2612.19.4")
+                        .header("User-Agent", "Cel.Cellium-Android/2612.22.1")
                         .post(payload.toRequestBody(jsonMedia))
                         .build()
                     http.newCall(req).execute().use { resp ->

@@ -31,12 +31,13 @@ class KolabStore(context: Context) {
     )
 
     data class Settings(
-        val notebookSlug: String = DEFAULT_SLUG,
+        val notebookSlug: String = "",
         val accelerator: String = "NvidiaTeslaT4",
         val hours: Int = 9,
         val tunnel: String = "cloudflare",
         val bridgeUrl: String = "",
         val bridgeUser: String = "",
+        val imageUrl: String = "",
         val watchNotify: Boolean = true,
     )
 
@@ -79,24 +80,31 @@ class KolabStore(context: Context) {
             .apply()
     }
 
+    fun defaultNotebookSlug(): String {
+        val user = prefs.getString(K_USER, "").orEmpty().trim()
+        return if (user.isNotBlank()) "$user/kcolab-box" else ""
+    }
+
     fun loadSettings(): Settings = Settings(
-        notebookSlug = prefs.getString(S_SLUG, DEFAULT_SLUG).orEmpty().ifBlank { DEFAULT_SLUG },
+        notebookSlug = prefs.getString(S_SLUG, "").orEmpty().trim().ifBlank { defaultNotebookSlug() },
         accelerator = prefs.getString(S_ACCEL, "NvidiaTeslaT4").orEmpty(),
         hours = prefs.getInt(S_HOURS, 9).coerceIn(1, 12),
         tunnel = prefs.getString(S_TUNNEL, "cloudflare").orEmpty().ifBlank { "cloudflare" },
         bridgeUrl = prefs.getString(S_URL, "").orEmpty(),
         bridgeUser = prefs.getString(S_BRIDGE_USER_TEXT, "").orEmpty(),
+        imageUrl = prefs.getString(S_IMAGE_URL, "").orEmpty(),
         watchNotify = prefs.getBoolean(S_WATCH_NOTIFY, true),
     )
 
     fun saveSettings(settings: Settings) {
         prefs.edit()
-            .putString(S_SLUG, settings.notebookSlug.trim().ifBlank { DEFAULT_SLUG })
+            .putString(S_SLUG, settings.notebookSlug.trim())
             .putString(S_ACCEL, settings.accelerator)
             .putInt(S_HOURS, settings.hours.coerceIn(1, 12))
             .putString(S_TUNNEL, if (settings.tunnel == "tailscale") "tailscale" else "cloudflare")
             .putString(S_URL, settings.bridgeUrl.trim())
             .putString(S_BRIDGE_USER_TEXT, settings.bridgeUser.trim())
+            .putString(S_IMAGE_URL, settings.imageUrl.trim())
             .putBoolean(S_WATCH_NOTIFY, settings.watchNotify)
             .apply()
     }
@@ -110,6 +118,10 @@ class KolabStore(context: Context) {
             .apply()
     }
 
+    fun saveImageUrl(url: String) {
+        prefs.edit().putString(S_IMAGE_URL, url.trim()).apply()
+    }
+
     fun saveSessionId(sessionId: Long) {
         prefs.edit().putLong(S_SESSION_ID, sessionId).apply()
     }
@@ -118,6 +130,45 @@ class KolabStore(context: Context) {
 
     fun clearSessionId() {
         prefs.edit().remove(S_SESSION_ID).apply()
+    }
+
+    fun loadMutedAlertKeys(): Set<String> =
+        prefs.getStringSet(S_MUTED_ALERTS, emptySet())?.toSet() ?: emptySet()
+
+    fun setAlertMuted(key: String, muted: Boolean) {
+        val clean = key.trim()
+        if (clean.isBlank()) return
+        val next = loadMutedAlertKeys().toMutableSet()
+        if (muted) next.add(clean) else next.remove(clean)
+        prefs.edit().putStringSet(S_MUTED_ALERTS, next).apply()
+    }
+
+    fun loadSensorAlerts(): Map<String, String> {
+        val raw = prefs.getString(S_SENSOR_ALERTS, "").orEmpty()
+        if (raw.isBlank()) return emptyMap()
+        return runCatching {
+            val obj = JSONObject(raw)
+            buildMap {
+                val keys = obj.keys()
+                while (keys.hasNext()) {
+                    val key = keys.next()
+                    put(key, obj.optString(key))
+                }
+            }
+        }.getOrDefault(emptyMap())
+    }
+
+    fun recordSensorAlert(key: String, label: String) {
+        val cleanKey = key.trim()
+        if (cleanKey.isBlank()) return
+        val map = loadSensorAlerts().toMutableMap()
+        map[cleanKey] = label.trim().take(140)
+        while (map.size > 40) {
+            map.remove(map.keys.first())
+        }
+        val obj = JSONObject()
+        map.forEach { (k, v) -> obj.put(k, v) }
+        prefs.edit().putString(S_SENSOR_ALERTS, obj.toString()).apply()
     }
 
     fun clearBridge() {
@@ -180,7 +231,8 @@ class KolabStore(context: Context) {
     }
 
     companion object {
-        const val DEFAULT_SLUG = "henrycarm/kcolab-box"
+        /** Default notebook name is derived from the signed-in Kaggle username. */
+        const val DEFAULT_SLUG_SUFFIX = "kcolab-box"
         private const val ANDROID_KEYSTORE = "AndroidKeyStore"
         private const val ALIAS = "cellium_kolab_aes256_gcm_v1"
         private const val TRANSFORMATION = "AES/GCM/NoPadding"
@@ -197,8 +249,11 @@ class KolabStore(context: Context) {
         private const val S_HOURS = "hours"
         private const val S_TUNNEL = "tunnel"
         private const val S_URL = "bridge_url"
+        private const val S_IMAGE_URL = "image_url"
         private const val S_BRIDGE_USER_TEXT = "bridge_user_text"
         private const val S_SESSION_ID = "session_id"
         private const val S_WATCH_NOTIFY = "watch_notify"
+        private const val S_MUTED_ALERTS = "muted_alert_keys"
+        private const val S_SENSOR_ALERTS = "sensor_alert_labels"
     }
 }

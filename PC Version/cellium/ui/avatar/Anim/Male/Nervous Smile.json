@@ -14,133 +14,133 @@
   "occlusion_offset": 0,
   "points": [
     [
-      130,
+      145,
       138,
       "eyebrow",
       true
     ],
     [
-      140,
+      155,
       135,
       "eyebrow",
       true
     ],
     [
-      150,
+      165,
       132,
       "eyebrow",
       true
     ],
     [
-      160,
+      175,
       129,
       "eyebrow",
       true
     ],
     [
-      170,
+      185,
       126,
       "eyebrow",
       true
     ],
     [
-      180,
+      195,
       123,
       "eyebrow",
       true
     ],
     [
-      190,
+      205,
       120,
       "eyebrow",
       true
     ],
     [
-      200,
+      215,
       117,
       "eyebrow",
       true
     ],
     [
-      210,
+      225,
       114,
       "eyebrow",
       true
     ],
     [
-      220,
+      235,
       111,
       "eyebrow",
       true
     ],
     [
-      230,
+      245,
       108,
       "eyebrow",
       true
     ],
     [
-      360,
+      355,
       108,
       "eyebrow",
       false
     ],
     [
-      370,
+      365,
       111,
       "eyebrow",
       false
     ],
     [
-      380,
+      375,
       114,
       "eyebrow",
       false
     ],
     [
-      390,
+      385,
       117,
       "eyebrow",
       false
     ],
     [
-      400,
+      395,
       120,
       "eyebrow",
       false
     ],
     [
-      410,
+      405,
       123,
       "eyebrow",
       false
     ],
     [
-      420,
+      415,
       126,
       "eyebrow",
       false
     ],
     [
-      430,
+      425,
       129,
       "eyebrow",
       false
     ],
     [
-      440,
+      435,
       132,
       "eyebrow",
       false
     ],
     [
-      450,
+      445,
       135,
       "eyebrow",
       false
     ],
     [
-      460,
+      455,
       138,
       "eyebrow",
       false

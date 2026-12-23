@@ -86,6 +86,8 @@ import CelSuite.HenryJayz.Cellium.core.CelliumTtsEngine
 import CelSuite.HenryJayz.Cellium.core.ContextModifyConfig
 import CelSuite.HenryJayz.Cellium.core.DevLogBuffer
 import CelSuite.HenryJayz.Cellium.core.PreferencesStore
+import CelSuite.HenryJayz.Cellium.core.SttBeepSilencer
+import CelSuite.HenryJayz.Cellium.core.VoiceTranscriptGate
 import CelSuite.HenryJayz.Cellium.data.BuiltInPersonas
 import CelSuite.HenryJayz.Cellium.data.CustomPersona
 import CelSuite.HenryJayz.Cellium.data.local.CelliumDatabase
@@ -423,6 +425,7 @@ class FloatingCelOverlayService : Service() {
     private var isThinking = false
     private var isDragging = false
     private var handsFreeEnabled = false
+    private var voiceAiFilterEnabled = true
 
     // Living idle lifecycle + realistic sleep/wake (#7) + Hell Abyss guards (#6)
     private var lastInteractionMs = SystemClock.uptimeMillis()
@@ -473,9 +476,11 @@ class FloatingCelOverlayService : Service() {
         } else {
             listOf("Yaaawn... I'm up!", "Okay, nap's over. What's happening?", "Back awake! Need anything?").random()
         }
-        showSpeechBubble(greet, autoHideMs = 4200L)
-        if (screenVisionEnabled && (shizukuBridge?.isConnected() == true || mediaProjection != null) && (now - lastScreenPeekMs) >= 180_000L) {
-            mainHandler.postDelayed({ maybeTriggerIdleScreenPeek(reason = reason) }, 4500L)
+        if (isScreenVisionActive()) {
+            // Screen share ON: skip random greetings/tips entirely and react to the screen.
+            mainHandler.postDelayed({ maybeTriggerIdleScreenPeek(reason = reason) }, 900L)
+        } else {
+            showSpeechBubble(greet, autoHideMs = 4200L)
         }
     }
 
@@ -484,6 +489,60 @@ class FloatingCelOverlayService : Service() {
     private var floatingSessionTitle: String = "New Chat"
     private var lastFloatingMsgId: String? = null
     private var activeAskJob: Job? = null
+
+    private val floatingStatePrefs by lazy {
+        applicationContext.getSharedPreferences("floating_cel_state", Context.MODE_PRIVATE)
+    }
+
+    private fun persistFloatingSession() {
+        runCatching {
+            floatingStatePrefs.edit()
+                .putString("session_id", floatingSessionId ?: "")
+                .putString("session_title", floatingSessionTitle)
+                .putString("last_msg_id", lastFloatingMsgId ?: "")
+                .apply()
+        }
+    }
+
+    private fun restoreFloatingSession() {
+        runCatching {
+            val hasSavedState = floatingStatePrefs.contains("session_id")
+            val savedId = floatingStatePrefs.getString("session_id", null)?.trim().orEmpty()
+            val appSelectedId = floatingStatePrefs.getString("app_selected_session_id", null)?.trim().orEmpty()
+            if (savedId.isNotEmpty() && floatingSessionId.isNullOrBlank()) {
+                floatingSessionId = savedId
+                floatingSessionTitle = floatingStatePrefs.getString("session_title", null)?.takeIf { it.isNotBlank() } ?: "Chat"
+                lastFloatingMsgId = floatingStatePrefs.getString("last_msg_id", null)?.takeIf { it.isNotBlank() }
+            } else if (!hasSavedState && appSelectedId.isNotEmpty() && floatingSessionId.isNullOrBlank()) {
+                // First floating launch: resume the chat the user had open in Cellium.
+                floatingSessionId = appSelectedId
+                floatingSessionTitle = "Chat"
+                lastFloatingMsgId = null
+                persistFloatingSession()
+            }
+        }
+    }
+
+    private fun setFloatingSession(id: String?, title: String, lastMsgId: String? = null) {
+        floatingSessionId = id?.takeIf { it.isNotBlank() }
+        floatingSessionTitle = title.ifBlank { if (floatingSessionId == null) "New Chat" else "Chat" }
+        lastFloatingMsgId = lastMsgId?.takeIf { it.isNotBlank() }
+        persistFloatingSession()
+    }
+
+    private fun buildFloatingChatTitle(raw: String, personaName: String): String {
+        val cleaned = raw.replace(Regex("[\\r\\n]+"), " ").replace(Regex("\\s+"), " ").trim()
+        if (cleaned.isEmpty()) return "Floating chat · $personaName"
+        return cleaned.split(" ").take(6).joinToString(" ").take(48)
+    }
+
+    private fun isScreenVisionActive(): Boolean =
+        screenVisionEnabled && (shizukuBridge?.isConnected() == true || mediaProjection != null)
+
+    private fun beginDeviceListening(sr: SpeechRecognizer) {
+        SttBeepSilencer.muteForStart(this)
+        runCatching { sr.startListening(buildDeviceSpeechIntent()) }
+    }
 
     // Retry state for offline / network failure (#4v)
     private var lastFailedPrompt: String? = null
@@ -517,10 +576,17 @@ class FloatingCelOverlayService : Service() {
                     hideSpeechBubble()
                 } else if (idleSec >= 60L && !isBored && !isAsleep) {
                     isBored = true
-                    val line = VoiceLineBank.next(VoiceLineCategory.FLOATING_IDLE)
-                    faceView?.updateState(newMood = "bored", expressionOverride = null)
-                    showSpeechBubble(line, autoHideMs = 4500L)
-                    persistAmbientOverlayLine(line, "bored")
+                    if (isScreenVisionActive()) {
+                        // Screen share is ON: Cel must ALWAYS comment on what is
+                        // actually on screen at idle, never speak a random tip.
+                        faceView?.updateState(newMood = "curious", expressionOverride = null)
+                        maybeTriggerIdleScreenPeek(reason = "idle_bored")
+                    } else {
+                        val line = VoiceLineBank.next(VoiceLineCategory.FLOATING_IDLE)
+                        faceView?.updateState(newMood = "bored", expressionOverride = null)
+                        showSpeechBubble(line, autoHideMs = 4500L)
+                        persistAmbientOverlayLine(line, "bored")
+                    }
                 }
             }
             mainHandler.postDelayed(this, 1000L)
@@ -531,6 +597,7 @@ class FloatingCelOverlayService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        restoreFloatingSession()
         wm = getSystemService(WindowManager::class.java)
         initAudio()
         shizukuBridge = ShizukuBridge(applicationContext).also { it.registerListeners() }
@@ -598,6 +665,19 @@ class FloatingCelOverlayService : Service() {
         val autoListen = intent?.getBooleanExtra(EXTRA_AUTO_LISTEN, false) == true
         val enableHandsFree = intent?.getBooleanExtra(EXTRA_HANDS_FREE, false) == true
         val requestScreenVision = intent?.getBooleanExtra(EXTRA_SCREEN_VISION, false) == true
+        val requestedSessionId = intent?.getStringExtra(EXTRA_SESSION_ID)?.trim().orEmpty()
+        if (requestedSessionId.isNotBlank() && requestedSessionId != floatingSessionId) {
+            setFloatingSession(requestedSessionId, "Chat", null)
+            scope.launch(Dispatchers.IO) {
+                runCatching {
+                    val dao = CelliumDatabase.getInstance(applicationContext).dao()
+                    val sess = dao.getSession(requestedSessionId) ?: return@runCatching
+                    floatingSessionTitle = sess.title.ifBlank { "Chat" }
+                    lastFloatingMsgId = sess.activeLeafId.takeIf { it.isNotBlank() }
+                    persistFloatingSession()
+                }
+            }
+        }
         scope.launch {
             val store = PreferencesStore(applicationContext)
             val prefs = store.preferencesFlow.first()
@@ -667,19 +747,9 @@ class FloatingCelOverlayService : Service() {
                     ?: dao.getAllProviders().firstOrNull { it.protocol != "on_device" }
                     ?: ProviderPresets.defaultProfiles().first()
 
-                val sid = floatingSessionId ?: UUID.randomUUID().toString().also { newSid ->
-                    floatingSessionId = newSid
-                    floatingSessionTitle = "Floating · ${persona.name}"
-                    dao.upsertSession(
-                        SessionEntity(
-                            id = newSid,
-                            title = floatingSessionTitle,
-                            personaId = persona.id,
-                            providerId = prov.id,
-                            modelName = prov.selectedModel,
-                        )
-                    )
-                }
+                // Never create a fresh chat just to store an ambient line: only
+                // append when there is a real, still-existing floating session.
+                val sid = floatingSessionId?.takeIf { dao.getSession(it) != null } ?: return@runCatching
                 val prior = dao.getMessagesForSessionOnce(sid)
                 val msgId = UUID.randomUUID().toString()
                 lastFloatingMsgId = msgId
@@ -1388,7 +1458,19 @@ class FloatingCelOverlayService : Service() {
                 bgColor = if (isListening) Color.argb(145, 96, 20, 34) else Color.argb(125, 68, 30, 118),
             ) {
                 hideSideMenu()
-                if (isListening) stopListeningForSubmit() else startListening()
+                if (isListening) {
+                    // Stopping the mic also exits Auto mode so it doesn't
+                    // silently re-arm listening a second later.
+                    if (handsFreeEnabled) {
+                        handsFreeEnabled = false
+                        faceView?.updateState(isHandsFree = false)
+                        persistHandsFreeMode(false)
+                        showSpeechBubble("Auto Chat OFF - listening stopped.", autoHideMs = 2200L)
+                    }
+                    stopListeningForSubmit()
+                } else {
+                    startListening()
+                }
             }
         )
 
@@ -1606,9 +1688,7 @@ class FloatingCelOverlayService : Service() {
             setOnClickListener {
                 val digits = pinInput.text.toString().filter { it.isDigit() }
                 if (storedHash.isBlank() || hashVaultPinLocal(digits) == storedHash) {
-                    floatingSessionId = target.id
-                    floatingSessionTitle = target.title.ifBlank { "Chat" }
-                    lastFloatingMsgId = target.activeLeafId
+                    setFloatingSession(target.id, target.title.ifBlank { "Chat" }, target.activeLeafId)
                     hidePinPromptOverlay()
                     showSpeechBubble("Unlocked chat: ${target.title.take(24)}", autoHideMs = 2800L)
                 } else {
@@ -1707,9 +1787,7 @@ class FloatingCelOverlayService : Service() {
             }
 
             addRow("+ New Chat", "Start a fresh conversation", floatingSessionId == null) {
-                floatingSessionId = null
-                floatingSessionTitle = "New Chat"
-                lastFloatingMsgId = null
+                setFloatingSession(null, "New Chat", null)
                 showSpeechBubble("Switched to a fresh chat!", autoHideMs = 2600L)
             }
             sessions.forEach { s ->
@@ -1722,9 +1800,7 @@ class FloatingCelOverlayService : Service() {
                     if (s.isLocked) {
                         showVaultPinOverlay(s, prefs.vaultPinHash)
                     } else {
-                        floatingSessionId = s.id
-                        floatingSessionTitle = s.title.ifBlank { "Chat" }
-                        lastFloatingMsgId = s.activeLeafId
+                        setFloatingSession(s.id, s.title.ifBlank { "Chat" }, s.activeLeafId)
                         showSpeechBubble("Reading chat: ${s.title.take(26)}", autoHideMs = 2800L)
                     }
                 }
@@ -1772,9 +1848,27 @@ class FloatingCelOverlayService : Service() {
         }
     }
 
+    private fun persistHandsFreeMode(enabled: Boolean) {
+        scope.launch(Dispatchers.IO) {
+            runCatching {
+                val store = PreferencesStore(applicationContext)
+                val p = store.preferencesFlow.first()
+                store.updateVoiceSettings(
+                    p.ttsVoiceName,
+                    p.ttsPitch,
+                    p.ttsSpeechRate,
+                    p.autoReadReplies,
+                    enabled,
+                    p.ttsEngine,
+                )
+            }
+        }
+    }
+
     private fun toggleHandsFreeMode() {
         markUserInteraction()
         handsFreeEnabled = !handsFreeEnabled
+        persistHandsFreeMode(handsFreeEnabled)
         hapticFeedback(
             if (handsFreeEnabled) VibrationEffect.EFFECT_DOUBLE_CLICK else VibrationEffect.EFFECT_CLICK,
             if (handsFreeEnabled) 38L else 20L,
@@ -2054,6 +2148,27 @@ class FloatingCelOverlayService : Service() {
         sttLaunchJob = scope.launch {
             val prefs = PreferencesStore(this@FloatingCelOverlayService).preferencesFlow.first()
             if (!isListening) return@launch
+            voiceAiFilterEnabled = prefs.voiceAiFilterEnabled
+            runCatching {
+                soundEngine.enabled = prefs.soundsEnabled
+                soundEngine.hapticsEnabled = prefs.hapticsEnabled
+                soundEngine.masterVolume = prefs.sfxVolume
+                soundEngine.startupSoundId = prefs.startupSoundId
+                soundEngine.startupSoundCustomPath = prefs.startupSoundCustomPath
+                soundEngine.startupSoundShuffleEnabled = prefs.startupSoundShuffleEnabled
+                soundEngine.startupSoundExcludedIds = prefs.startupSoundExcludedIds
+                soundEngine.deletedStartupSoundIds = prefs.deletedStartupSoundIds
+            }
+            // Replace the recognizer's fixed Google "ding" with the user's chosen
+            // assistant start-up sound (manual mic taps only, not Auto re-arms).
+            if (!handsFreeEnabled) {
+                SttBeepSilencer.playChimeAfterRestore(
+                    context = this@FloatingCelOverlayService,
+                    soundEngine = soundEngine,
+                    fromPrefs = prefs,
+                    delayMs = 760L,
+                )
+            }
             val sttEngineId = prefs.sttEngine
             if (sttEngineId != CelliumSttEngine.ENGINE_DEVICE) {
                 val opt = CelliumSttEngine.ALL_ENGINES.firstOrNull { it.id == sttEngineId }
@@ -2111,8 +2226,21 @@ class FloatingCelOverlayService : Service() {
                     res.onSuccess { rawTxt ->
                         val cleaned = CelliumSttEngine.sanitizeTranscript(rawTxt)
                         if (cleaned.isNotBlank()) {
-                            hideListeningPill()
-                            askCel(cleaned)
+                            if (!voiceAiFilterEnabled) {
+                                hideListeningPill()
+                                askCel(cleaned)
+                            } else {
+                                scope.launch {
+                                    val approved = VoiceTranscriptGate.approve(this@FloatingCelOverlayService, cleaned)
+                                    hideListeningPill()
+                                    if (approved) {
+                                        askCel(cleaned)
+                                    } else {
+                                        faceView?.updateState(newMood = "idle", isListening = false, isMicReady = false)
+                                        if (handsFreeEnabled) scheduleAutoListen(450L)
+                                    }
+                                }
+                            }
                         } else {
                             hideListeningPill()
                             faceView?.updateState(newMood = "idle", isListening = false, isMicReady = false)
@@ -2171,7 +2299,19 @@ class FloatingCelOverlayService : Service() {
         WakeWordService.setPaused(this, false)
         hideListeningPill()
         if (combined.isNotEmpty()) {
-            askCel(combined)
+            if (!voiceAiFilterEnabled) {
+                askCel(combined)
+            } else {
+                scope.launch {
+                    val approved = VoiceTranscriptGate.approve(this@FloatingCelOverlayService, combined)
+                    if (approved) {
+                        askCel(combined)
+                    } else {
+                        faceView?.updateState(newMood = "idle", isListening = false, isMicReady = false)
+                        if (handsFreeEnabled) scheduleAutoListen(450L)
+                    }
+                }
+            }
         } else {
             faceView?.updateState(newMood = "idle", isListening = false, isMicReady = false)
             if (handsFreeEnabled) {
@@ -2237,7 +2377,7 @@ class FloatingCelOverlayService : Service() {
                             if (error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY) {
                                 deviceRearmRunnable?.let { mainHandler.removeCallbacks(it) }
                                 val r = Runnable {
-                                    if (isListening) runCatching { speechRecognizer?.startListening(buildDeviceSpeechIntent()) }
+                                    if (isListening) speechRecognizer?.let { beginDeviceListening(it) }
                                 }
                                 deviceRearmRunnable = r
                                 mainHandler.postDelayed(r, 160L)
@@ -2262,12 +2402,12 @@ class FloatingCelOverlayService : Service() {
                         if (segment.isNotEmpty()) {
                             if (deviceSpeechBuffer.isNotEmpty()) deviceSpeechBuffer.append(' ')
                             deviceSpeechBuffer.append(segment)
-                            showListeningPill("\"${deviceSpeechBuffer}\"")
+                            if (!voiceAiFilterEnabled) showListeningPill("\"${deviceSpeechBuffer}\"")
                             scheduleDeviceSilenceFlush(2_000L)
                             deviceRearmRunnable?.let { mainHandler.removeCallbacks(it) }
                             val r = Runnable {
                                 if (isListening && deviceSpeechBuffer.isNotEmpty()) {
-                                    runCatching { speechRecognizer?.startListening(buildDeviceSpeechIntent()) }
+                                    speechRecognizer?.let { beginDeviceListening(it) }
                                 }
                             }
                             deviceRearmRunnable = r
@@ -2290,12 +2430,12 @@ class FloatingCelOverlayService : Service() {
                             scheduleDeviceSilenceFlush(2_000L)
                             val prefix = deviceSpeechBuffer.toString().trim()
                             val combined = if (prefix.isBlank()) partial else "$prefix $partial"
-                            showListeningPill("\"$combined\"")
+                            if (!voiceAiFilterEnabled) showListeningPill("\"$combined\"")
                         }
                     }
                     override fun onEvent(eventType: Int, params: Bundle?) = Unit
                 })
-                sr.startListening(buildDeviceSpeechIntent())
+                beginDeviceListening(sr)
             }.onFailure {
                 clearDeviceSpeechAccumulator()
                 isListening = false
@@ -2318,6 +2458,7 @@ class FloatingCelOverlayService : Service() {
         cloudSttJob?.cancel()
         cloudSttJob = null
         if (::celliumStt.isInitialized) celliumStt.cancelRecording()
+        SttBeepSilencer.restore(this)
         WakeWordService.markMicHolderActive(false)
         mainHandler.post {
             runCatching { speechRecognizer?.cancel() }
@@ -2360,6 +2501,65 @@ class FloatingCelOverlayService : Service() {
     }
 
     /** #15: Shizuku-first zero-prompt screen capture (`screencap -p`), falling back to MediaProjection! */
+    /** Draw a labelled magenta coordinate grid so the model can locate UI
+     *  elements and turn them into exact tap_screen pixel coordinates. */
+    private fun realScreenSize(): Pair<Int, Int> {
+        val bridge = shizukuBridge
+        if (bridge != null && bridge.lastCaptureFullWidth > 0 && bridge.lastCaptureFullHeight > 0) {
+            return bridge.lastCaptureFullWidth to bridge.lastCaptureFullHeight
+        }
+        return runCatching {
+            val wm = getSystemService(WindowManager::class.java)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                val b = wm.maximumWindowMetrics.bounds
+                if (b.width() > 0 && b.height() > 0) return@runCatching b.width() to b.height()
+            }
+            val dm = DisplayMetrics()
+            @Suppress("DEPRECATION")
+            wm.defaultDisplay.getRealMetrics(dm)
+            dm.widthPixels to dm.heightPixels
+        }.getOrDefault(1080 to 2400)
+    }
+
+    private fun annotateForVision(src: Bitmap): Bitmap = runCatching {
+        val bmp = src.copy(Bitmap.Config.ARGB_8888, true)
+        val canvas = Canvas(bmp)
+        val w = bmp.width
+        val h = bmp.height
+        // The screenshot is downscaled (e.g. 486x1080 for a 1080x2400 phone).
+        // Every grid label MUST show REAL display pixel coordinates, because
+        // tap_screen / swipe_screen consume real display pixels - labelling
+        // bitmap pixels made every tap land at 1/2-1/4 of the intended spot.
+        val (realW, realH) = realScreenSize()
+        val line = Paint().apply {
+            color = Color.argb(150, 255, 80, 220)
+            strokeWidth = (w / 480f).coerceAtLeast(1.4f)
+            style = Paint.Style.STROKE
+        }
+        val label = Paint().apply {
+            color = Color.WHITE
+            textSize = (h / 52f).coerceIn(16f, 30f)
+            typeface = Typeface.MONOSPACE
+            setShadowLayer(4f, 1.5f, 1.5f, Color.BLACK)
+        }
+        val cols = 10
+        val rows = 10
+        for (i in 0..cols) {
+            val px = w * i / cols
+            canvas.drawLine(px.toFloat(), 0f, px.toFloat(), h.toFloat(), line)
+            val text = "x${realW * i / cols}"
+            val tw = label.measureText(text)
+            canvas.drawText(text, (px + 3).toFloat().coerceAtMost((w - tw - 2f).coerceAtLeast(0f)), label.textSize, label)
+        }
+        for (j in 0..rows) {
+            val py = h * j / rows
+            canvas.drawLine(0f, py.toFloat(), w.toFloat(), py.toFloat(), line)
+            val text = "y${realH * j / rows}"
+            canvas.drawText(text, 3f, (py + label.textSize).coerceAtMost(h - 4f), label)
+        }
+        bmp
+    }.getOrDefault(src)
+
     private suspend fun captureScreenFrameDirect(): Bitmap? {
         val bridge = shizukuBridge
         if (bridge != null && bridge.isConnected()) {
@@ -2564,7 +2764,8 @@ class FloatingCelOverlayService : Service() {
                     CustomPersona(it.id, it.name, it.iconKey, it.tagline, it.systemPrompt, it.accentHex)
                 }
                 // #9: Always respect active floating session persona or user's currently selected default persona!
-                val chosenSession = floatingSessionId?.let { dao.getSession(it) }
+                val existingFloatingId = floatingSessionId?.takeIf { dao.getSession(it) != null }
+                val chosenSession = existingFloatingId?.let { dao.getSession(it) }
                 val personaId = chosenSession?.personaId?.ifBlank { prefs.defaultPersonaId } ?: prefs.defaultPersonaId
                 val persona = BuiltInPersonas.resolve(personaId, personas)
                 val memories = dao.getAllMemoriesOnce()
@@ -2572,9 +2773,9 @@ class FloatingCelOverlayService : Service() {
                     captureScreenFrameIfEnabled() ?: captureSingleCameraFrame()
                 }
 
-                val sid = floatingSessionId ?: UUID.randomUUID().toString().also { newSid ->
-                    floatingSessionId = newSid
-                    floatingSessionTitle = "Floating · ${persona.name}"
+                val sid = existingFloatingId ?: UUID.randomUUID().toString().also { newSid ->
+                    floatingSessionTitle = buildFloatingChatTitle(cleanedText, persona.name)
+                    setFloatingSession(newSid, floatingSessionTitle, null)
                     dao.upsertSession(
                         SessionEntity(
                             id = newSid,
@@ -2615,17 +2816,25 @@ class FloatingCelOverlayService : Service() {
                         includeMoodInstructions = prefs.moodMethod == "inline_tag",
                     ),
                     includeDeviceActions = true,
-                    extraInstruction = "[Floating Assistant] Reply naturally in 1 to 3 short spoken sentences with no markdown formatting. Remember earlier turns in this floating conversation. You have REAL native Android phone access via [DEVICE_ACTION] (open_app, find_files, set_alarm, set_timer, toggle_flashlight, set_volume, web_search, send_sms, make_call, open_url) - NEVER refuse phone/app/file requests; execute the appropriate [DEVICE_ACTION] immediately." +
-                        if (shizukuReady) " Shizuku is CONNECTED: you also have tap_screen, swipe_screen, and shell access via [DEVICE_ACTION] when asked to operate apps on screen." else "",
+                    extraInstruction = "[Floating Assistant] Reply naturally in 1 to 3 short spoken sentences with no markdown formatting. Remember earlier turns in this floating conversation. You are a POWERFUL floating agent, not a plain chat box: you have REAL native Android phone access via [DEVICE_ACTION] (open_app, find_files, set_alarm, set_timer, toggle_flashlight, set_volume, web_search, send_sms, make_call, open_url) - NEVER refuse phone/app/file requests; execute the appropriate [DEVICE_ACTION] immediately and keep chaining actions until the task is actually done." +
+                        if (shizukuReady) " Shizuku is CONNECTED: you also have tap_screen, swipe_screen, key and shell access via [DEVICE_ACTION] when operating apps on screen. For multi-step tasks (open an app, read the screen, tap, confirm) call one action per step: after each action you receive a FRESH screenshot and the action result, so keep going instead of stopping after one step." else "" +
+                        if (screenBmp != null) " A screenshot is attached. It has a magenta grid labelled x/y in pixels; tap_screen/swipe_screen take those pixel coordinates. Look at the actual screen before deciding." else "" +
+                        if (screenVisionEnabled) " SCREEN SHARE IS ON: every spoken line must be about what is visible on the shared screen (describe it, act on it, confirm the result) instead of a generic/offline chat line." else "",
                 )
 
                 // 4m + #12 + #12b: Quiet agentic execution loop with RingMode + progressive retry expressions!
                 val workingHistory = priorHistory.takeLast(14).toMutableList()
                 var currentPrompt = cleanedText
-                var currentBmp = screenBmp
+                var currentBmp = screenBmp?.let { annotateForVision(it) }
                 var finalRaw = ""
+                val maxSteps = if (shizukuReady || screenVisionEnabled) 8 else 3
+                // Keep every thought + action step so the chat transcript never loses info.
+                val thoughtParts = mutableListOf<String>()
+                val actionPillLabels = mutableListOf<String>()
+                val actionDetails = mutableListOf<String>()
+                val planNotes = mutableListOf<String>()
 
-                for (step in 0..2) {
+                for (step in 0 until maxSteps) {
                     val sb = StringBuilder()
                     val isUnlimitedRetries = prefs.maxAutoRetries < 0
                     val maxRetries = if (isUnlimitedRetries) Int.MAX_VALUE else prefs.maxAutoRetries.coerceIn(0, 999)
@@ -2675,10 +2884,15 @@ class FloatingCelOverlayService : Service() {
                         }
                     }
 
-                    val (_, cleanStep) = ProviderPresets.parseThoughts(sb.toString())
+                    val (thoughtStep, cleanStep) = ProviderPresets.parseThoughts(sb.toString())
+                    if (thoughtStep.isNotBlank()) thoughtParts.add(thoughtStep.trim())
                     val actions = AndroidDeviceActions.extractActionPayloads(cleanStep)
                     val (webQuery, _) = UniversalLlmClient.extractWebSearchQuery(cleanStep)
-                    if ((actions.isNotEmpty() || !webQuery.isNullOrBlank()) && step < 2) {
+                    if ((actions.isNotEmpty() || !webQuery.isNullOrBlank()) && step < maxSteps - 1) {
+                        val proseStep = UniversalLlmClient.sanitizeVisibleReply(
+                            AndroidDeviceActions.stripActionTags(cleanStep)
+                        ).trim()
+                        if (proseStep.isNotBlank()) planNotes.add(proseStep.take(900))
                         val resultBlock = buildString {
                             if (actions.isNotEmpty()) {
                                 showSpeechBubble("Running action...")
@@ -2696,6 +2910,11 @@ class FloatingCelOverlayService : Service() {
                                         shizukuBridge = shizukuBridge,
                                     )
                                     appendLine("[DEVICE_ACTION_RESULT (${res.action}, success=${res.success})]: ${res.output}")
+                                    actionPillLabels.add("${if (res.success) "Ran" else "Failed"}: ${res.action}")
+                                    actionDetails.add(
+                                        "• ${res.action} [${if (res.success) "OK" else "FAILED"}] " +
+                                            "${payload.toString().replace(Regex("\\s+"), " ").take(220)} → ${res.output.take(600)}"
+                                    )
                                 }
                             }
                             if (!webQuery.isNullOrBlank()) {
@@ -2715,6 +2934,8 @@ class FloatingCelOverlayService : Service() {
                                     onFailure = { "Web search error: ${it.localizedMessage}" },
                                 )
                                 appendLine("[WEB_SEARCH_RESULT \"$webQuery\"]:\n$block")
+                                actionPillLabels.add("Searched: $webQuery")
+                                actionDetails.add("• Web search \"$webQuery\" → ${block.take(600)}")
                             }
                         }.trim()
                         workingHistory.add(
@@ -2733,11 +2954,17 @@ class FloatingCelOverlayService : Service() {
                                 content = cleanStep,
                             )
                         )
-                        currentPrompt = "$resultBlock\nNow give your concise natural spoken answer. Do NOT emit another [DEVICE_ACTION] or [WEB_SEARCH] tag."
-                        currentBmp = null
+                        currentPrompt = "$resultBlock\nIf the task is not finished yet, emit the next [DEVICE_ACTION] (you get a fresh screenshot after each step). Otherwise give your concise natural spoken answer."
+                        if (screenVisionEnabled) {
+                            kotlinx.coroutines.delay(500L)
+                            currentBmp = withContext(Dispatchers.IO) { captureScreenFrameDirect() }?.let { annotateForVision(it) }
+                        } else {
+                            currentBmp = null
+                        }
                         faceView?.setRingMode(AssistantDotFaceView.RingMode.THINKING_PURPLE)
                         showSpeechBubble("Thinking...")
                     } else {
+                        if (thoughtStep.isNotBlank()) thoughtParts.add(thoughtStep.trim())
                         finalRaw = UniversalLlmClient.sanitizeVisibleReply(cleanStep)
                         break
                     }
@@ -2747,8 +2974,24 @@ class FloatingCelOverlayService : Service() {
                 val reply = UniversalLlmClient.sanitizeVisibleReply(finalBody.ifBlank { finalRaw }).ifBlank { "I'm right here!" }
                 val mood = tagMood ?: MoodDetector.detectMood(reply)
 
+                val mergedThought = thoughtParts
+                    .map { it.trim() }
+                    .filter { it.isNotEmpty() }
+                    .distinct()
+                    .joinToString("\n\n")
+                val mergedPreTool = buildString {
+                    if (planNotes.isNotEmpty()) {
+                        append(planNotes.joinToString("\n\n"))
+                        append("\n\n")
+                    }
+                    if (actionDetails.isNotEmpty()) append(actionDetails.joinToString("\n"))
+                }.trim()
+                val encodedPills = if (actionPillLabels.isNotEmpty()) {
+                    org.json.JSONArray(actionPillLabels).toString()
+                } else ""
                 val assistantMsgId = UUID.randomUUID().toString()
                 lastFloatingMsgId = assistantMsgId
+                persistFloatingSession()
                 dao.upsertMessage(
                     MessageEntity(
                         id = assistantMsgId,
@@ -2757,10 +3000,13 @@ class FloatingCelOverlayService : Service() {
                         role = "assistant",
                         speakerLabel = persona.name,
                         content = reply,
+                        thought = mergedThought,
+                        preToolContent = mergedPreTool,
+                        toolPillsJson = encodedPills,
                         mood = mood,
                         providerName = prov.name,
                         modelName = prov.selectedModel,
-                        tokenEstimate = ProviderPresets.estimateTokens(reply),
+                        tokenEstimate = ProviderPresets.estimateTokens(reply + mergedThought + mergedPreTool),
                     )
                 )
                 dao.getSession(sid)?.let { s ->
@@ -2925,6 +3171,7 @@ class FloatingCelOverlayService : Service() {
         private const val EXTRA_AUTO_LISTEN = "auto_listen"
         private const val EXTRA_HANDS_FREE = "hands_free"
         private const val EXTRA_SCREEN_VISION = "screen_vision"
+        private const val EXTRA_SESSION_ID = "session_id"
         private const val EXTRA_RESULT_CODE = "result_code"
         private const val EXTRA_RESULT_DATA = "result_data"
 
@@ -2936,11 +3183,13 @@ class FloatingCelOverlayService : Service() {
             autoListen: Boolean = false,
             enableHandsFree: Boolean = false,
             requestScreenVision: Boolean = false,
+            sessionId: String? = null,
         ) {
             val intent = Intent(context, FloatingCelOverlayService::class.java).apply {
                 putExtra(EXTRA_AUTO_LISTEN, autoListen)
                 putExtra(EXTRA_HANDS_FREE, enableHandsFree)
                 putExtra(EXTRA_SCREEN_VISION, requestScreenVision)
+                if (!sessionId.isNullOrBlank()) putExtra(EXTRA_SESSION_ID, sessionId)
             }
             runCatching {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {

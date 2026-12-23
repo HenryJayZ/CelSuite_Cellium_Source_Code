@@ -83,10 +83,12 @@ import androidx.compose.material.icons.rounded.MicOff
 import androidx.compose.material.icons.rounded.PictureInPictureAlt
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.SmokeFree
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material.icons.rounded.VideocamOff
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material.icons.rounded.Waves
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -150,9 +152,14 @@ import CelSuite.HenryJayz.Cellium.avatar.DotMatrixAvatarCanvas
 import CelSuite.HenryJayz.Cellium.avatar.ExpressionDirector
 import CelSuite.HenryJayz.Cellium.avatar.MoodDetector
 import CelSuite.HenryJayz.Cellium.core.CelliumSttEngine
+import CelSuite.HenryJayz.Cellium.core.SttBeepSilencer
+import CelSuite.HenryJayz.Cellium.data.local.ProviderProfileEntity
+import CelSuite.HenryJayz.Cellium.core.VoiceNoiseGate
 import CelSuite.HenryJayz.Cellium.core.CelliumTtsEngine
 import CelSuite.HenryJayz.Cellium.ui.chat.CelliumViewModel
 import CelSuite.HenryJayz.Cellium.ui.chat.PersonaPickerSheet
+import CelSuite.HenryJayz.Cellium.ui.chat.ProviderSearchDropdownSheet
+import CelSuite.HenryJayz.Cellium.ui.settings.ProviderEditDialog
 import CelSuite.HenryJayz.Cellium.ui.components.CelliumIcons
 import CelSuite.HenryJayz.Cellium.ui.components.GlassCard
 import CelSuite.HenryJayz.Cellium.ui.components.GlassPill
@@ -161,6 +168,7 @@ import CelSuite.HenryJayz.Cellium.ui.theme.CelDangerRed
 import CelSuite.HenryJayz.Cellium.ui.theme.CelEmeraldThought
 import CelSuite.HenryJayz.Cellium.ui.theme.CelLavender
 import CelSuite.HenryJayz.Cellium.ui.theme.CelTerminalBg
+import CelSuite.HenryJayz.Cellium.ui.theme.CelTextMuted
 import CelSuite.HenryJayz.Cellium.ui.theme.CelTextPrimary
 import CelSuite.HenryJayz.Cellium.ui.theme.CelTextSecondary
 import CelSuite.HenryJayz.Cellium.ui.theme.JetBrainsMono
@@ -436,6 +444,8 @@ fun LiveModeScreen(
 
     // In-place Pickers & Vault PIN Gate (#29)
     var showPersonaPicker by remember { mutableStateOf(false) }
+    var showProviderSheet by remember { mutableStateOf(false) }
+    var configuringProvider by remember { mutableStateOf<ProviderProfileEntity?>(null) }
     var showChatSwitcher by remember { mutableStateOf(false) }
     var pendingLockedSessionId by remember { mutableStateOf<String?>(null) }
     var lockedPinInput by remember { mutableStateOf("") }
@@ -484,6 +494,8 @@ fun LiveModeScreen(
     var pendingSendProgress by remember { mutableFloatStateOf(1f) }
     var pendingSendJob by remember { mutableStateOf<Job?>(null) }
     var appendVoicePrefix by remember { mutableStateOf("") }
+    var voiceGateJob by remember { mutableStateOf<Job?>(null) }
+    val noiseTracker = remember { VoiceNoiseGate.SteadyNoiseTracker() }
 
     fun clearDeviceSpeechAccumulator() {
         deviceSilenceFlushJob?.cancel()
@@ -500,6 +512,9 @@ fun LiveModeScreen(
 
     fun cancelAllListeningWithoutSending(clearPendingDraft: Boolean = true) {
         userStoppedDeviceStt = true
+        voiceGateJob?.cancel()
+        voiceGateJob = null
+        noiseTracker.reset()
         clearDeviceSpeechAccumulator()
         cloudSttJob?.cancel()
         cloudSttJob = null
@@ -531,7 +546,7 @@ fun LiveModeScreen(
         cameraEnabled = false
         cameraController.release()
         scope.launch {
-            outroAnim.animateTo(1f, tween(durationMillis = 320, easing = FastOutLinearInEasing))
+            outroAnim.animateTo(1f, tween(durationMillis = 620, easing = FastOutSlowInEasing))
             afterExit()
         }
     }
@@ -565,6 +580,12 @@ fun LiveModeScreen(
         putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 2_500L)
         putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 2_500L)
         putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 60_000L)
+    }
+
+    fun beginDeviceListeningSafely(target: SpeechRecognizer?): Result<Unit> {
+        val sr = target ?: return Result.failure(IllegalStateException("No speech recognizer"))
+        SttBeepSilencer.muteForStart(context)
+        return runCatching { sr.startListening(buildDeviceSpeechIntent()) }
     }
 
     lateinit var startListening: () -> Unit
@@ -663,6 +684,7 @@ fun LiveModeScreen(
                                             autoListen = false,
                                             enableHandsFree = true,
                                             requestScreenVision = true,
+                                            sessionId = uiState.activeSessionId,
                                         )
                                         triggerExit()
                                     } else {
@@ -803,9 +825,38 @@ fun LiveModeScreen(
             }
             return
         }
-        val combined = listOf(appendVoicePrefix.trim(), cleaned).filter { it.isNotBlank() }.joinToString(" ").trim()
-        appendVoicePrefix = ""
-        enterPendingAutoSend(combined)
+        fun finishTranscript(text: String) {
+            val combined = listOf(appendVoicePrefix.trim(), text).filter { it.isNotBlank() }.joinToString(" ").trim()
+            appendVoicePrefix = ""
+            enterPendingAutoSend(combined)
+        }
+        if (!viewModel.preferences.value.voiceAiFilterEnabled) {
+            finishTranscript(cleaned)
+            return
+        }
+        voiceGateJob?.cancel()
+        voiceGateJob = scope.launch(Dispatchers.Main) {
+            phase = LivePhase.LISTENING
+            stageLabel = "Checking voice…"
+            mouthOpenness = 0.05f
+            val approved = viewModel.approveVoiceTranscript(cleaned)
+            if (isExiting) return@launch
+            if (approved) {
+                finishTranscript(cleaned)
+            } else {
+                // Keep raw music/noise out of the transcript and bubble; auto mode re-arms.
+                phase = LivePhase.IDLE
+                stageLabel = "Ignored background noise"
+                userTranscript = ""
+                typedInput = ""
+                errorMsg = null
+                mouthOpenness = 0.05f
+                if (viewModel.preferences.value.liveHandsFreeLoop && hasAudioPerm && typedInput.isBlank()) {
+                    delay(450L)
+                    if (!isExiting && phase == LivePhase.IDLE && typedInput.isBlank()) startListening()
+                }
+            }
+        }
     }
 
     fun flushDeviceSpeechAccumulator() {
@@ -844,6 +895,9 @@ fun LiveModeScreen(
         if (hasAudioPerm && !isExiting) {
             errorMsg = null
             viewModel.ttsEngine.stop()
+            voiceGateJob?.cancel()
+            voiceGateJob = null
+            noiseTracker.reset()
             clearDeviceSpeechAccumulator()
             cloudSttJob?.cancel()
             WakeWordService.markMicHolderActive(true)
@@ -864,7 +918,7 @@ fun LiveModeScreen(
                     stageLabel = ""
                     errorMsg = "Device speech recognition unavailable. Switch STT engine in Settings -> Voice."
                 } else {
-                    runCatching { sr.startListening(buildDeviceSpeechIntent()) }
+                    beginDeviceListeningSafely(sr)
                         .onFailure {
                             WakeWordService.markMicHolderActive(false)
                             WakeWordService.setPaused(context.applicationContext, false)
@@ -965,6 +1019,16 @@ fun LiveModeScreen(
     }
 
     LaunchedEffect(Unit) {
+        // Always obey the user's current Start-up / Assistant pop-up sound choice.
+        val liveStartPrefs = viewModel.preferences.value
+        viewModel.soundEngine.enabled = liveStartPrefs.soundsEnabled
+        viewModel.soundEngine.hapticsEnabled = liveStartPrefs.hapticsEnabled
+        viewModel.soundEngine.masterVolume = liveStartPrefs.sfxVolume
+        viewModel.soundEngine.startupSoundId = liveStartPrefs.startupSoundId
+        viewModel.soundEngine.startupSoundCustomPath = liveStartPrefs.startupSoundCustomPath
+        viewModel.soundEngine.startupSoundShuffleEnabled = liveStartPrefs.startupSoundShuffleEnabled
+        viewModel.soundEngine.startupSoundExcludedIds = liveStartPrefs.startupSoundExcludedIds
+        viewModel.soundEngine.deletedStartupSoundIds = liveStartPrefs.deletedStartupSoundIds
         viewModel.soundEngine.playAssistantSummon()
         introAnim.animateTo(1f, tween(durationMillis = 560, easing = FastOutSlowInEasing))
         val autoOn = viewModel.preferences.value.liveHandsFreeLoop
@@ -998,14 +1062,14 @@ fun LiveModeScreen(
                         val normRms = ((rmsdB + 2f) / 14f).coerceIn(0f, 1f)
                         voiceEnergy = (0.18f + normRms * 0.86f).coerceIn(0.15f, 1f)
                         voicePitch = (0.28f + normRms * 0.55f).coerceIn(0.18f, 1f)
-                        val isModulatedVoice = (rmsdB - ambientNoiseRmsDb) > 2.4f && rmsdB > 2.2f
-                        if (isModulatedVoice) {
+                        val state = noiseTracker.onLevel(rmsdB)
+                        ambientNoiseRmsDb = state.ambientDb
+                        if (state.isModulatedSpeech) {
                             if (deviceSpeechBuffer.isNotEmpty() || deviceLatestPartial.isNotBlank()) {
-                                // Only reset the 2.5s flush timer on upward speech surges, NOT steady fan/crowd noise
+                                // Only reset the 2.5s flush timer on upward speech surges,
+                                // never on steady fan/crowd/music beds.
                                 scheduleDeviceSilenceFlush(2_500L)
                             }
-                        } else {
-                            ambientNoiseRmsDb = ambientNoiseRmsDb * 0.88f + rmsdB.coerceIn(-2f, 18f) * 0.12f
                         }
                     }
                 }
@@ -1032,7 +1096,7 @@ fun LiveModeScreen(
                             deviceRearmJob = scope.launch(Dispatchers.Main) {
                                 delay(160L)
                                 if (!isExiting && !userStoppedDeviceStt && typedInput.isBlank()) {
-                                    runCatching { recognizer?.startListening(buildDeviceSpeechIntent()) }
+                                    beginDeviceListeningSafely(recognizer)
                                 }
                             }
                         } else if (deviceSilenceFlushJob?.isActive != true) {
@@ -1047,7 +1111,7 @@ fun LiveModeScreen(
                         deviceRearmJob = scope.launch(Dispatchers.Main) {
                             delay(220L)
                             if (!isExiting && !userStoppedDeviceStt && typedInput.isBlank()) {
-                                runCatching { recognizer?.startListening(buildDeviceSpeechIntent()) }
+                                beginDeviceListeningSafely(recognizer)
                             }
                         }
                     } else {
@@ -1064,12 +1128,18 @@ fun LiveModeScreen(
                         val partialChanged = cleaned != deviceLatestPartial
                         deviceHasDetectedSpeech = true
                         deviceLatestPartial = cleaned
-                        val prefix = listOf(appendVoicePrefix.trim(), deviceSpeechBuffer.toString().trim())
-                            .filter { it.isNotBlank() }
-                            .joinToString(" ")
-                        userTranscript = if (prefix.isBlank()) cleaned else "$prefix $cleaned"
+                        if (!viewModel.preferences.value.voiceAiFilterEnabled) {
+                            val prefix = listOf(appendVoicePrefix.trim(), deviceSpeechBuffer.toString().trim())
+                                .filter { it.isNotBlank() }
+                                .joinToString(" ")
+                            userTranscript = if (prefix.isBlank()) cleaned else "$prefix $cleaned"
+                        }
                         if (partialChanged && !deviceManualFinishRequested) {
-                            scheduleDeviceSilenceFlush(2_500L)
+                            if (noiseTracker.isSteadyNoise) {
+                                if (deviceSilenceFlushJob?.isActive != true) scheduleDeviceSilenceFlush(700L)
+                            } else {
+                                scheduleDeviceSilenceFlush(2_500L)
+                            }
                         }
                     }
                 }
@@ -1082,23 +1152,30 @@ fun LiveModeScreen(
                         deviceHasDetectedSpeech = true
                         if (deviceSpeechBuffer.isNotEmpty()) deviceSpeechBuffer.append(' ')
                         deviceSpeechBuffer.append(segment)
-                        val fullSoFar = listOf(appendVoicePrefix.trim(), deviceSpeechBuffer.toString().trim())
-                            .filter { it.isNotBlank() }
-                            .joinToString(" ")
-                        userTranscript = fullSoFar
+                        if (!viewModel.preferences.value.voiceAiFilterEnabled) {
+                            val fullSoFar = listOf(appendVoicePrefix.trim(), deviceSpeechBuffer.toString().trim())
+                                .filter { it.isNotBlank() }
+                                .joinToString(" ")
+                            userTranscript = fullSoFar
+                        }
                         if (deviceManualFinishRequested) {
                             flushDeviceSpeechAccumulator()
                             return
                         }
                         phase = LivePhase.LISTENING
                         stageLabel = "Listening..."
-                        // Hold for 2.5s of stationary background/silence before auto-sending speech
-                        scheduleDeviceSilenceFlush(2_500L)
+                        // Hold for 2.5s of stationary background/silence before auto-sending speech;
+                        // a steady music/fan bed asks for a short flush instead of extending forever.
+                        if (noiseTracker.isSteadyNoise) {
+                            if (deviceSilenceFlushJob?.isActive != true) scheduleDeviceSilenceFlush(700L)
+                        } else {
+                            scheduleDeviceSilenceFlush(2_500L)
+                        }
                         deviceRearmJob?.cancel()
                         deviceRearmJob = scope.launch(Dispatchers.Main) {
                             delay(90L)
                             if (!isExiting && !userStoppedDeviceStt && !deviceManualFinishRequested && typedInput.isBlank() && deviceSpeechBuffer.isNotEmpty()) {
-                                runCatching { recognizer?.startListening(buildDeviceSpeechIntent()) }
+                                beginDeviceListeningSafely(recognizer)
                             }
                         }
                     } else if (deviceManualFinishRequested) {
@@ -1201,12 +1278,38 @@ fun LiveModeScreen(
                 )
             }
             if (outroP > 0.01f) {
-                val collapseAlpha = (1f - outroP * 0.6f).coerceIn(0f, 1f) * 0.75f
+                // Cinematic hang-up: bright core implodes while three harmonic
+                // shockwave rings bloom outward and dissolve into the OLED black.
+                val flash = (outroP * (1f - outroP) * 4f).coerceIn(0f, 1f)
                 drawCircle(
-                    color = visuals.primary.copy(alpha = collapseAlpha),
-                    radius = maxR * (1f - outroP).coerceAtLeast(0.02f),
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            visuals.secondary.copy(alpha = 0.55f * flash),
+                            visuals.primary.copy(alpha = 0.28f * flash),
+                            Color.Transparent,
+                        ),
+                        center = center,
+                        radius = maxR * (0.35f + 0.75f * outroP),
+                    ),
+                    radius = maxR * (0.35f + 0.75f * outroP),
                     center = center,
-                    style = Stroke(width = 2.5.dp.toPx()),
+                )
+                for (ring in 0..2) {
+                    val local = (outroP * 1.25f - ring * 0.14f).coerceIn(0f, 1f)
+                    if (local <= 0.01f) continue
+                    val ringRadius = maxR * (0.12f + 1.15f * local)
+                    val ringAlpha = ((1f - local) * 0.85f).coerceIn(0f, 1f)
+                    drawCircle(
+                        color = (if (ring % 2 == 0) visuals.primary else visuals.secondary).copy(alpha = ringAlpha),
+                        radius = ringRadius,
+                        center = center,
+                        style = Stroke(width = (3.4f - ring * 0.8f).dp.toPx()),
+                    )
+                }
+                drawCircle(
+                    color = Color.White.copy(alpha = (1f - outroP).coerceIn(0f, 1f) * 0.65f),
+                    radius = maxR * (1f - outroP).coerceAtLeast(0.02f) * 0.18f,
+                    center = center,
                 )
             }
         }
@@ -1223,6 +1326,8 @@ fun LiveModeScreen(
             primary = visuals.primary,
             secondary = visuals.secondary,
             accent = visuals.tertiary,
+            smokeEnabled = prefs.liveAuroraSmoke,
+            waveEnabled = prefs.liveBackgroundWave,
         )
 
         // Resolve active Dot-Matrix expression (anti-repetition ExpressionDirector)
@@ -1280,8 +1385,8 @@ fun LiveModeScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    // Model & Live Status Pill
-                    GlassPill(onClick = {}) {
+                    // Model & Live Status Pill - tap to change the model!
+                    GlassPill(onClick = { showProviderSheet = true }) {
                         Box(
                             modifier = Modifier
                                 .size(8.dp)
@@ -1363,7 +1468,7 @@ fun LiveModeScreen(
                                 viewModel.showBanner("Floating Cel turned OFF.")
                             } else if (Settings.canDrawOverlays(context)) {
                                 scope.launch { viewModel.prefsStore.updateFloatingMiniCel(true) }
-                                FloatingCelOverlayService.start(context, autoListen = false)
+                                FloatingCelOverlayService.start(context, autoListen = false, sessionId = uiState.activeSessionId)
                                 viewModel.showBanner("Floating Cel launched over all apps.")
                             } else {
                                 runCatching {
@@ -1420,6 +1525,66 @@ fun LiveModeScreen(
                         Icon(Icons.Rounded.Loop, contentDescription = "Hands-free loop", modifier = Modifier.size(15.dp), tint = CelTextPrimary)
                         Text(
                             text = if (prefs.liveHandsFreeLoop) "Auto" else "Manual",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = CelTextPrimary,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    }
+
+                    // Fog & Wave toggles live here as the last row of this
+                    // swipe panel - no longer floating over the swipe area.
+                    GlassPill(
+                        onClick = {
+                            viewModel.soundEngine.playClick()
+                            scope.launch {
+                                viewModel.prefsStore.updateLiveVisualSettings(
+                                    smoke = !prefs.liveAuroraSmoke,
+                                    wave = prefs.liveBackgroundWave,
+                                )
+                                viewModel.notifyPrefsChangedForSync()
+                            }
+                        },
+                        selected = prefs.liveAuroraSmoke,
+                        modifier = Modifier.testTag("live_smoke_toggle"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.SmokeFree,
+                            contentDescription = if (prefs.liveAuroraSmoke) "Disable fog smoke" else "Enable fog smoke",
+                            tint = if (prefs.liveAuroraSmoke) visuals.primary else CelTextMuted,
+                            modifier = Modifier.size(15.dp),
+                        )
+                        Text(
+                            text = if (prefs.liveAuroraSmoke) "Fog On" else "Fog Off",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = CelTextPrimary,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    }
+
+                    GlassPill(
+                        onClick = {
+                            viewModel.soundEngine.playClick()
+                            scope.launch {
+                                viewModel.prefsStore.updateLiveVisualSettings(
+                                    smoke = prefs.liveAuroraSmoke,
+                                    wave = !prefs.liveBackgroundWave,
+                                )
+                                viewModel.notifyPrefsChangedForSync()
+                            }
+                        },
+                        selected = prefs.liveBackgroundWave,
+                        modifier = Modifier.testTag("live_wave_toggle"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Waves,
+                            contentDescription = if (prefs.liveBackgroundWave) "Disable background wave" else "Enable background wave",
+                            tint = if (prefs.liveBackgroundWave) visuals.secondary else CelTextMuted,
+                            modifier = Modifier.size(15.dp),
+                        )
+                        Text(
+                            text = if (prefs.liveBackgroundWave) "Wave On" else "Wave Off",
                             style = MaterialTheme.typography.labelSmall,
                             color = CelTextPrimary,
                             maxLines = 1,
@@ -1995,6 +2160,52 @@ fun LiveModeScreen(
             customPersonas = uiState.customPersonas,
             onSelect = { viewModel.selectPersona(it) },
             onDismiss = { showPersonaPicker = false },
+        )
+    }
+
+    // Live Model / Provider Picker (tap the model pill in the swipe panel)
+    val liveStarredModels = remember(prefs.starredModelsJson) {
+        viewModel.prefsStore.decodeStarredModels(prefs.starredModelsJson)
+    }
+    if (showProviderSheet) {
+        ProviderSearchDropdownSheet(
+            savedProviders = uiState.providers,
+            activeProviderId = activeProv?.id,
+            onSelectCatalogProvider = { viewModel.activateCatalogProvider(it) },
+            onSelectSavedProviderModel = { pid, model -> viewModel.selectProvider(pid, model) },
+            onFetchActiveModels = { viewModel.fetchLiveModels(it) },
+            onOpenSettingsProviders = {
+                showProviderSheet = false
+                triggerExit(afterExit = onOpenVoiceSettings)
+            },
+            onDismiss = { showProviderSheet = false },
+            hiddenProviderIds = prefs.hiddenProviderIds,
+            starredModels = liveStarredModels,
+            onToggleHideProvider = { viewModel.toggleHideProvider(it) },
+            onToggleStarModel = { pid, pname, model -> viewModel.toggleStarModel(pid, pname, model) },
+            onRequestConfigureKey = { prov -> configuringProvider = prov },
+        )
+    }
+    configuringProvider?.let { prov ->
+        ProviderEditDialog(
+            provider = prov,
+            onDismiss = { configuringProvider = null },
+            onSave = { updated ->
+                scope.launch {
+                    viewModel.saveProviderProfile(updated)
+                    viewModel.selectProvider(updated.id, updated.selectedModel)
+                }
+                configuringProvider = null
+            },
+            onDelete = if (prov.isCustom) {
+                {
+                    viewModel.deleteCustomProvider(prov.id)
+                    configuringProvider = null
+                }
+            } else null,
+            onFetchModels = { draft -> viewModel.fetchLiveModels(draft) },
+            starredModels = liveStarredModels,
+            onToggleStarModel = { pid, pname, model -> viewModel.toggleStarModel(pid, pname, model) },
         )
     }
 

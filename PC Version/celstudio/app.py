@@ -71,13 +71,14 @@ from PySide6.QtWidgets import (
     QStackedWidget,
     QStyle,
     QSystemTrayIcon,
+    QTabWidget,
     QTimeEdit,
     QTextEdit,
     QVBoxLayout,
     QWidget,
 )
 
-from kcolab import auth, chats, cloudflared, config, opencode_sync, paths, quota, session, sshcfg, tailscale, terminal, uploads
+from kcolab import auth, chats, cloudflared, config, desktop_gui, opencode_sync, paths, quota, session, sshcfg, tailscale, terminal, uploads
 from kcolab.errors import KcolabError
 
 from . import theme
@@ -136,8 +137,15 @@ OC_COMMAND = (
     "tmux set -g mouse on 2>/dev/null; "
     "exec tmux new-session -A -s oc opencode"
 )
-def _oc_command(session_id: str = "") -> str:
-    """The tmux one-liner that runs (or resumes) OpenCode on the box."""
+def _oc_command(session_id: str = "", fps: int = 0) -> str:
+    """The tmux one-liner that runs (or resumes) OpenCode on the box.
+
+    When the box has our frame filter installed, the TUI flows through it so
+    spinner-only redraws become tiny cell diffs. Older boxes fall back to raw
+    tmux transparently.
+    """
+    extra = (" --session " + shlex.quote(session_id)) if session_id else ""
+    fps_arg = f" --fps={max(1, min(30, int(fps)))}" if fps else ""
     command = (
         "export LANG=C.UTF-8; export LC_ALL=C.UTF-8; export TERM=xterm-256color; export COLORTERM=truecolor; "
         "export PATH=/root/.opencode/bin:/usr/local/bin:$PATH; "
@@ -145,10 +153,10 @@ def _oc_command(session_id: str = "") -> str:
         "tmux set -ga terminal-overrides ',*:Tc' 2>/dev/null; "
         "tmux set -g default-terminal 'tmux-256color' 2>/dev/null; "
         "tmux set -g mouse on 2>/dev/null; "
-        "exec tmux new-session -A -s oc opencode"
+        "if [ -f /kaggle/working/.kcolab/term_filter.py ]; then "
+        "exec python3 /kaggle/working/.kcolab/term_filter.py" + fps_arg + " tmux new-session -A -s oc opencode" + extra + "; "
+        "else exec tmux new-session -A -s oc opencode" + extra + "; fi"
     )
-    if session_id:
-        command += " --session " + shlex.quote(session_id)
     return command
 
 
@@ -405,6 +413,13 @@ class MainWindow(QMainWindow):
     def __init__(self, smoke: bool = False) -> None:
         super().__init__()
         self.cfg = config.load()
+        try:
+            from kcolab import checkpoint as _checkpoint_repo_sync
+            _resolved_repo = config.resolve_checkpoint_repo(self.cfg)
+            if _resolved_repo:
+                _checkpoint_repo_sync.REPO = _resolved_repo
+        except Exception:
+            pass
         self._ui_settings = config.load_settings()
         config.apply_settings(self.cfg, self._ui_settings)
         self.pool = QThreadPool.globalInstance()
@@ -450,9 +465,15 @@ class MainWindow(QMainWindow):
         self._checkpoint_busy = False
         self._checkpoint_manual = False
         self._checkpoint_note = 0.0
+        self._desktop_forward: QProcess | None = None
+        self._desktop_info: dict = {}
         self._checkpoint_timer = QTimer(self)
         self._checkpoint_timer.setInterval(60000)
         self._checkpoint_timer.timeout.connect(self._checkpoint_tick)
+        self._ts_poll = QTimer(self)
+        self._ts_poll.setInterval(4000)
+        self._ts_poll.timeout.connect(self._poll_tailscale_status)
+        self._ts_signed_in = False
         # Embedded Cellium page sets this to drive Fullscreen/Fill on the host.
         self._embedded_focus_callback = None
 
@@ -467,6 +488,11 @@ class MainWindow(QMainWindow):
         self._build_ui()
         self._apply_theme()
         self._load_settings_ui()
+        self._settings_sig = self._settings_files_signature()
+        self._settings_watch_timer = QTimer(self)
+        self._settings_watch_timer.setInterval(1600)
+        self._settings_watch_timer.timeout.connect(self._check_external_settings)
+        self._settings_watch_timer.start()
         self._update_account_ui()
         self._update_session_ui()
         self._restore_geometry()
@@ -477,6 +503,7 @@ class MainWindow(QMainWindow):
         self._clock.start(1000)
         self._keepalive.start()
         self._checkpoint_timer.start()
+        self._ts_poll.start()
 
         if not smoke:
             QTimer.singleShot(600, self._initial_probe)
@@ -1244,7 +1271,61 @@ class MainWindow(QMainWindow):
         checkpoint_hint.setObjectName("caption")
         checkpoint_hint.setWordWrap(True)
         checkpoint_row.addWidget(checkpoint_hint, 1)
+        fps_label = QLabel("Terminal")
+        fps_label.setObjectName("sub")
+        checkpoint_row.addWidget(fps_label)
+        self.terminal_fps_spin = QSpinBox()
+        self.terminal_fps_spin.setRange(1, 30)
+        self.terminal_fps_spin.setSuffix(" fps")
+        self.terminal_fps_spin.setToolTip(
+            "How many terminal frames per second KCT draws. Lower = far less data on a "
+            "metered connection (1 fps is fine for reading; typing still responds instantly)."
+        )
+        self.terminal_fps_spin.valueChanged.connect(lambda _v: self._schedule_save())
+        checkpoint_row.addWidget(self.terminal_fps_spin)
+        self.checkpoint_browse_btn = QPushButton("Browse…")
+        self.checkpoint_browse_btn.setObjectName("ghost")
+        self.checkpoint_browse_btn.setCursor(Qt.PointingHandCursor)
+        self.checkpoint_browse_btn.setToolTip(
+            "Inspect the checkpoint manifest (files, sizes, generation) and restore a single file."
+        )
+        self.checkpoint_browse_btn.clicked.connect(self._checkpoint_browse)
+        checkpoint_row.addWidget(self.checkpoint_browse_btn)
         body.addLayout(checkpoint_row)
+
+        desktop_row = QHBoxLayout()
+        desktop_row.setSpacing(8)
+        desktop_label = QLabel("Cloud desktop")
+        desktop_label.setObjectName("sub")
+        desktop_row.addWidget(desktop_label)
+        self.desktop_status = QLabel("Launch a box first · optional")
+        self.desktop_status.setObjectName("caption")
+        self.desktop_status.setToolTip(
+            "Optional full Linux desktop inside the Kaggle box (noVNC over the SSH tunnel). "
+            "Nothing is installed at boot - it only installs when you click the button."
+        )
+        self.desktop_status.setWordWrap(True)
+        desktop_row.addWidget(self.desktop_status, 1)
+        self.desktop_install_btn = QPushButton("Install & start")
+        self.desktop_install_btn.setObjectName("ghost")
+        self.desktop_install_btn.setCursor(Qt.PointingHandCursor)
+        self.desktop_install_btn.setToolTip("Install a lightweight desktop on the box (first time ~250 MB, box-side) and start it.")
+        self.desktop_install_btn.clicked.connect(self._desktop_install)
+        desktop_row.addWidget(self.desktop_install_btn)
+        self.desktop_open_btn = QPushButton("Open desktop")
+        self.desktop_open_btn.setObjectName("ghost")
+        self.desktop_open_btn.setCursor(Qt.PointingHandCursor)
+        self.desktop_open_btn.setToolTip("Open noVNC in your browser through a private SSH port-forward (nothing public).")
+        self.desktop_open_btn.clicked.connect(self._desktop_open)
+        self.desktop_open_btn.setEnabled(False)
+        desktop_row.addWidget(self.desktop_open_btn)
+        self.desktop_stop_btn = QPushButton("Stop")
+        self.desktop_stop_btn.setObjectName("ghost")
+        self.desktop_stop_btn.setCursor(Qt.PointingHandCursor)
+        self.desktop_stop_btn.clicked.connect(self._desktop_stop)
+        self.desktop_stop_btn.setEnabled(False)
+        desktop_row.addWidget(self.desktop_stop_btn)
+        body.addLayout(desktop_row)
 
         self.session_note = QLabel(
             "The terminal opens a real PTY on Kaggle. Start `oc` there - it lives inside tmux, "
@@ -1345,6 +1426,13 @@ class MainWindow(QMainWindow):
         self.attach_btn.clicked.connect(self._attach_oc)
         toolbar.addWidget(self.attach_btn, 2)
 
+        self.new_viewer_btn = QPushButton("＋ Viewer")
+        self.new_viewer_btn.setObjectName("ghost")
+        self.new_viewer_btn.setCursor(Qt.PointingHandCursor)
+        self.new_viewer_btn.setToolTip("Open another OpenCode terminal viewer in its own tab")
+        self.new_viewer_btn.clicked.connect(self._attach_oc)
+        toolbar.addWidget(self.new_viewer_btn, 1)
+
         self.pause_btn = QPushButton("⏸  Pause stream")
         self.pause_btn.setObjectName("ghost")
         self.pause_btn.setCursor(Qt.PointingHandCursor)
@@ -1395,14 +1483,16 @@ class MainWindow(QMainWindow):
         chrome.addLayout(toolbar)
         body.addWidget(self.term_chrome)
 
-        self.terminal = TerminalWidget()
-        self.terminal.started.connect(self._terminal_started)
-        self.terminal.finished.connect(self._terminal_finished)
-        self.terminal.traffic.connect(self._update_traffic)
-        self.terminal.paused_changed.connect(self._stream_paused_changed)
-        self.terminal.image_paste.connect(self._terminal_image_paste)
-        self.terminal.attention.connect(self._terminal_attention)
-        body.addWidget(self.terminal, 1)
+        self._terminal_views: list[TerminalWidget] = []
+        self.terminal_tabs = QTabWidget(card)
+        self.terminal_tabs.setTabsClosable(True)
+        self.terminal_tabs.setDocumentMode(True)
+        self.terminal_tabs.tabCloseRequested.connect(self._close_terminal_tab)
+        self.terminal_tabs.currentChanged.connect(self._terminal_tab_changed)
+        body.addWidget(self.terminal_tabs, 1)
+        self.terminal = self._make_terminal_view("Terminal 1")
+        self.terminal_tabs.addTab(self.terminal, "Terminal 1")
+        self._terminal_views.append(self.terminal)
 
         self.terminal_hint = QLabel(
             "Real PTY on Kaggle · `oc` runs inside tmux, so closing the lid only detaches. "
@@ -1416,6 +1506,250 @@ class MainWindow(QMainWindow):
 
         layout.addWidget(card, 1)
         return page
+
+    def _wire_terminal_view(self, view: TerminalWidget) -> None:
+        view.started.connect(self._terminal_started)
+        view.finished.connect(self._terminal_finished)
+        view.traffic.connect(self._update_traffic)
+        view.paused_changed.connect(self._stream_paused_changed)
+        view.image_paste.connect(self._terminal_image_paste)
+        view.attention.connect(self._terminal_attention)
+
+    def _make_terminal_view(self, title: str = "") -> TerminalWidget:
+        view = TerminalWidget(self.terminal_tabs)
+        self._wire_terminal_view(view)
+        return view
+
+    def _add_terminal_viewer(self, title: str = "") -> TerminalWidget:
+        n = len(self._terminal_views) + 1
+        label = title or f"Viewer {n}"
+        view = self._make_terminal_view(label)
+        self._terminal_views.append(view)
+        index = self.terminal_tabs.addTab(view, label)
+        self.terminal_tabs.setCurrentIndex(index)
+        self.terminal = view
+        return view
+
+    def _terminal_tab_changed(self, index: int) -> None:
+        view = self.terminal_tabs.widget(index) if hasattr(self, "terminal_tabs") else None
+        if isinstance(view, TerminalWidget):
+            self.terminal = view
+            self._sync_terminal_chrome()
+
+    def _close_terminal_tab(self, index: int) -> None:
+        if not hasattr(self, "terminal_tabs"):
+            return
+        if self.terminal_tabs.count() <= 1:
+            # keep one viewer tab alive; Disconnect stops it
+            view = self.terminal_tabs.widget(0)
+            if isinstance(view, TerminalWidget):
+                view.stop()
+            return
+        view = self.terminal_tabs.widget(index)
+        self.terminal_tabs.removeTab(index)
+        if isinstance(view, TerminalWidget):
+            view.stop()
+            if view in self._terminal_views:
+                self._terminal_views.remove(view)
+            view.deleteLater()
+        self._terminal_tab_changed(self.terminal_tabs.currentIndex())
+
+    def _sync_terminal_chrome(self) -> None:
+        if not hasattr(self, "terminal") or not hasattr(self, "terminal_pill"):
+            return
+        paused = self.terminal.is_paused()
+        running = self.terminal.is_running()
+        self.terminal_pill.set_state(
+            "PAUSED" if paused else ("CONNECTED" if running else "DISCONNECTED"),
+            "warn" if paused else ("ok" if running else "idle"),
+        )
+        for button in (getattr(self, "pause_btn", None), getattr(self, "fill_pause", None)):
+            if button is not None:
+                button.setText("▶  Resume stream" if paused else "⏸  Pause stream")
+                button.setEnabled(running)
+        if hasattr(self, "disconnect_btn"):
+            self.disconnect_btn.setEnabled(running)
+        if running and not paused:
+            elapsed = max(1.0, time.time() - (self.terminal.started_at or time.time()))
+            self._apply_traffic_text(self._traffic_text(self.terminal.rx_bytes, self.terminal.tx_bytes, elapsed))
+
+    def _settings_files_signature(self):
+        result = []
+        for path in (paths.CONFIG_PATH, paths.SETTINGS_PATH):
+            try:
+                st = path.stat()
+                result.append((str(path), st.st_mtime_ns, st.st_size))
+            except OSError:
+                result.append((str(path), 0, 0))
+        return tuple(result)
+
+    def _check_external_settings(self) -> None:
+        """Pick up settings edited outside this window (files/terminal/scripts)."""
+        if not getattr(self, "_save_ready", False):
+            return
+        current = self._settings_files_signature()
+        if current == getattr(self, "_settings_sig", None):
+            return
+        try:
+            fresh_cfg = config.load()
+            ui_settings = config.load_settings()
+            config.apply_settings(fresh_cfg, ui_settings)
+            self.cfg = fresh_cfg
+            self._ui_settings = ui_settings
+            self._save_ready = False
+            self._load_settings_ui()
+            self._apply_theme()
+            if hasattr(self, "wall"):
+                self.wall.set_wallpaper(self.cfg.wallpaper or "")
+            self._save_ready = True
+            self._settings_sig = self._settings_files_signature()
+            self._log("Reloaded externally edited settings.")
+        except Exception as error:  # noqa: BLE001
+            self._log(f"Could not reload external settings: {error}")
+
+    # ------------------------------------------------------- cloud desktop
+
+    def _desktop_alias(self) -> str:
+        if not self.live:
+            return ""
+        return self.live.alias or self.cfg.ssh_alias
+
+    def _desktop_refresh(self) -> None:
+        alias = self._desktop_alias()
+        if not hasattr(self, "desktop_status"):
+            return
+        if not alias:
+            self.desktop_status.setText("Launch a box first · optional")
+            self.desktop_install_btn.setEnabled(False)
+            self.desktop_open_btn.setEnabled(False)
+            self.desktop_stop_btn.setEnabled(False)
+            return
+        self.desktop_install_btn.setEnabled(False)
+        self.desktop_status.setText("Checking the box desktop…")
+
+        def job(signals: TaskSignals):
+            return desktop_gui.status(alias)
+
+        self._run(job, self._desktop_status_done, self._desktop_check_failed)
+
+    def _desktop_check_failed(self, message: str) -> None:
+        self.desktop_install_btn.setEnabled(True)
+        self.desktop_status.setText("Desktop status unavailable")
+        self._log(f"Cloud desktop check failed: {message[:140]}")
+
+    def _desktop_status_done(self, info) -> None:
+        info = info if isinstance(info, dict) else {}
+        self._desktop_info = info
+        installed = bool(info.get("installed"))
+        running = bool(info.get("running"))
+        if running:
+            text = "Running · noVNC ready"
+        elif installed:
+            text = "Installed · start it when you want"
+        else:
+            text = "Not installed · installs only when you ask"
+        self.desktop_status.setText(text)
+        self.desktop_install_btn.setText("Restart" if running else ("Start" if installed else "Install & start"))
+        self.desktop_install_btn.setEnabled(True)
+        self.desktop_open_btn.setEnabled(running)
+        self.desktop_stop_btn.setEnabled(installed or running)
+
+    def _desktop_install(self) -> None:
+        alias = self._desktop_alias()
+        if not alias:
+            self._toast("Launch a box first - the desktop lives on the box.", "warn")
+            return
+        info = self._desktop_info or {}
+        if not info.get("installed"):
+            answer = QMessageBox.question(
+                self,
+                "Install the optional cloud desktop?",
+                "This installs a small Linux desktop on the Kaggle box ONLY when you ask - "
+                "nothing is added at boot, so box startup stays fast.\n\n"
+                "• Xvfb + openbox + xterm + file manager + panel\n"
+                "• x11vnc + noVNC web viewer (private, through your SSH tunnel)\n\n"
+                "First install is ~250 MB on the BOX (its internet, not your metered laptop link) "
+                "and can take a few minutes.\n\nInstall and start it now?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.Yes,
+            )
+            if answer != QMessageBox.StandardButton.Yes:
+                return
+        self.desktop_install_btn.setEnabled(False)
+        self.desktop_status.setText("Working on the box… watch the log")
+        self._log("Cloud desktop: preparing on the box…")
+
+        def job(signals: TaskSignals):
+            ok = desktop_gui.install(alias, signals.log.emit) if not info.get("installed") else True
+            if ok:
+                desktop_gui.start(alias, signals.log.emit)
+            return desktop_gui.status(alias)
+
+        self._run(job, self._desktop_started, self._desktop_failed)
+
+    def _desktop_started(self, info) -> None:
+        self._desktop_status_done(info)
+        if isinstance(info, dict) and info.get("running"):
+            self._toast("Cloud desktop is ready 🎀", "ok")
+            self._log("Cloud desktop is running - opening noVNC.")
+            self._desktop_open()
+        else:
+            self._toast("Desktop installed but not running yet - check the log.", "warn")
+
+    def _desktop_failed(self, message: str) -> None:
+        self.desktop_install_btn.setEnabled(True)
+        self.desktop_status.setText("Desktop setup failed")
+        self._toast(f"Cloud desktop failed: {message[:120]}", "error")
+        self._log(f"Cloud desktop failed: {message[:300]}")
+
+    def _desktop_open(self) -> None:
+        alias = self._desktop_alias()
+        if not alias:
+            return
+        if self._desktop_forward is None or self._desktop_forward.state() != QProcess.ProcessState.Running:
+            self._desktop_forward = QProcess(self)
+            self._desktop_forward.setProgram("ssh")
+            self._desktop_forward.setArguments([
+                "-N", "-o", "BatchMode=yes", "-o", "ServerAliveInterval=20",
+                "-o", "ServerAliveCountMax=3",
+                "-L", f"{desktop_gui.LOCAL_PORT}:127.0.0.1:{desktop_gui.WEB_PORT}",
+                alias,
+            ])
+            self._desktop_forward.start()
+            self._log(
+                f"SSH port-forward for the cloud desktop: "
+                f"127.0.0.1:{desktop_gui.LOCAL_PORT} → box {desktop_gui.WEB_PORT}"
+            )
+        QTimer.singleShot(
+            900,
+            lambda: QDesktopServices.openUrl(QUrl(
+                f"http://127.0.0.1:{desktop_gui.LOCAL_PORT}/vnc.html?autoconnect=1&resize=scale"
+            )),
+        )
+
+    def _desktop_forward_stop(self) -> None:
+        proc = self._desktop_forward
+        self._desktop_forward = None
+        if proc is None:
+            return
+        try:
+            proc.terminate()
+            proc.waitForFinished(1500)
+        except Exception:
+            pass
+
+    def _desktop_stop(self) -> None:
+        alias = self._desktop_alias()
+        if not alias:
+            return
+        self._desktop_forward_stop()
+        self.desktop_stop_btn.setEnabled(False)
+
+        def job(signals: TaskSignals):
+            desktop_gui.stop(alias, signals.log.emit)
+            return desktop_gui.status(alias)
+
+        self._run(job, self._desktop_status_done, lambda m: self._toast(f"Desktop stop failed: {m[:100]}", "error"))
 
     def _page_quota(self) -> QWidget:
         page = QWidget()
@@ -1593,6 +1927,15 @@ class MainWindow(QMainWindow):
         notebook_row.addWidget(self.notebook_edit, 2)
         body.addLayout(notebook_row)
 
+        repo_row = QHBoxLayout()
+        repo_label = QLabel("Checkpoint repo (owner/repo)")
+        repo_label.setObjectName("sub")
+        repo_row.addWidget(repo_label, 1)
+        self.checkpoint_repo_edit = QLineEdit(getattr(self.cfg, "checkpoint_repo", "") or "")
+        self.checkpoint_repo_edit.setPlaceholderText("empty = auto-detect from your GitHub login")
+        repo_row.addWidget(self.checkpoint_repo_edit, 2)
+        body.addLayout(repo_row)
+
         alias_row = QHBoxLayout()
         alias_label = QLabel("SSH alias")
         alias_label.setObjectName("sub")
@@ -1705,11 +2048,20 @@ class MainWindow(QMainWindow):
         self.ts_signin_btn.setObjectName("ghost")
         self.ts_signin_btn.setCursor(Qt.PointingHandCursor)
         self.ts_signin_btn.setToolTip(
-            "Downloads userspace Tailscale (~30 MB, one time), starts it without "
-            "admin rights, and opens the sign-in page in a new browser tab."
+            "Downloads userspace Tailscale (~42 MB, resumable one time), starts it "
+            "without admin rights, and opens the sign-in page in a new browser tab."
         )
         self.ts_signin_btn.clicked.connect(self._tailscale_signin)
         button_row.addWidget(self.ts_signin_btn)
+        self.ts_key_btn = QPushButton("Set auto-auth key")
+        self.ts_key_btn.setObjectName("ghost")
+        self.ts_key_btn.setCursor(Qt.PointingHandCursor)
+        self.ts_key_btn.setToolTip(
+            "Save one Reusable + Ephemeral Tailscale auth key so future Kaggle boxes "
+            "connect silently without browser login popups (mode 0600)."
+        )
+        self.ts_key_btn.clicked.connect(self._configure_tailscale_key)
+        button_row.addWidget(self.ts_key_btn)
         doctor = QPushButton("Run doctor")
         doctor.setObjectName("ghost")
         doctor.setCursor(Qt.PointingHandCursor)
@@ -1842,6 +2194,9 @@ class MainWindow(QMainWindow):
         self.notebook_edit.setText(self.cfg.notebook)
         self.alias_edit.setText(self.cfg.ssh_alias)
         self.notebook_edit.textChanged.connect(lambda _t: self._schedule_save())
+        if hasattr(self, "checkpoint_repo_edit"):
+            self.checkpoint_repo_edit.setText(getattr(self.cfg, "checkpoint_repo", "") or "")
+            self.checkpoint_repo_edit.textChanged.connect(lambda _t: self._schedule_save())
         self.alias_edit.textChanged.connect(lambda _t: self._schedule_save())
         if hasattr(self, "unlimited_box"):
             self.unlimited_box.blockSignals(True)
@@ -1862,6 +2217,10 @@ class MainWindow(QMainWindow):
             self.auto_box.setChecked(bool(self.cfg.auto_launch))
             stamp = QTime.fromString(self.cfg.auto_launch_at or "09:00", "HH:mm")
             self.auto_time.setTime(stamp if stamp.isValid() else QTime(9, 0))
+        if hasattr(self, "zen_box"):
+            self.zen_box.blockSignals(True)
+            self.zen_box.setChecked(bool(self.cfg.skip_opencode_zen))
+            self.zen_box.blockSignals(False)
         for attr, value in (
             ("install_oc_box", self.cfg.install_opencode),
             ("autostart_box", self.cfg.autostart_opencode),
@@ -1877,6 +2236,10 @@ class MainWindow(QMainWindow):
             self.checkpoint_spin.blockSignals(True)
             self.checkpoint_spin.setValue(int(self.cfg.checkpoint_minutes or 0))
             self.checkpoint_spin.blockSignals(False)
+        if hasattr(self, "terminal_fps_spin"):
+            self.terminal_fps_spin.blockSignals(True)
+            self.terminal_fps_spin.setValue(int(getattr(self.cfg, "terminal_fps", 12) or 12))
+            self.terminal_fps_spin.blockSignals(False)
         if hasattr(self, "tunnel_cloud_btn") and hasattr(self, "tunnel_tail_btn"):
             chosen = config.normalize_tunnel(self.cfg.tunnel)
             self.tunnel_cloud_btn.blockSignals(True)
@@ -1970,6 +2333,8 @@ class MainWindow(QMainWindow):
             self.cfg.cpu_lane = self.cpu_lane_box.isChecked()
         if hasattr(self, "checkpoint_spin"):
             self.cfg.checkpoint_minutes = int(self.checkpoint_spin.value())
+        if hasattr(self, "terminal_fps_spin"):
+            self.cfg.terminal_fps = max(1, min(30, int(self.terminal_fps_spin.value())))
         if hasattr(self, "tunnel_tail_btn") and hasattr(self, "tunnel_cloud_btn"):
             self.cfg.tunnel = "tailscale" if self.tunnel_tail_btn.isChecked() else "cloudflare"
         notebook = self.notebook_edit.text().strip()
@@ -1977,6 +2342,17 @@ class MainWindow(QMainWindow):
             if notebook != self.cfg.notebook:
                 self.cfg.notebook = notebook
                 self.cfg.notebook_id = 0
+        if hasattr(self, "checkpoint_repo_edit"):
+            repo_text = self.checkpoint_repo_edit.text().strip()
+            if not repo_text or "/" in repo_text:
+                self.cfg.checkpoint_repo = repo_text
+                try:
+                    from kcolab import checkpoint as _checkpoint_sync
+                    resolved_repo = config.resolve_checkpoint_repo(self.cfg)
+                    if resolved_repo:
+                        _checkpoint_sync.REPO = resolved_repo
+                except Exception:
+                    pass
         alias = self.alias_edit.text().strip()
         if config.ALIAS_RE.match(alias):
             self.cfg.ssh_alias = alias
@@ -2007,15 +2383,25 @@ class MainWindow(QMainWindow):
         for key in ("focus_dock_collapsed", "focus_dock_pos", "focus_nav_pos"):
             if key in getattr(self, "_ui_settings", {}):
                 payload[key] = self._ui_settings[key]
+        # Keep unknown/custom keys written outside Settings instead of
+        # clobbering them with a partial payload.
+        try:
+            for key, value in config.load_settings().items():
+                if key not in payload:
+                    payload[key] = value
+        except Exception:
+            pass
         return payload
 
     def _persist_settings(self) -> None:
         """Write both config.json (compat) and the explicit settings.json."""
         config.save(self.cfg)
         config.save_settings(self._settings_payload())
+        self._settings_sig = self._settings_files_signature()
 
     def _autosave(self) -> None:
         try:
+            self._check_external_settings()
             self._sync_cfg_from_ui()
             self._persist_settings()
         except (OSError, ValueError) as error:  # noqa: BLE001 - never crash on save
@@ -2869,8 +3255,8 @@ class MainWindow(QMainWindow):
             return
         if getattr(self.live, "lane", "batch") != "interactive":
             return
-        if not getattr(self.cfg, "cpu_lane", True):
-            return
+        # Any interactive session is subject to Kaggle's ~20 min idle stop, not
+        # only the CPU lane - GPU interactive boxes get the same browser nudge.
         if session.load_state() is None:
             return
 
@@ -2967,6 +3353,13 @@ class MainWindow(QMainWindow):
             "(the source workspace backs up every 6 h; zero metered traffic)."
         )
 
+    def _sync_checkpoint_repo(self):
+        from kcolab import checkpoint
+        resolved = config.resolve_checkpoint_repo(self.cfg)
+        if resolved:
+            checkpoint.REPO = resolved
+        return checkpoint.REPO
+
     def _begin_checkpoint(self, host: str, alias: str) -> None:
         self._checkpoint_busy = True
         self._sync_checkpoint_button()
@@ -2989,7 +3382,7 @@ class MainWindow(QMainWindow):
         self._run(job, self._checkpoint_done, self._checkpoint_failed)
 
     def _checkpoint_now(self) -> None:
-        """Manual checkpoint from the Sessions tab (ignores the auto interval)."""
+        """Manual checkpoint - queued on the box loop so the two never collide."""
         if self._checkpoint_busy:
             return
         if self.busy:
@@ -3004,15 +3397,59 @@ class MainWindow(QMainWindow):
                 "warn",
             )
             return
+        alias = self.live.alias or self.cfg.ssh_alias
+        host = self.live.host
+        self._sync_checkpoint_repo()
+        # Claim the checkpoint lock BEFORE the async request so a second
+        # click in the same second can never start a parallel upload.
         self._checkpoint_manual = True
-        self._log("Checkpoint now: saving chats and user files from the box…")
-        self._toast("Uploading a checkpoint from the box…", "info")
-        self._begin_checkpoint(
-            self.live.host, self.live.alias or self.cfg.ssh_alias
-        )
+        self._checkpoint_busy = True
+        self._sync_checkpoint_button()
+        self._log("Checkpoint now: requesting a snapshot from the box watch loop…")
+
+        def job(signals: TaskSignals):
+            from kcolab import checkpoint
+            queued = checkpoint.request_snapshot(alias, signals.log.emit)
+            return {"queued": queued, "host": host, "alias": alias}
+
+        def done(result) -> None:
+            if isinstance(result, dict) and result.get("queued"):
+                self._toast("Checkpoint queued on the box loop - it runs within 30s ✨", "ok")
+                self._log("Checkpoint queued on the box watch loop (zero lock collisions).")
+                self._checkpoint_manual = False
+                self._checkpoint_busy = False
+                self._sync_checkpoint_button()
+            else:
+                self._log("Box loop not armed - uploading directly instead.")
+                self._begin_checkpoint(host, alias)
+
+        def failed(message: str) -> None:
+            self._log(f"Checkpoint request failed ({message}) - uploading directly instead.")
+            self._begin_checkpoint(host, alias)
+
+        self._run(job, done, failed)
+
+    def _checkpoint_browse(self) -> None:
+        alias = self._desktop_alias()
+        if not alias:
+            self._toast("Launch a box first - checkpoints live on the box.", "warn")
+            return
+        self._sync_checkpoint_repo()
+        from .checkpoint_page import CheckpointBrowserDialog
+
+        CheckpointBrowserDialog(self, alias).exec()
 
     def _checkpoint_tick(self) -> None:
-        """Upload a box-side /kaggle/working snapshot every N minutes."""
+        """Automatic checkpoints are owned by the box-side watch loop.
+
+        The bootstrap starts `tmux` session `kcbackup` running the incremental
+        helper every N minutes. Firing a second SSH snapshot from the PC timer
+        caused lock collisions ("another box-side upload is still running" /
+        "another checkpoint is already running") and duplicated uploads, so
+        this timer is intentionally a no-op; the manual "Checkpoint now" button
+        still triggers an upload from this side.
+        """
+        return
         if self.smoke or self.busy or not self.live or self._checkpoint_busy:
             return
         if getattr(self.live, "lane", "batch") != "interactive":
@@ -3370,16 +3807,18 @@ class MainWindow(QMainWindow):
         if self.live.tunnel == "sshx":
             self._open_browser_terminal()
             return
-        if self.terminal.is_running():
-            return
         if not skip_nav:
             self._goto(TERMINAL_INDEX)
-            if self.terminal.is_running():
-                return
         alias = self.live.alias or self.cfg.ssh_alias
-        self.traffic_label.setText(self._traffic_text(0, 0))
-        if hasattr(self, "fill_net"):
-            self.fill_net.setText(self._traffic_text(0, 0))
+        # Multiple viewers: reuse an idle tab, otherwise open a fresh tab so
+        # switching OpenCode chats never kills the existing view.
+        if self.terminal.is_running():
+            view = self._add_terminal_viewer()
+            title = f"Viewer {len(self._terminal_views)}"
+            self.terminal_tabs.setTabText(self.terminal_tabs.indexOf(view), title)
+        else:
+            view = self.terminal
+        self._apply_traffic_text(self._traffic_text(0, 0))
         self.terminal_pill.set_state("CONNECTING", "busy")
         session_id = self._last_chat_id(alias)
         if session_id:
@@ -3387,10 +3826,12 @@ class MainWindow(QMainWindow):
             self._log(f"Resuming OpenCode session {session_id}")
         else:
             self.terminal_hint.setText("Attaching OpenCode inside tmux on Kaggle…")
-        self.terminal.start_ssh(
-            alias, _oc_command(session_id), reconnect_on_pause=True
+        view.start_ssh(
+            alias,
+            _oc_command(session_id, fps=int(getattr(self.cfg, "terminal_fps", 12) or 12)),
+            reconnect_on_pause=True,
         )
-        self.terminal.setFocus()
+        view.setFocus()
 
     def _last_chat_id(self, alias: str) -> str:
         try:
@@ -3409,18 +3850,17 @@ class MainWindow(QMainWindow):
             self._open_browser_terminal()
             return False
         alias = self.live.alias or self.cfg.ssh_alias
-        if self.terminal.is_running():
-            self.terminal.stop()
         self._goto(TERMINAL_INDEX)
-        self.traffic_label.setText(self._traffic_text(0, 0))
-        if hasattr(self, "fill_net"):
-            self.fill_net.setText(self._traffic_text(0, 0))
+        view = self._terminal_views[0] if len(self._terminal_views) == 1 and not self.terminal.is_running() else self._add_terminal_viewer(f"Chat {session_id[:6]}")
+        self._apply_traffic_text(self._traffic_text(0, 0))
         self.terminal_pill.set_state("CONNECTING", "busy")
         self.terminal_hint.setText(f"Resuming OpenCode chat {session_id}…")
         self._log(f"Resuming OpenCode chat {session_id} in the terminal")
-        command = "tmux kill-session -t oc 2>/dev/null || true; " + _oc_command(session_id)
-        self.terminal.start_ssh(alias, command, reconnect_on_pause=True)
-        self.terminal.setFocus()
+        command = "tmux kill-session -t oc 2>/dev/null || true; " + _oc_command(
+            session_id, fps=int(getattr(self.cfg, "terminal_fps", 12) or 12)
+        )
+        view.start_ssh(alias, command, reconnect_on_pause=True)
+        view.setFocus()
         return True
 
     def _attach_shell(self) -> None:
@@ -3432,10 +3872,11 @@ class MainWindow(QMainWindow):
             return
         alias = self.live.alias or self.cfg.ssh_alias
         self._goto(TERMINAL_INDEX)
+        view = self._add_terminal_viewer() if self.terminal.is_running() else self.terminal
         self.terminal_pill.set_state("CONNECTING", "busy")
         self.terminal_hint.setText("Opening a bash shell on the box…")
-        self.terminal.start_ssh(alias, SHELL_COMMAND)
-        self.terminal.setFocus()
+        view.start_ssh(alias, SHELL_COMMAND)
+        view.setFocus()
 
     def _disconnect_terminal(self) -> None:
         self.terminal.stop()
@@ -4179,26 +4620,49 @@ class MainWindow(QMainWindow):
 
     # ------------------------------------------------------------------ settings
 
+    def _apply_tailscale_info(self, info: dict) -> None:
+        if not hasattr(self, "ts_status") or not hasattr(self, "ts_signin_btn"):
+            return
+        summary = str(info.get("summary") or "Tailscale: checking…")
+        if info.get("signed_in"):
+            summary += " · private tailnet ready"
+        if info.get("has_auth_key"):
+            summary += " · auto-auth key saved"
+        self.ts_status.setText(summary)
+        partial = bool(info.get("partial_bytes"))
+        if not info.get("installed"):
+            self.ts_signin_btn.setText("Resume Tailscale download" if partial else "Install Tailscale")
+        elif not info.get("signed_in"):
+            self.ts_signin_btn.setText("Sign in to Tailscale")
+        else:
+            self.ts_signin_btn.setText("Recheck Tailscale")
+        if hasattr(self, "ts_key_btn"):
+            self.ts_key_btn.setText(
+                "Update auto-auth key" if info.get("has_auth_key") else "Set auto-auth key"
+            )
+        self.ts_signin_btn.setEnabled(True)
+        self._ts_signed_in = bool(info.get("signed_in"))
+
+    def _poll_tailscale_status(self) -> None:
+        """Detect a browser Tailscale sign-in even after the task timed out."""
+        if not hasattr(self, "ts_status") or self.smoke:
+            return
+        was_signed_in = bool(getattr(self, "_ts_signed_in", False))
+        info = tailscale.status_info(timeout=1.0)
+        self._apply_tailscale_info(info)
+        ip = str(info.get("ip") or "")
+        if info.get("signed_in") and not was_signed_in and ip and not self.busy:
+            self._log(f"Tailscale signed in automatically · {ip}")
+            self._toast(f"Tailscale signed in · {ip} 🎀", "ok")
+
     def _update_connection_status(self) -> None:
         found = cloudflared.find()
         self.cf_status.setText(
             f"cloudflared: {found}" if found else "cloudflared: not installed yet (downloads on first launch)"
         )
         if hasattr(self, "ts_status") and hasattr(self, "ts_signin_btn"):
-            info = tailscale.status_info()
-            summary = str(info.get("summary") or "Tailscale: checking…")
-            if info.get("signed_in"):
-                summary += " · private tailnet ready"
-            elif info.get("installed"):
-                summary += " · click Sign in to Tailscale to finish setup"
-            self.ts_status.setText(summary)
-            if not info.get("installed"):
-                self.ts_signin_btn.setText("Install Tailscale")
-            elif not info.get("signed_in"):
-                self.ts_signin_btn.setText("Sign in to Tailscale")
-            else:
-                self.ts_signin_btn.setText("Recheck Tailscale")
-            self.ts_signin_btn.setEnabled(True)
+            info = tailscale.status_info(timeout=1.5)
+            self._apply_tailscale_info(info)
         key = sshcfg.key_path(self.cfg.ssh_key)
         self.key_status.setText(
             f"SSH key: {key}" if key.exists() else "SSH key: will be generated on first launch"
@@ -4238,8 +4702,9 @@ class MainWindow(QMainWindow):
                 opened = tailscale.open_url(url)
                 if opened:
                     signals.log.emit(
-                        "Tailscale sign-in page opened in a new browser tab - approve it "
-                        "there and CelStudio continues automatically."
+                        "Tailscale sign-in page opened in a new browser tab - approve "
+                        "this PC there (not just the admin Machines page); CelStudio "
+                        "detects sign-in automatically."
                     )
                 return opened
 
@@ -4261,6 +4726,40 @@ class MainWindow(QMainWindow):
         self._update_connection_status()
         self._toast(f"Tailscale sign-in failed: {message}", "error")
         self._log(f"Tailscale failed: {message}")
+
+    def _configure_tailscale_key(self) -> None:
+        """Open Tailscale's keys page and save one reusable box auth key (0600)."""
+        tailscale.open_url(tailscale.KEYS_URL)
+        from PySide6.QtWidgets import QInputDialog, QLineEdit
+
+        key, ok = QInputDialog.getText(
+            self,
+            "Tailscale box auto-auth key",
+            "In the Tailscale tab that just opened:\n"
+            "1. Click Generate auth key\n"
+            "2. Turn ON Reusable + Ephemeral\n"
+            "3. Paste the tskey-… key here once (saved locally, mode 0600):\n\n"
+            "Leave empty and press OK to clear the saved key.",
+            QLineEdit.EchoMode.Password,
+        )
+        if not ok:
+            return
+        cleaned = key.strip()
+        if not cleaned:
+            tailscale.clear_auth_key()
+            self._update_connection_status()
+            self._log("Tailscale auto-auth key cleared.")
+            self._toast("Tailscale auto-auth key cleared.", "info")
+            return
+        try:
+            tailscale.save_auth_key(cleaned)
+        except KcolabError as error:
+            self._toast(error.pretty(), "error")
+            self._log(f"Tailscale auto-auth key rejected: {error.pretty()}")
+            return
+        self._update_connection_status()
+        self._log("Tailscale auto-auth key saved locally (mode 0600) - boxes sign in silently now.")
+        self._toast("Tailscale auto-auth key saved 🎀", "ok")
 
     def _doctor(self) -> None:
         def job(signals: TaskSignals):
@@ -4293,6 +4792,7 @@ class MainWindow(QMainWindow):
             self._toast("SSH alias may use letters, digits, dots, dashes and underscores.", "error")
             return
 
+        self._check_external_settings()
         self._sync_cfg_from_ui()
         self._save_ready = True
         self._persist_settings()
@@ -4359,6 +4859,8 @@ class MainWindow(QMainWindow):
             self.nav_buttons[index].setChecked(True)
             self.page_title.setText(PAGE_META[index][0])
             self.page_sub.setText(PAGE_META[index][1])
+            if index == SETTINGS_INDEX and hasattr(self, "desktop_status"):
+                QTimer.singleShot(250, self._desktop_refresh)
             if (
                 index == TERMINAL_INDEX
                 and self.live
@@ -4514,8 +5016,17 @@ class MainWindow(QMainWindow):
     def closeEvent(self, event) -> None:  # noqa: N802
         if self._upload_cancel is not None:
             self._upload_cancel.set()
+        try:
+            self._ts_poll.stop()
+        except Exception:
+            pass
+        self._desktop_forward_stop()
         self._stop_alert_watcher()
-        self.terminal.stop()
+        for view in list(getattr(self, "_terminal_views", [])):
+            try:
+                view.stop()
+            except Exception:
+                pass
         self.settings.setValue("geometry", self.saveGeometry())
         try:
             self._sync_cfg_from_ui()

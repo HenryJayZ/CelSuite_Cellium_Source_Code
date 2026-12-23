@@ -246,6 +246,40 @@ object AndroidDeviceActions {
                     ActionResult("tap_screen", res.isSuccess, res.fold(onSuccess = { "Tapped ($x, $y)." }, onFailure = { it.localizedMessage ?: "Tap failed" }))
                 }
             }
+            "shell", "run_command", "sh", "exec", "terminal" -> {
+                val command = obj["command"]?.jsonPrimitive?.content
+                    ?: obj["cmd"]?.jsonPrimitive?.content
+                    ?: obj["script"]?.jsonPrimitive?.content
+                    ?: ""
+                val timeout = obj["timeout"]?.jsonPrimitive?.intOrNull?.coerceIn(3, 120) ?: 25
+                if (command.isBlank()) {
+                    ActionResult("shell", false, "Missing command for shell.")
+                } else if (shizukuBridge == null || !shizukuBridge.isConnected()) {
+                    ActionResult("shell", false, "Shizuku is not connected, so shell commands are unavailable.")
+                } else {
+                    val res = shizukuBridge.runCommand(command, timeoutSec = timeout)
+                    ActionResult(
+                        action = "shell",
+                        success = res.isSuccess,
+                        output = res.fold(
+                            onSuccess = { out -> "shell($command) ->\n" + out.take(3000) },
+                            onFailure = { "shell($command) failed: ${it.localizedMessage ?: "error"}" },
+                        ),
+                    )
+                }
+            }
+            "key", "press_key", "keyevent" -> {
+                val code = obj["keycode"]?.jsonPrimitive?.intOrNull
+                    ?: obj["code"]?.jsonPrimitive?.intOrNull
+                if (code == null) {
+                    ActionResult("key", false, "Missing keycode for key.")
+                } else if (shizukuBridge == null || !shizukuBridge.isConnected()) {
+                    ActionResult("key", false, "Shizuku is not connected for key events.")
+                } else {
+                    val res = shizukuBridge.pressKeyEvent(code)
+                    ActionResult("key", res.isSuccess, res.fold(onSuccess = { "Pressed key $code." }, onFailure = { it.localizedMessage ?: "Key failed" }))
+                }
+            }
             "swipe_screen", "swipe" -> {
                 val x1 = obj["x1"]?.jsonPrimitive?.intOrNull
                 val y1 = obj["y1"]?.jsonPrimitive?.intOrNull
@@ -264,7 +298,7 @@ object AndroidDeviceActions {
             else -> ActionResult(
                 action = action.ifBlank { "unknown" },
                 success = false,
-                output = "Unsupported action '$action'. Supported: get_time, get_device_status, open_app, list_apps, set_alarm, set_timer, flashlight, set_volume, open_url, dial, web_search, tap_screen, swipe_screen.",
+                output = "Unsupported action '$action'. Supported: get_time, get_device_status, open_app, list_apps, set_alarm, set_timer, flashlight, set_volume, open_url, dial, web_search, tap_screen, swipe_screen, shell, key.",
             )
         }
     }

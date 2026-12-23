@@ -99,6 +99,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import CelSuite.HenryJayz.Cellium.core.VideoProcessor
 import CelSuite.HenryJayz.Cellium.data.local.PromptTemplateEntity
+import CelSuite.HenryJayz.Cellium.ui.components.VelocityGlowBox
 import CelSuite.HenryJayz.Cellium.ui.theme.CelBorderSubtle
 import CelSuite.HenryJayz.Cellium.ui.theme.CelLavender
 import CelSuite.HenryJayz.Cellium.ui.theme.CelRedError
@@ -708,25 +709,47 @@ fun ChatComposerBar(
                 val hasCompressing = pendingImages.any { it.isCompressing }
                 val hasReadyImage = pendingImages.any { !it.isCompressing && it.bitmap != null }
                 val canSend = (currentText.isNotBlank() || hasReadyImage || pendingFile != null || pendingVideo != null || isRecordingVoice) && !hasCompressing
-                IconButton(
-                    onClick = {
-                        if (isRecordingVoice) {
-                            onStopVoiceAndSend()
-                        } else {
-                            val toSend = textState.text.toString()
-                            textState.clearText()
-                            onDraftChanged("")
-                            onSend(toSend)
-                        }
-                    },
-                    enabled = canSend && !isTranscribingVoice,
-                    modifier = Modifier
-                        .size(44.dp)
-                        .clip(CircleShape)
-                        .background(if (canSend && !isTranscribingVoice) visuals.primary else CelBorderSubtle)
-                        .testTag("send_message_button"),
-                ) {
-                    Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = "Send", tint = Color.White, modifier = Modifier.size(20.dp))
+                val readyToSend = canSend && !isTranscribingVoice
+                val doSend = {
+                    if (isRecordingVoice) {
+                        onStopVoiceAndSend()
+                    } else {
+                        val toSend = textState.text.toString()
+                        textState.clearText()
+                        onDraftChanged("")
+                        onSend(toSend)
+                    }
+                }
+                if (readyToSend) {
+                    // Same velocity ring animation as the "Latest" button once
+                    // there is something ready to send; the empty send button
+                    // stays plain/disabled below.
+                    VelocityGlowBox(
+                        active = true,
+                        shape = CircleShape,
+                        glowColor = visuals.primary,
+                        highlightColor = Color(0xFFF3E8FF),
+                        backgroundColor = visuals.primary,
+                        borderWidth = 2.dp,
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clickable { doSend() }
+                            .testTag("send_message_button"),
+                    ) {
+                        Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = "Send", tint = Color.White, modifier = Modifier.size(20.dp))
+                    }
+                } else {
+                    IconButton(
+                        onClick = { },
+                        enabled = false,
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clip(CircleShape)
+                            .background(CelBorderSubtle)
+                            .testTag("send_message_button"),
+                    ) {
+                        Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = "Send", tint = Color.White, modifier = Modifier.size(20.dp))
+                    }
                 }
             }
         }

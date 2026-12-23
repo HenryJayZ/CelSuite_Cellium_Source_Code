@@ -379,6 +379,45 @@ def generate_remote_image(
 
 # ---------------------------------------------------------------- gallery store
 
+def generate_kolab_gpu(settings: dict, prompt: str, *, negative: str = "",
+                       width: int = 832, height: int = 1216, seed: int = -1,
+                       steps: int = 8, guidance: float = 2.0, batch: int = 1) -> list[dict]:
+    """Route an Illume job to an active Kolab box's GPU image endpoint.
+
+    Falls back by raising so the caller can use the classic/Kaggle backend.
+    """
+    image_url = str(settings.get("kolab_image_url") or "").strip().rstrip("/")
+    if not image_url:
+        raise RuntimeError("No active Kolab image endpoint")
+    if not bool(settings.get("kolab_gpu_enabled", True)):
+        raise RuntimeError("Kolab GPU routing disabled")
+    user = str(settings.get("kolab_bridge_user") or "kolab")
+    password = str(settings.get("kolab_bridge_pass") or "")
+    payload = {
+        "prompt": prompt, "negative": negative, "width": int(width), "height": int(height),
+        "seed": int(seed), "steps": max(1, min(20, int(steps))),
+        "guidance": float(guidance), "batch": max(1, min(4, int(batch))),
+    }
+    resp = requests.post(f"{image_url}/imagine", json=payload, auth=(user, password), timeout=420)
+    resp.raise_for_status()
+    data = resp.json()
+    images = data.get("images") or []
+    if not images:
+        raise RuntimeError("Kolab GPU returned no images")
+    GALLERY_DIR.mkdir(parents=True, exist_ok=True)
+    results = []
+    for idx, b64 in enumerate(images):
+        raw = base64.b64decode(b64)
+        path = GALLERY_DIR / f"kolab_{int(time.time() * 1000)}_{idx}_{uuid.uuid4().hex[:6]}.png"
+        path.write_bytes(raw)
+        results.append({
+            "path": str(path), "prompt": prompt, "provider": "Kolab GPU",
+            "model": "Kolab Box GPU", "seed": (int(seed) + idx) if int(seed) >= 0 else -1,
+            "negative": negative, "width": int(width), "height": int(height),
+        })
+    return results
+
+
 def load_artworks() -> list[dict]:
     raw = load_json(F_ILLUME, {"artworks": []})
     if isinstance(raw, dict):

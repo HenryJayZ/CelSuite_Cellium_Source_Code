@@ -124,6 +124,7 @@ from cellium.core.config import (
 )
 from cellium.services.ai_llama import *
 from cellium.services.audio_stt import *
+from cellium.services.voice_gate import VoiceGateWorker
 from cellium.services.audio_tts import *
 from cellium.services.ai_workers import *
 from cellium.services.kaggle_image import KaggleImageBackend, create_backend_from_settings
@@ -275,6 +276,17 @@ class ChatScrollArea(QScrollArea):
         if self.viewport():
             self.viewport().update()
 
+    def keyPressEvent(self, event):
+        key = event.key()
+        mods = event.modifiers()
+        if key in (Qt.Key.Key_PageUp, Qt.Key.Key_PageDown) and not (mods & Qt.KeyboardModifier.ShiftModifier):
+            mw = self.window()
+            if mw is not None and hasattr(mw, "page_scroll_active_view"):
+                mw.page_scroll_active_view(up=(key == Qt.Key.Key_PageUp))
+                event.accept()
+                return
+        super().keyPressEvent(event)
+
 
 class CelStudioCerebrium(QMainWindow):
     def _update_window_title(self, title: str):
@@ -352,6 +364,8 @@ class CelStudioCerebrium(QMainWindow):
         self.worker = None
         self.audio_recorder = None
         self.stt_worker = None
+        self._voice_gate_workers = []
+        self._last_noise_ignore_toast = 0.0
         self.dev_memory = self.settings.get("cached_dev_memory", "")
         self.total_tokens = 0
         # Per-chat (per-session) running token total - "Total tokens in this chat".
@@ -1156,6 +1170,7 @@ class CelStudioCerebrium(QMainWindow):
         self.edit_input.filePasted.connect(self.handle_paste)
         # "/" slash-command mini drop-up (opposite of a dropdown, above the input)
         self.edit_input.textChanged.connect(self._on_input_text_changed)
+        self.edit_input.textChanged.connect(self.update_context_meter)
         self.edit_input.installEventFilter(self)
         self._slash_popup = None
         self._slash_commands = list(self._SLASH_COMMANDS)
@@ -1289,6 +1304,13 @@ class CelStudioCerebrium(QMainWindow):
         self._render_timer.setInterval(0)
         self._render_timer.timeout.connect(self._on_render_chunk)
 
+        # Context meter refresh: cheap char-based estimate every 2 s, and it is
+        # the only place auto-compact can fire (never mid-generation).
+        self._context_timer = QTimer(self)
+        self._context_timer.setInterval(2000)
+        self._context_timer.timeout.connect(self.update_context_meter)
+        self._context_timer.start()
+
         # Let chatbox stretch dynamically across the workspace dock
         input_container = QWidget()
         input_container_h = QHBoxLayout(input_container)
@@ -1297,6 +1319,27 @@ class CelStudioCerebrium(QMainWindow):
         self.input_pill.setMaximumWidth(1200)
         self.input_pill.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
         input_container_h.addWidget(self.input_pill, stretch=1)
+
+        # Context-window meter: used / left tokens for the model you are chatting with.
+        self.context_meter = QLabel("")
+        self.context_meter.setTextFormat(Qt.TextFormat.RichText)
+        self.context_meter.setStyleSheet("color: #C084FC; font-size: 11px; padding: 0 10px;")
+        self.context_meter.setVisible(False)
+        self.context_compact_btn = QPushButton("📦 Compact now")
+        self.context_compact_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.context_compact_btn.setStyleSheet(
+            "QPushButton { background: rgba(239,68,68,0.16); color: #FCA5A5; border: 1px solid rgba(239,68,68,0.45);"
+            " border-radius: 9px; padding: 2px 10px; font-size: 11px; }"
+            "QPushButton:hover { background: rgba(239,68,68,0.28); }"
+        )
+        self.context_compact_btn.setVisible(False)
+        self.context_compact_btn.clicked.connect(self.compact_current_session)
+        context_row = QHBoxLayout()
+        context_row.setContentsMargins(24, 0, 24, 0)
+        context_row.setSpacing(8)
+        context_row.addWidget(self.context_meter, 1)
+        context_row.addWidget(self.context_compact_btn)
+        chat_ws_v.addLayout(context_row)
         chat_ws_v.addWidget(input_container)
         self.central_stack.addWidget(self.chat_workspace)
 
@@ -2518,14 +2561,117 @@ class CelStudioCerebrium(QMainWindow):
         self.play_typing_sound()
 
     def on_stt_text_chosen(self, text):
-        """A picked transcript lands in the box - it never replaces it.
+        """A picked transcript lands in the box after the AI voice gate.
 
         The multi-engine card's "Use / Edit" used to ``setPlainText`` the
         whole input, wiping whatever was half-typed. Both STT entry points
         now share the append-at-caret path.
         """
-        self._append_transcript(text)
+        self._gate_voice_transcript(
+            text, lambda cleaned: self._append_transcript(cleaned), source="chat")
         self.edit_input.setFocus()
+
+    def _voice_gate_route(self):
+        """Resolve the active online provider/model for the background voice gate."""
+        model_key = str(self.settings.get("selected_model", "") or "")
+        route = self.models.get(model_key) if hasattr(self, "models") else None
+        try:
+            if is_offline_model_key(model_key, route):
+                return None
+        except Exception:
+            if isinstance(route, str):
+                return None
+        provider = ""
+        model = ""
+        if isinstance(route, dict):
+            provider = str(route.get("provider") or "").strip()
+            model = str(route.get("model") or "").strip()
+        if not provider:
+            provider = str(self.settings.get("selected_provider", "") or "").strip()
+        if not model:
+            model = model_key
+        if not provider:
+            return None
+        try:
+            from cellium.core.provider_catalog import provider_protocol
+            if provider_protocol(provider, PROVIDER_DEFS) == "on_device":
+                return None
+        except Exception:
+            pass
+        return provider, model
+
+    def _voice_gate_context(self, limit: int = 6) -> str:
+        rows = []
+        try:
+            msgs = self._live_session_messages() if hasattr(self, "_live_session_messages") else []
+        except Exception:
+            msgs = []
+        for m in (msgs or [])[-limit:]:
+            content = re.sub(r"<[^>]+>", " ", str(m.get("content", "") or ""))
+            content = re.sub(r"\s+", " ", content).strip()
+            if content:
+                rows.append(f"{m.get('role', 'user')}: {content[:180]}")
+        return "\n".join(rows)[:900]
+
+    def _cleanup_voice_gate_worker(self, worker) -> None:
+        try:
+            if worker in self._voice_gate_workers:
+                self._voice_gate_workers.remove(worker)
+            worker.deleteLater()
+        except Exception:
+            pass
+
+    def _gate_voice_transcript(self, raw_text, on_accept, source: str = "chat") -> None:
+        """Run the background AI noise gate before any voice text is shown/sent."""
+        cleaned = str(raw_text or "").strip()
+        if not cleaned:
+            return
+        if not bool(self.settings.get("voice_ai_filter_enabled", True)):
+            try:
+                on_accept(cleaned)
+            except Exception:
+                pass
+            return
+        if not any(ch.isalpha() for ch in cleaned):
+            self._show_voice_noise_ignored()
+            return
+        route = self._voice_gate_route()
+        if route is None:
+            try:
+                on_accept(cleaned)
+            except Exception:
+                pass
+            return
+        provider, model = route
+        worker = VoiceGateWorker(
+            self.settings, provider, model, cleaned, self._voice_gate_context())
+        self._voice_gate_workers.append(worker)
+
+        def _decided(approved, text=cleaned):
+            if not approved:
+                self._show_voice_noise_ignored()
+                return
+            try:
+                on_accept(text)
+            except Exception as exc:
+                print(f"[VoiceGate] callback error ({source}): {exc}")
+
+        from PySide6.QtCore import Qt as _Qt
+        worker.signals.decided.connect(_decided, _Qt.ConnectionType.QueuedConnection)
+        worker.finished.connect(
+            lambda w=worker: self._cleanup_voice_gate_worker(w),
+            _Qt.ConnectionType.QueuedConnection)
+        worker.start()
+
+    def _show_voice_noise_ignored(self) -> None:
+        now = time.monotonic()
+        if now - getattr(self, "_last_noise_ignore_toast", 0.0) < 1.2:
+            return
+        self._last_noise_ignore_toast = now
+        try:
+            self.show_toast("🎙 Ignored background noise/music.", icon="🔇")
+        except Exception:
+            pass
 
     def on_settings_saved(self, new_settings):
         # Also grab context from Model Hub view if it exists (user might hit Save on main Settings tab)
@@ -5495,6 +5641,9 @@ class CelStudioCerebrium(QMainWindow):
             pass
 
     def _on_mini_transcript(self, text: str) -> None:
+        self._gate_voice_transcript(text, self._process_mini_transcript, source="pet")
+
+    def _process_mini_transcript(self, text: str) -> None:
         cleaned = (text or "").strip()
         if not cleaned:
             return
@@ -7264,6 +7413,12 @@ class CelStudioCerebrium(QMainWindow):
         self.btn_mic.setText("")
         self.btn_mic.setIcon(QIcon(str(ASSETS_DIR / "icons" / "ui_mic.svg")))
         self.btn_mic.setStyleSheet("background: rgba(255,255,255,0.06); border-radius: 18px; font-size: 16px; color: white; border: none;")
+        try:
+            from cellium.services import noise_gate
+            noise_gate.configure(self.settings)
+            wav_bytes = noise_gate.denoise(wav_bytes)
+        except Exception:
+            pass
 
         # Never overwrite a worker that is still transcribing: dropping the
         # last reference to a live QThread aborts the process.
@@ -7293,8 +7448,9 @@ class CelStudioCerebrium(QMainWindow):
         self.stt_worker.start()
 
     def _on_stt_result(self, engine, text) -> None:
-        """A real transcript *lands in* the input box - it never replaces it."""
-        self._append_transcript(text)
+        """A real transcript lands in the input box only after AI approval."""
+        self._gate_voice_transcript(
+            text, lambda cleaned: self._append_transcript(cleaned), source="chat")
 
     def _append_transcript(self, text) -> None:
         """Shared by the mic result and the multi-engine picker card.
@@ -8904,15 +9060,15 @@ class CelStudioCerebrium(QMainWindow):
             return
         
         mem = ses["memory"]
-        if len(mem) <= 4:
+        if len(mem) <= CONTEXT_KEEP_RECENT_MESSAGES:
             self.show_toast(f"Chat is already compact ({len(mem)} messages)! ✨", icon="📦")
             return
         
         tokens_before = sum(len(m.get("content", "")) // 4 for m in mem)
         
-        # Keep recent 4 messages intact
-        keep_recent = mem[-4:]
-        earlier_messages = mem[:-4]
+        # Keep the most recent messages intact (7 by default)
+        keep_recent = mem[-CONTEXT_KEEP_RECENT_MESSAGES:]
+        earlier_messages = mem[:-CONTEXT_KEEP_RECENT_MESSAGES]
         
         summary_points = []
         for idx, m in enumerate(earlier_messages):
@@ -8944,6 +9100,60 @@ class CelStudioCerebrium(QMainWindow):
         self.switch_session(self.current_sid)
         play_ui_sound("pop", 0.5)
         self.show_toast(f"Context compacted! Saved ~{saved:,} tokens (reduced to {len(ses['memory'])} entries) 📦", icon="📦")
+        self.update_context_meter()
+
+    def _context_usage(self):
+        """(used, window) tokens for the active chat + the draft in the input box."""
+        ses = self.sessions.get(self.current_sid) or {}
+        used = estimate_message_tokens(ses.get("memory", []))
+        try:
+            draft = self.edit_input.toPlainText()
+        except RuntimeError:
+            draft = ""
+        if draft:
+            used += len(draft) // 4
+        window, _exact = context_window_for_model(self.settings.get("selected_model", ""), self.settings)
+        return used, max(1, int(window))
+
+    def update_context_meter(self):
+        """Paint the used / left token meter for the model being chatted with."""
+        meter = getattr(self, "context_meter", None)
+        if meter is None:
+            return
+        used, window = self._context_usage()
+        frac = min(1.0, used / window)
+        left = max(0, window - used)
+        color = "#EF4444" if frac >= CONTEXT_WARN_FRACTION else "#FBBF24" if frac >= 0.75 else "#C084FC"
+        meter.setText(
+            f"Context  ~{used/1000:,.1f}k / {window/1000:,.0f}k  ·  {frac*100:.0f}%  ·  {left/1000:,.1f}k left"
+        )
+        meter.setStyleSheet(f"color: {color}; font-size: 11px; padding: 0 10px;")
+        meter.setVisible(bool(self.sessions.get(self.current_sid)))
+        auto = bool(self.settings.get("auto_compact", False))
+        warn = frac >= CONTEXT_WARN_FRACTION
+        btn = getattr(self, "context_compact_btn", None)
+        if btn is not None:
+            btn.setVisible(warn and not auto)
+        self._auto_compact_if_needed(used, window)
+
+    def _auto_compact_if_needed(self, used, window):
+        if not self.settings.get("auto_compact", False) or window <= 0:
+            return
+        frac = used / window
+        if frac < CONTEXT_REARM_FRACTION:
+            self._auto_compact_armed = True
+            return
+        if frac < CONTEXT_WARN_FRACTION or not getattr(self, "_auto_compact_armed", True):
+            return
+        worker = getattr(self, "worker", None)
+        if worker is not None and worker.isRunning():
+            return
+        ses = self.sessions.get(self.current_sid) or {}
+        if len(ses.get("memory", [])) <= CONTEXT_KEEP_RECENT_MESSAGES + 1:
+            return
+        self._auto_compact_armed = False
+        self.compact_current_session()
+        self.show_toast("Context 90% full - auto-compacted, last 7 messages kept 📦", icon="📦")
 
     def trigger_ai_rename(self, sid=None, force=False):
         if not sid: sid = self.current_sid
@@ -9609,12 +9819,29 @@ class CelStudioCerebrium(QMainWindow):
         return None, 0
 
     def page_scroll_active_view(self, up: bool = True) -> None:
-        """Bug #20: Smoothly page-scroll the active view on PageUp / PageDown."""
+        """Bug #20: PageUp / PageDown move the active view by exactly one
+        viewport page. Rapid presses accumulate from the pending target so no
+        page press is ever swallowed by an in-flight animation."""
         bar, vp_h = self._active_scroll_bar()
         if bar is None:
             return
-        step = max(180, int((vp_h or 500) * 0.82))
-        target = max(bar.minimum(), min(bar.maximum(), bar.value() + (-step if up else step)))
+        page = max(1, int(vp_h or 0))
+        if page <= 1:
+            page = max(1, int(bar.pageStep() or 0) or 500)
+        try:
+            bar.setPageStep(page)
+        except Exception:
+            pass
+        # Start from a pending animation target if one is still in flight.
+        prev_anim = getattr(self, "_page_scroll_anim", None)
+        if prev_anim is not None and prev_anim.state() == QPropertyAnimation.State.Running:
+            base = int(getattr(self, "_page_scroll_target", bar.value()))
+        else:
+            base = int(bar.value())
+        target = max(bar.minimum(), min(bar.maximum(), base + (-page if up else page)))
+        self._page_scroll_target = target
+        if target == base and base == bar.value():
+            return
         if up:
             self._auto_scroll_anchored = False
         elif target >= bar.maximum() - 20:
@@ -9624,14 +9851,18 @@ class CelStudioCerebrium(QMainWindow):
             if anim is not None:
                 anim.stop()
             anim = QPropertyAnimation(bar, b"value", self)
-            anim.setDuration(135)
+            anim.setDuration(110)
             anim.setStartValue(bar.value())
             anim.setEndValue(target)
             anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+            def _done():
+                self._page_scroll_target = None
+            anim.finished.connect(_done)
             self._page_scroll_anim = anim
             anim.start()
         except Exception:
             bar.setValue(target)
+            self._page_scroll_target = None
 
     def jump_active_view(self, top: bool = True) -> None:
         """Jump to top or bottom of active view on Ctrl+Home / Ctrl+End."""

@@ -80,12 +80,6 @@
       true
     ],
     [
-      360,
-      148,
-      "eyebrow",
-      false
-    ],
-    [
       370,
       148,
       "eyebrow",
@@ -146,241 +140,247 @@
       false
     ],
     [
-      130,
+      470,
+      148,
+      "eyebrow",
+      false
+    ],
+    [
+      135,
       210,
       "eyelid",
       true
     ],
     [
-      130,
+      135,
       220,
       "eyelid",
       true
     ],
     [
-      140,
+      145,
       210,
       "eyelid",
       true
     ],
     [
-      140,
+      145,
       220,
       "eyelid",
       true
     ],
     [
-      150,
+      155,
       210,
       "eyelid",
       true
     ],
     [
-      150,
+      155,
       220,
       "eyelid",
       true
     ],
     [
-      160,
+      165,
       210,
       "eyelid",
       true
     ],
     [
-      160,
+      165,
       220,
       "eyelid",
       true
     ],
     [
-      170,
+      175,
       210,
       "eyelid",
       true
     ],
     [
-      170,
+      175,
       220,
       "eyelid",
       true
     ],
     [
-      180,
+      185,
       210,
       "eyelid",
       true
     ],
     [
-      180,
+      185,
       220,
       "eyelid",
       true
     ],
     [
-      190,
+      195,
       210,
       "eyelid",
       true
     ],
     [
-      190,
+      195,
       220,
       "eyelid",
       true
     ],
     [
-      200,
+      205,
       210,
       "eyelid",
       true
     ],
     [
-      200,
+      205,
       220,
       "eyelid",
       true
     ],
     [
-      210,
-      210,
-      "eyelid",
-      true
-    ],
-    [
-      210,
-      220,
-      "eyelid",
-      true
-    ],
-    [
-      220,
+      215,
       210,
       "eyelid",
       true
     ],
     [
-      220,
+      215,
       220,
       "eyelid",
       true
     ],
     [
-      370,
+      225,
+      210,
+      "eyelid",
+      true
+    ],
+    [
+      225,
+      220,
+      "eyelid",
+      true
+    ],
+    [
+      375,
       210,
       "eyelid",
       false
     ],
     [
-      370,
+      375,
       220,
       "eyelid",
       false
     ],
     [
-      380,
+      385,
       210,
       "eyelid",
       false
     ],
     [
-      380,
+      385,
       220,
       "eyelid",
       false
     ],
     [
-      390,
+      395,
       210,
       "eyelid",
       false
     ],
     [
-      390,
+      395,
       220,
       "eyelid",
       false
     ],
     [
-      400,
+      405,
       210,
       "eyelid",
       false
     ],
     [
-      400,
+      405,
       220,
       "eyelid",
       false
     ],
     [
-      410,
+      415,
       210,
       "eyelid",
       false
     ],
     [
-      410,
+      415,
       220,
       "eyelid",
       false
     ],
     [
-      420,
+      425,
       210,
       "eyelid",
       false
     ],
     [
-      420,
+      425,
       220,
       "eyelid",
       false
     ],
     [
-      430,
+      435,
       210,
       "eyelid",
       false
     ],
     [
-      430,
+      435,
       220,
       "eyelid",
       false
     ],
     [
-      440,
+      445,
       210,
       "eyelid",
       false
     ],
     [
-      440,
+      445,
       220,
       "eyelid",
       false
     ],
     [
-      450,
+      455,
       210,
       "eyelid",
       false
     ],
     [
-      450,
+      455,
       220,
       "eyelid",
       false
     ],
     [
-      460,
+      465,
       210,
       "eyelid",
       false
     ],
     [
-      460,
+      465,
       220,
       "eyelid",
       false

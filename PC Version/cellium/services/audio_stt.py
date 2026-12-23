@@ -348,8 +348,8 @@ class AudioRecordWorker(QThread):
 
     @property
     def has_speech(self) -> bool:
-        """Did this clip ever rise above the gate?"""
-        return bool(self._speech_detected or self.peak_rms >= self.silence_threshold)
+        """Did this clip ever contain modulated speech above the gate?"""
+        return bool(self._speech_detected or (self.peak_rms >= self.silence_threshold and not getattr(self, "_steady_noise_seen", False)))
 
     def run(self):
         if not HAS_SOUNDDEVICE:
@@ -364,7 +364,14 @@ class AudioRecordWorker(QThread):
         self._ambient_floor = None
         self._tick = 0
         self.peak_rms = 0.0
+        self._steady_noise_seen = False
+        self._steady_hold_ms = 0
         chunk_ms = 0
+        try:
+            from cellium.services.noise_gate import SteadyNoiseTracker
+            tracker = SteadyNoiseTracker()
+        except Exception:
+            tracker = None
         try:
             sample_rate = self.sample_rate
             block = int(sample_rate * 0.05)   # 50 ms per block
@@ -386,22 +393,37 @@ class AudioRecordWorker(QThread):
                         rms = 0.0
                 except Exception:
                     rms = 0.0
-                if rms > self.peak_rms:
+                state = tracker.on_level(rms) if tracker is not None else None
+                is_steady = bool(getattr(state, "is_steady_noise", False))
+                if is_steady:
+                    self._steady_noise_seen = True
+                if rms > self.peak_rms and not is_steady:
                     self.peak_rms = rms
                 try:
                     self.signals.level.emit(rms)
                 except Exception:
                     pass
-                # Symmetric ambient floor tracking + 2-block speech burst confirmation
+                # Steady plateau tracking + 2-block speech-burst confirmation
+                if self._ambient_floor is None:
+                    # Never seed the floor from a loud speech first block: cap it
+                    # near quiet-room level so immediate speech still crosses dyn_thr.
+                    seed = float(getattr(state, "mean", rms)) if is_steady else rms
+                    cap = max(0.003, min(self.silence_threshold * 0.5, 0.012))
+                    self._ambient_floor = min(seed, cap)
+                if is_steady:
+                    steady_mean = float(getattr(state, "mean", rms))
+                    self._ambient_floor = 0.85 * self._ambient_floor + 0.15 * steady_mean
+                    self._loud_streak = 0
+                    self._steady_hold_ms += chunk_ms
+                else:
+                    self._steady_hold_ms = 0
+                    if not self._speech_detected and rms < max(self.silence_threshold, 0.02):
+                        self._ambient_floor = 0.90 * self._ambient_floor + 0.10 * rms
+                    elif self._speech_detected:
+                        self._ambient_floor = min(self._ambient_floor, 0.97 * self._ambient_floor + 0.03 * rms)
                 if self.silence_threshold >= 0.99:
                     dyn_thr = self.silence_threshold
                 else:
-                    if self._ambient_floor is None:
-                        self._ambient_floor = rms
-                    elif not self._speech_detected:
-                        self._ambient_floor = 0.90 * self._ambient_floor + 0.10 * rms
-                    else:
-                        self._ambient_floor = min(self._ambient_floor, 0.97 * self._ambient_floor + 0.03 * rms)
                     # Warmup first 3 blocks (150ms) so initial mic pop/fan doesn't false-trigger
                     if self._tick <= 3:
                         dyn_thr = 9.9
@@ -410,7 +432,8 @@ class AudioRecordWorker(QThread):
                             self.silence_threshold * 0.85,
                             min(0.38, self._ambient_floor * 1.65 + 0.014),
                         )
-                if rms >= dyn_thr:
+                loud = (not is_steady) and (rms >= dyn_thr)
+                if loud:
                     self._loud_streak = getattr(self, "_loud_streak", 0) + 1
                     if not self._speech_detected and self._loud_streak >= 2:
                         self._speech_detected = True
@@ -424,7 +447,10 @@ class AudioRecordWorker(QThread):
                         # Keep a rolling ~700ms pre-roll until speech starts
                         if len(self.frames) > 14:
                             del self.frames[:-14]
-                        if self.max_record_ms and self._elapsed_ms >= self.max_record_ms * 3:
+                        steady_limit_ms = max(1800, self.auto_stop_silence_ms + 700)
+                        if ((self.max_record_ms and self._elapsed_ms >= self.max_record_ms * 3)
+                                or (self._steady_hold_ms >= steady_limit_ms
+                                    and self._elapsed_ms >= steady_limit_ms)):
                             self.is_recording = False
                     else:
                         quiet_ms = self._elapsed_ms - self._last_loud_ms

@@ -587,7 +587,33 @@ class _FadeCurtain(QWidget):
         if self._alpha <= 0.0:
             return
         p = QPainter(self)
-        p.fillRect(self.rect(), QColor(0, 0, 0, int(round(self._alpha * 255))))
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        r = self.rect()
+        a = max(0.0, min(1.0, self._alpha))
+        p.fillRect(r, QColor(2, 0, 10, int(round(a * 240))))
+        # Cinematic hang-up: bright core implodes while three harmonic rings bloom.
+        cx, cy = r.width() / 2.0, r.height() * 0.46
+        max_r = min(r.width(), r.height()) * 0.60
+        flash = min(1.0, a * (1.0 - a) * 4.2)
+        if flash > 0.01:
+            grad = QRadialGradient(cx, cy, max_r * (0.35 + 0.8 * a))
+            grad.setColorAt(0.0, QColor(232, 121, 249, int(150 * flash)))
+            grad.setColorAt(0.45, QColor(147, 51, 234, int(80 * flash)))
+            grad.setColorAt(1.0, QColor(0, 0, 0, 0))
+            p.setBrush(grad)
+            p.setPen(Qt.PenStyle.NoPen)
+            p.drawEllipse(QPointF(cx, cy), max_r * (0.35 + 0.8 * a), max_r * (0.35 + 0.8 * a))
+        for ring in range(3):
+            local = max(0.0, min(1.0, a * 1.25 - ring * 0.14))
+            if local <= 0.01:
+                continue
+            radius = max_r * (0.12 + 1.15 * local)
+            alpha = int(max(0.0, 1.0 - local) * 220)
+            pen = QColor(192, 132, 252) if ring % 2 == 0 else QColor(96, 165, 250)
+            pen.setAlpha(alpha)
+            p.setPen(QPen(pen, max(1.0, 3.6 - ring * 0.9)))
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.drawEllipse(QPointF(cx, cy), radius, radius)
         p.end()
  
  
@@ -665,6 +691,30 @@ class LiveStage(QWidget):
             "border-radius:18px;padding:11px 26px;font-size:14px;font-weight:700;}"
             "QPushButton:hover{background:#ef4444;}")
         btn.clicked.connect(self.end_requested.emit)
+
+        # Independent fog-smoke + background-wave toggles (v2612.22.0)
+        self.btn_fog = QPushButton("Fog", self)
+        self.btn_fog.setCheckable(True)
+        self.btn_fog.setChecked(True)
+        self.btn_fog.setCursor(Qt.PointingHandCursor)
+        self.btn_fog.setToolTip("Toggle Live Mode fog smoke")
+        self.btn_wave = QPushButton("Wave", self)
+        self.btn_wave.setCheckable(True)
+        self.btn_wave.setChecked(True)
+        self.btn_wave.setCursor(Qt.PointingHandCursor)
+        self.btn_wave.setToolTip("Toggle Live Mode background wave")
+        _toggle_css = (
+            "QPushButton{background:rgba(20,12,40,0.72);color:#E9D5FF;border:1px solid rgba(147,51,234,0.5);"
+            "border-radius:13px;padding:5px 10px;font-size:11px;font-weight:700;}"
+            "QPushButton:hover{background:rgba(147,51,234,0.45);color:#fff;}"
+            "QPushButton:checked{background:rgba(168,85,247,0.62);color:#fff;border-color:#E879F9;}"
+        )
+        self.btn_fog.setStyleSheet(_toggle_css)
+        self.btn_wave.setStyleSheet(_toggle_css)
+        self.btn_fog.clicked.connect(self._toggle_fog)
+        self.btn_wave.clicked.connect(self._toggle_wave)
+        self.btn_fog.raise_()
+        self.btn_wave.raise_()
 
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
@@ -1005,6 +1055,12 @@ class LiveStage(QWidget):
         hx = (w - hw) if self.history.is_open else w
         self.history.setGeometry(hx, 0, hw, h)
 
+        # Fog / Wave toggles float at top-right above the stage.
+        for button in (getattr(self, "btn_fog", None), getattr(self, "btn_wave", None)):
+            if button is not None:
+                button.move(w - (160 if button is self.btn_fog else 86), 14)
+                button.raise_()
+
         # Paint order: scrim -> Cel -> chrome (raise_ is cheap and makes the
         # stacking explicit instead of relying on creation order).
         self.avatar.raise_()
@@ -1014,6 +1070,20 @@ class LiveStage(QWidget):
         self.controls.raise_()
         if self.history.is_open:
             self.history.raise_()
+
+    def _toggle_fog(self, checked: bool) -> None:
+        try:
+            self.backdrop.smoke_enabled = bool(checked)
+            self.backdrop.update()
+        except Exception:
+            pass
+
+    def _toggle_wave(self, checked: bool) -> None:
+        try:
+            self.backdrop.wave_enabled = bool(checked)
+            self.backdrop.update()
+        except Exception:
+            pass
 
     def dispose(self) -> None:
         self._t.stop()
@@ -1080,6 +1150,7 @@ class LiveModeController(QObject):
         #: Cel's reply as it streams in, and when the caption last repainted.
         self._stream_buf = ""
         self._stream_paint = 0.0
+        self._level_tracker = None
 
         self.audio = None
         try:
@@ -1150,9 +1221,19 @@ class LiveModeController(QObject):
                 self.stage.backdrop.set_audio_level(rms)
         except Exception:
             pass
-        # Barge-in: the user started talking over Cel.
+        # Barge-in only on modulated speech, never on a steady fan/music bed.
+        barge_level = float(rms)
+        try:
+            from ...services.noise_gate import SteadyNoiseTracker
+            if self._level_tracker is None:
+                self._level_tracker = SteadyNoiseTracker()
+            state = self._level_tracker.on_level(float(rms))
+            if state.is_steady_noise and not state.is_modulated_speech:
+                barge_level = 0.0
+        except Exception:
+            pass
         if (self.active and self.state is LiveState.SPEAKING
-                and rms >= self._barge_threshold):
+                and barge_level >= self._barge_threshold):
             self._on_barge_in()
 
     def _on_barge_in(self) -> None:
@@ -1168,6 +1249,18 @@ class LiveModeController(QObject):
         self.show_transcript("")
 
     def _on_transcript(self, text: str) -> None:
+        if not self.active:
+            return
+        gate = getattr(self.host, "_gate_voice_transcript", None)
+        if callable(gate) and bool(self.settings.get("voice_ai_filter_enabled", True)):
+            def _approved(cleaned):
+                if self.active:
+                    self._on_voice_transcript_approved(cleaned)
+            gate(text, _approved, source="live")
+        else:
+            self._on_voice_transcript_approved(text)
+
+    def _on_voice_transcript_approved(self, text: str) -> None:
         if not self.active:
             return
         # Respect auto_send: if off, show transcript but don't auto-send.
@@ -1359,6 +1452,7 @@ class LiveModeController(QObject):
         # Save Preferences calls it on every save, and that used to teleport
         # the user straight into a call (mic hot, library loaded, RAM up).
         self.sync_settings()
+        self._level_tracker = None
         self._open_stage()
         return True
 

@@ -158,6 +158,15 @@ def access_token(profile: str = "main") -> str:
         return token
 
 
+def refresh_token(profile: str = "main") -> str:
+    """The stored OAuth refresh token (used by the box-side keepalive)."""
+    try:
+        data = json.loads(creds_path(profile).read_text())
+    except (OSError, ValueError):
+        return ""
+    return str(data.get("refresh_token") or "") if isinstance(data, dict) else ""
+
+
 def creds(profile: str = "main") -> api.Creds:
     path = creds_path(profile)
     name = profile

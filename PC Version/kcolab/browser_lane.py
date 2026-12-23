@@ -875,6 +875,40 @@ def _run_all_enabled(page) -> bool:
     return bool(state.get("found") and not state.get("disabled"))
 
 
+def _dismiss_popovers(page) -> None:
+    """Close stray MUI dropdown/popover backdrops before clicking toolbar buttons."""
+    try:
+        has_backdrop = page.evaluate(
+            """() => !!document.querySelector(
+              '.MuiPopover-root .MuiBackdrop-root, .MuiMenu-root .MuiBackdrop-root'
+            )"""
+        )
+    except Exception:  # noqa: BLE001
+        return
+    if not has_backdrop:
+        return
+    try:
+        page.keyboard.press("Escape")
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        page.wait_for_timeout(200)
+        page.evaluate(
+            """() => {
+              const drops = [...document.querySelectorAll(
+                '.MuiPopover-root .MuiBackdrop-root, .MuiMenu-root .MuiBackdrop-root'
+              )];
+              for (const drop of drops) drop.click();
+            }"""
+        )
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        page.wait_for_timeout(200)
+    except Exception:  # noqa: BLE001
+        pass
+
+
 def _click_run_all(page, on_log: Callable[[str], None], cancel=None) -> set[str]:
     """Press Run All once the draft is ready.
 
@@ -921,7 +955,19 @@ def _click_run_all(page, on_log: Callable[[str], None], cancel=None) -> set[str]
             }
             baseline |= _model_ready_keys(page)
             had_violation = _concurrency_violation(pre)
-            page.click('button[aria-label="Run All"]', timeout=15000)
+            _dismiss_popovers(page)
+            try:
+                page.click('button[aria-label="Run All"]', timeout=15000)
+            except Exception as click_error:  # noqa: BLE001 - retry after closing overlay
+                if "intercepts pointer events" not in str(click_error):
+                    raise
+                _dismiss_popovers(page)
+                page.evaluate(
+                    """() => {
+                      const button = document.querySelector('button[aria-label="Run All"]');
+                      if (button && !button.disabled) button.click();
+                    }"""
+                )
             attempts += 1
             on_log("Run All sent - the box boot cell is starting.")
             if attempts >= 3:
@@ -1168,6 +1214,7 @@ def _wait_ready(
     last_note = 0.0
     last_scroll = 0.0
     uploading_since: float | None = None
+    draft_off_since: float | None = None
     dns_since: dict[str, float] = {}
     opened_auth: set[str] = set()
     while time.monotonic() < deadline:
@@ -1183,6 +1230,22 @@ def _wait_ready(
                 "Kaggle's editor is stuck in an error state.",
                 "Press “Restart box” in CelStudio to clear it and launch fresh.",
             )
+        if opened_auth or "KCOLAB_STAGE" in text:
+            top_text = _page_text(page).lower()
+            # Kaggle script editors can leave "off (run a cell to start)" visible
+            # while a cell is actively executing; only treat it as stopped when
+            # "Cancel Run" is gone too.
+            if "off (run a cell to start)" in top_text and "cancel run" not in top_text:
+                if draft_off_since is None:
+                    draft_off_since = time.monotonic()
+                elif time.monotonic() - draft_off_since > 12:
+                    raise KcolabError(
+                        "Kaggle's Draft Session stopped before the tunnel came up.",
+                        "Press “Restart box” in CelStudio (or switch the Tunnel toggle "
+                        "to Cloudflare if Tailscale drops the session).",
+                    )
+            else:
+                draft_off_since = None
         for url in TAILSCALE_AUTH_RE.findall(text):
             if url in opened_auth:
                 continue
@@ -1282,14 +1345,33 @@ def start(
     kernel_id: int,
     on_log: Callable[[str], None],
     cancel=None,
+    reload_from_server: bool = False,
 ) -> LaneSession:
     """Start - or adopt - the notebook's CPU interactive session."""
     ensure_browser(on_log)
     playwright = _playwright()
     with playwright() as p:
         _browser, context = _connect(p)
+        existing = _find_editor(context, slug)
         page = _open_editor(context, slug, create=True)
         page.set_default_timeout(25000)
+        if reload_from_server and existing is not None:
+            try:
+                page.reload(wait_until="domcontentloaded", timeout=90000)
+                on_log("Reloaded the Kaggle editor to pick up the saved box cell.")
+            except Exception as error:  # noqa: BLE001 - reopen below if reload fails
+                on_log(f"Editor reload after save failed ({str(error)[:120]}); reopening tab.")
+                try:
+                    existing.close()
+                except Exception:  # noqa: BLE001
+                    pass
+                page = context.new_page()
+                page.set_default_timeout(25000)
+                page.goto(
+                    f"https://www.kaggle.com/code/{slug}/edit",
+                    wait_until="domcontentloaded",
+                    timeout=90000,
+                )
         _wait_editor(page, on_log=on_log)
         on_log("Kaggle editor is open. Looking for an interactive session…")
 

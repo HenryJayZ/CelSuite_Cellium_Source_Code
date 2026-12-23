@@ -55,7 +55,7 @@ class WebToolsClient {
         followRedirects = true,
     )
     private val jsonMedia = "application/json; charset=utf-8".toMediaType()
-    private val webAgent = "Cel.Cellium-Android/2612.19.4 (https://github.com/HenryJayZ)"
+    private val webAgent = "Cel.Cellium-Android/2612.22.1 (https://github.com/HenryJayZ)"
 
     private companion object {
         const val MCP_EXA = "https://mcp.exa.ai/mcp"
@@ -600,7 +600,7 @@ class WebToolsClient {
         val url = "https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=$encoded&srlimit=$maxResults&format=json"
         val req = Request.Builder()
             .url(url)
-            .header("User-Agent", "Cel.Cellium-Android/2612.19.4 (https://github.com/HenryJayZ)")
+            .header("User-Agent", "Cel.Cellium-Android/2612.22.1 (https://github.com/HenryJayZ)")
             .get()
             .build()
         client.newCall(req).execute().use { resp ->
@@ -638,7 +638,7 @@ class WebToolsClient {
                 "&prop=imageinfo&iiprop=url|mime&iiurlwidth=960&format=json"
             val req = Request.Builder()
                 .url(apiUrl)
-                .header("User-Agent", "Cel.Cellium-Android/2612.19.4 (https://github.com/HenryJayZ)")
+                .header("User-Agent", "Cel.Cellium-Android/2612.22.1 (https://github.com/HenryJayZ)")
                 .get()
                 .build()
             val hits = mutableListOf<WebImageResult>()
@@ -678,7 +678,7 @@ class WebToolsClient {
                 destDir.mkdirs()
                 val req = Request.Builder()
                     .url(imageUrl)
-                    .header("User-Agent", "Cel.Cellium-Android/2612.19.4 (https://github.com/HenryJayZ)")
+                    .header("User-Agent", "Cel.Cellium-Android/2612.22.1 (https://github.com/HenryJayZ)")
                     .get()
                     .build()
                 val bytes = client.newCall(req).execute().use { resp ->

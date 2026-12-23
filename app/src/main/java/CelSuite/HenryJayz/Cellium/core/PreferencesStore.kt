@@ -59,6 +59,7 @@ data class CelliumPreferences(
     // Onboarding & Profile
     val termsAccepted: Boolean = false,
     val guestMode: Boolean = true,
+    val userName: String = "",
     val onboardingCompleted: Boolean = false,
     val personasSeeded: Boolean = false,
 
@@ -112,6 +113,7 @@ data class CelliumPreferences(
 
     // Mood Engine, Retry & Providers UX
     val moodMethod: String = "inline_tag", // "inline_tag" (Method 1 default) or "background_ai" (Method 2)
+    val autoCompactEnabled: Boolean = false, // Smart auto-compact at 90% context, keeping the last 7 messages verbatim
     val maxAutoRetries: Int = 10,
     val hiddenProviderIds: Set<String> = emptySet(),
     val starredModelsJson: String = "[]",
@@ -144,8 +146,11 @@ data class CelliumPreferences(
     val sttEngine: String = "device", // "device", "groq_whisper", "pollinations_audio", "openai_whisper", "huggingface_whisper"
     val sttApiKey: String = "",
     val sttModel: String = "",
+    val voiceAiFilterEnabled: Boolean = true,
     val autoReadReplies: Boolean = false,
     val liveHandsFreeLoop: Boolean = true,
+    val liveAuroraSmoke: Boolean = true,
+    val liveBackgroundWave: Boolean = true,
     val wakeWordEnabled: Boolean = false,
     val wakeWordCustomPath: String = "",
     val wakeWordSensitivity: Float = 0.25f, // Internal threshold 0.05..0.90 (UI displays intuitive 1.0 - threshold)
@@ -172,7 +177,7 @@ data class CelliumPreferences(
     val imagineAskEngineInChat: Boolean = true,
     val kaggleUsername: String = "",
     val kaggleKey: String = "",
-    val kaggleKernelSlug: String = "cloud-render-w1",
+    val kaggleKernelSlug: String = "cellium-imagine",
     val kaggleModelId: String = "lykon/dreamshaper-xl-v2-turbo",
     val kagglePreset: String = "✨ DreamShaper XL Turbo v2 (fast, public HF)",
     val kaggleModelMode: String = "huggingface", // "huggingface" | "civitai"
@@ -223,6 +228,7 @@ class PreferencesStore(context: Context) {
     private object Keys {
         val TERMS_ACCEPTED = booleanPreferencesKey("terms_accepted")
         val GUEST_MODE = booleanPreferencesKey("guest_mode")
+        val USER_NAME = stringPreferencesKey("user_name")
         val ONBOARDING_COMPLETED = booleanPreferencesKey("onboarding_completed")
         val PERSONAS_SEEDED = booleanPreferencesKey("personas_seeded")
         val AVATAR_GENDER = stringPreferencesKey("avatar_gender")
@@ -260,6 +266,7 @@ class PreferencesStore(context: Context) {
         val OWNER_UNLIMITED_STORAGE = booleanPreferencesKey("owner_unlimited_storage")
         val EXCLUDED_SYNC_SESSION_IDS = stringSetPreferencesKey("excluded_sync_session_ids")
         val MOOD_METHOD = stringPreferencesKey("mood_method")
+        val AUTO_COMPACT = booleanPreferencesKey("auto_compact")
         val MAX_AUTO_RETRIES = intPreferencesKey("max_auto_retries")
         val HIDDEN_PROVIDER_IDS = stringSetPreferencesKey("hidden_provider_ids")
         val STARRED_MODELS_JSON = stringPreferencesKey("starred_models_json")
@@ -287,8 +294,11 @@ class PreferencesStore(context: Context) {
         val STT_ENGINE = stringPreferencesKey("stt_engine")
         val STT_API_KEY = stringPreferencesKey("stt_api_key")
         val STT_MODEL = stringPreferencesKey("stt_model")
+        val VOICE_AI_FILTER = booleanPreferencesKey("voice_ai_filter")
         val AUTO_READ = booleanPreferencesKey("auto_read")
         val LIVE_HANDS_FREE = booleanPreferencesKey("live_hands_free")
+        val LIVE_AURORA_SMOKE = booleanPreferencesKey("live_aurora_smoke")
+        val LIVE_BACKGROUND_WAVE = booleanPreferencesKey("live_background_wave")
         val WAKE_WORD_ENABLED = booleanPreferencesKey("wake_word_enabled")
         val WAKE_WORD_CUSTOM_PATH = stringPreferencesKey("wake_word_custom_path")
         val WAKE_WORD_SENSITIVITY = floatPreferencesKey("wake_word_sensitivity")
@@ -387,6 +397,7 @@ class PreferencesStore(context: Context) {
         CelliumPreferences(
             termsAccepted = p[Keys.TERMS_ACCEPTED] ?: false,
             guestMode = p[Keys.GUEST_MODE] ?: true,
+            userName = p[Keys.USER_NAME] ?: "",
             onboardingCompleted = p[Keys.ONBOARDING_COMPLETED] ?: false,
             personasSeeded = p[Keys.PERSONAS_SEEDED] ?: false,
             avatarGender = effectiveAvatarGender,
@@ -430,6 +441,7 @@ class PreferencesStore(context: Context) {
             ownerUnlimitedStorage = p[Keys.OWNER_UNLIMITED_STORAGE] ?: false,
             excludedSyncSessionIds = p[Keys.EXCLUDED_SYNC_SESSION_IDS] ?: emptySet(),
             moodMethod = p[Keys.MOOD_METHOD] ?: "inline_tag",
+            autoCompactEnabled = p[Keys.AUTO_COMPACT] ?: false,
             maxAutoRetries = (p[Keys.MAX_AUTO_RETRIES] ?: 10).let { if (it < 0) -1 else it.coerceIn(0, 999) },
             hiddenProviderIds = p[Keys.HIDDEN_PROVIDER_IDS] ?: emptySet(),
             starredModelsJson = p[Keys.STARRED_MODELS_JSON] ?: "[]",
@@ -457,8 +469,11 @@ class PreferencesStore(context: Context) {
             sttEngine = p[Keys.STT_ENGINE] ?: "device",
             sttApiKey = p[Keys.STT_API_KEY] ?: "",
             sttModel = p[Keys.STT_MODEL] ?: "",
+            voiceAiFilterEnabled = p[Keys.VOICE_AI_FILTER] ?: true,
             autoReadReplies = p[Keys.AUTO_READ] ?: false,
             liveHandsFreeLoop = p[Keys.LIVE_HANDS_FREE] ?: true,
+            liveAuroraSmoke = p[Keys.LIVE_AURORA_SMOKE] ?: true,
+            liveBackgroundWave = p[Keys.LIVE_BACKGROUND_WAVE] ?: true,
             wakeWordEnabled = p[Keys.WAKE_WORD_ENABLED] ?: false,
             wakeWordCustomPath = p[Keys.WAKE_WORD_CUSTOM_PATH] ?: "",
             wakeWordSensitivity = (p[Keys.WAKE_WORD_SENSITIVITY] ?: 0.25f).coerceIn(0.05f, 0.90f),
@@ -479,7 +494,7 @@ class PreferencesStore(context: Context) {
             imagineAskEngineInChat = p[Keys.IMAGINE_ASK_ENGINE_IN_CHAT] ?: true,
             kaggleUsername = p[Keys.KAGGLE_USERNAME] ?: "",
             kaggleKey = p[Keys.KAGGLE_KEY] ?: "",
-            kaggleKernelSlug = p[Keys.KAGGLE_SLUG] ?: "cloud-render-w1",
+            kaggleKernelSlug = p[Keys.KAGGLE_SLUG] ?: "cellium-imagine",
             kaggleModelId = p[Keys.KAGGLE_MODEL] ?: "lykon/dreamshaper-xl-v2-turbo",
             kagglePreset = p[Keys.KAGGLE_PRESET] ?: "✨ DreamShaper XL Turbo v2 (fast, public HF)",
             kaggleModelMode = p[Keys.KAGGLE_MODEL_MODE] ?: "huggingface",
@@ -551,6 +566,12 @@ class PreferencesStore(context: Context) {
     suspend fun setGuestMode(guest: Boolean) {
         bootCache.edit().putBoolean("guest_mode", guest).apply()
         dataStore.edit { it[Keys.GUEST_MODE] = guest }
+    }
+    suspend fun updateUserName(name: String) {
+        dataStore.edit {
+            it[Keys.USER_NAME] = name.trim().take(40)
+            it[Keys.PREFS_UPDATED_AT_MS] = System.currentTimeMillis()
+        }
     }
     suspend fun completeOnboarding() {
         bootCache.edit()
@@ -679,6 +700,12 @@ class PreferencesStore(context: Context) {
     suspend fun updateMoodMethod(method: String) {
         dataStore.edit {
             it[Keys.MOOD_METHOD] = method
+            it[Keys.PREFS_UPDATED_AT_MS] = System.currentTimeMillis()
+        }
+    }
+    suspend fun updateAutoCompact(enabled: Boolean) {
+        dataStore.edit {
+            it[Keys.AUTO_COMPACT] = enabled
             it[Keys.PREFS_UPDATED_AT_MS] = System.currentTimeMillis()
         }
     }
@@ -827,6 +854,14 @@ class PreferencesStore(context: Context) {
             it[Keys.PREFS_UPDATED_AT_MS] = System.currentTimeMillis()
         }
     }
+    suspend fun updateLiveVisualSettings(smoke: Boolean, wave: Boolean) {
+        dataStore.edit {
+            it[Keys.LIVE_AURORA_SMOKE] = smoke
+            it[Keys.LIVE_BACKGROUND_WAVE] = wave
+            it[Keys.PREFS_UPDATED_AT_MS] = System.currentTimeMillis()
+        }
+    }
+
     suspend fun updateLiveVoiceSettings(
         engine: String,
         voice: String,
@@ -857,6 +892,12 @@ class PreferencesStore(context: Context) {
         dataStore.edit {
             it[Keys.STARTUP_SOUND_SHUFFLE] = enabled
             if (excludedIds != null) it[Keys.STARTUP_SOUND_EXCLUDED_IDS] = excludedIds
+            it[Keys.PREFS_UPDATED_AT_MS] = System.currentTimeMillis()
+        }
+    }
+    suspend fun updateVoiceAiFilter(enabled: Boolean) {
+        dataStore.edit {
+            it[Keys.VOICE_AI_FILTER] = enabled
             it[Keys.PREFS_UPDATED_AT_MS] = System.currentTimeMillis()
         }
     }
@@ -906,7 +947,7 @@ class PreferencesStore(context: Context) {
         dataStore.edit {
             it[Keys.KAGGLE_USERNAME] = username.trim()
             it[Keys.KAGGLE_KEY] = key.trim()
-            it[Keys.KAGGLE_SLUG] = slug.trim().ifBlank { "cloud-render-w1" }
+            it[Keys.KAGGLE_SLUG] = slug.trim().ifBlank { "cellium-imagine" }
             it[Keys.KAGGLE_MODEL] = modelId.trim().ifBlank { "lykon/dreamshaper-xl-v2-turbo" }
         }
     }

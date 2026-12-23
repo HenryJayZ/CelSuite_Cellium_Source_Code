@@ -69,6 +69,31 @@ def clean(path):
     return path or "/"
 
 
+def dir_size(path, timeout=6.0):
+    total = 0
+    started = time.time()
+    stack = [path]
+    while stack:
+        if time.time() - started > timeout:
+            break
+        current = stack.pop()
+        try:
+            with os.scandir(current) as it:
+                for entry in it:
+                    try:
+                        if entry.is_symlink():
+                            continue
+                        if entry.is_dir(follow_symlinks=False):
+                            stack.append(entry.path)
+                        elif entry.is_file(follow_symlinks=False):
+                            total += entry.stat(follow_symlinks=False).st_size
+                    except OSError:
+                        continue
+        except OSError:
+            continue
+    return total
+
+
 def info(path):
     st = os.lstat(path)
     try:
@@ -100,7 +125,12 @@ if cmd == "list":
     rows = []
     for entry in scanned:
         try:
-            rows.append(info(entry.path))
+            row = info(entry.path)
+            # Folder sizes are computed on the cloud box in one pass so the
+            # phone/PC never has to download or stat every child file.
+            if row.get("dir") and not row.get("link"):
+                row["size"] = dir_size(entry.path)
+            rows.append(row)
         except OSError:
             pass
     rows.sort(key=lambda row: (not row["dir"], row["name"].lower()))
@@ -150,7 +180,8 @@ if cmd == "stat":
     payload["readable"] = os.access(path, os.R_OK)
     payload["writable"] = os.access(path, os.W_OK)
     payload["executable"] = os.access(path, os.X_OK)
-    if payload["dir"]:
+    if payload["dir"] and not payload.get("link"):
+        payload["size"] = dir_size(path)
         try:
             payload["children"] = sum(1 for _ in os.scandir(path))
         except OSError:

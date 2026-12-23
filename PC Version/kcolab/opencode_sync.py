@@ -2,12 +2,12 @@
 
 Only the files OpenCode needs are sent:
 
-* ``opencode.json`` - providers, models and API keys (SandBase included).
+* ``opencode.json`` - every provider, model and API key you have configured.
 * ``cli.json`` - TUI theme/settings.
 * ``auth.json`` - provider OAuth/API credentials.
 * ``antigravity.json`` + ``antigravity-accounts.json`` - the Google
   Antigravity plugin setup and its Gmail account pool.
-* ``AGENTS.md`` - Henny's instructions, placed in /kaggle/working.
+* ``AGENTS.md`` - your local instructions, placed in /kaggle/working.
 
 They land under ``/root``, which is *ephemeral* on Kaggle and is never part of
 ``/kaggle/working`` - so provider keys are not saved into a notebook version.
@@ -27,6 +27,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
+from . import sshcfg
 from .errors import KcolabError
 
 CONFIG_PATH = Path.home() / ".config" / "opencode" / "opencode.json"
@@ -41,7 +42,11 @@ REMOTE_CONFIG_DIR = "/root/.config/opencode"
 REMOTE_DATA_DIR = "/root/.local/share/opencode"
 REMOTE_AGENTS = "/kaggle/working/AGENTS.md"
 
-DEFAULT_MODEL = "sandbase/deepseek/deepseek-v4.1-flash:free"
+#: Preferred fallback when the local config has no model selected. Only used if
+#: that exact model actually exists in the user's configured providers.
+PREFERRED_DEFAULT_MODEL = "sandbase/deepseek/deepseek-v4.1-flash:free"
+#: Back-compat alias used by older callers/tests.
+DEFAULT_MODEL = PREFERRED_DEFAULT_MODEL
 
 #: Local-only plugins that make no sense in a headless Kaggle container.
 SKIP_PLUGINS = {"opencode-browser"}
@@ -57,11 +62,53 @@ def github_token() -> str:
         value = os.environ.get(name)
         if value:
             return value.strip()
-    path = Path.home() / ".config" / "henny_github_token"
+    for path in (
+        Path.home() / ".config" / "kcolab" / "github_token",
+        Path.home() / ".config" / "github_token",
+        Path.home() / ".config" / "henny_github_token",
+    ):
+        try:
+            value = path.read_text().strip()
+        except OSError:
+            continue
+        if value:
+            return value
     try:
-        return path.read_text().strip()
-    except OSError:
-        return ""
+        proc = subprocess.run(
+            ["gh", "auth", "token"], capture_output=True, text=True, timeout=8
+        )
+        if proc.returncode == 0 and proc.stdout.strip():
+            return proc.stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return ""
+
+
+def _model_exists(providers: dict, model_id: str) -> bool:
+    """True when model_id belongs to a configured provider (and its model list)."""
+    provider_id, _, rest = str(model_id or "").partition("/")
+    provider = providers.get(provider_id)
+    if not isinstance(provider, dict):
+        return provider_id in providers
+    models = provider.get("models")
+    if isinstance(models, dict) and models:
+        return rest in models
+    return True
+
+
+def _default_model_for(providers: dict) -> str:
+    """Pick a sensible model from whatever providers this user has configured."""
+    if _model_exists(providers, PREFERRED_DEFAULT_MODEL):
+        return PREFERRED_DEFAULT_MODEL
+    for provider_id in sorted(providers.keys(), key=str.lower):
+        provider = providers.get(provider_id)
+        models = provider.get("models") if isinstance(provider, dict) else None
+        if isinstance(models, dict) and models:
+            first_model = sorted(models.keys(), key=str.lower)[0]
+            return f"{provider_id}/{first_model}"
+    if providers:
+        return sorted(providers.keys(), key=str.lower)[0]
+    return ""
 
 
 @dataclass(frozen=True)
@@ -170,17 +217,18 @@ def build_config(model: str = "") -> dict:
             cfg.pop("instructions", None)
 
     providers = cfg.get("providers") or {}
-    sandbase = providers.get("sandbase") or {}
     model_id = str(cfg.get("model") or "")
     if model:
         cfg["model"] = model_id = model
-    if model_id and model_id.split("/", 1)[0] not in providers:
-        # The model refers to a provider this machine does not have (often a
-        # leftover SandBase id): let the TUI choose instead of erroring later.
+    if model_id and not _model_exists(providers, model_id):
+        # The model refers to a provider this machine does not have: let the
+        # TUI choose instead of erroring later.
         cfg.pop("model", None)
         model_id = ""
-    if not model_id and sandbase:
-        cfg["model"] = DEFAULT_MODEL
+    if not model_id:
+        fallback = _default_model_for(providers)
+        if fallback:
+            cfg["model"] = fallback
     return cfg
 
 
@@ -241,11 +289,7 @@ def _verify(alias: str, files: list[RemoteFile], timeout: int = 40) -> None:
     """Read the sizes back: a half-written auth.json is worse than a loud error."""
     command = "wc -c " + " ".join(shlex.quote(item.path) for item in files)
     try:
-        proc = subprocess.run(
-            ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15", alias, command],
-            capture_output=True,
-            timeout=timeout,
-        )
+        proc = sshcfg.run_ssh(alias, command, timeout=timeout)
     except (OSError, subprocess.SubprocessError) as error:
         raise KcolabError(f"Could not verify the synced files: {error}") from error
     sizes = parse_wc((proc.stdout or b"").decode("utf-8", "replace"))
@@ -282,15 +326,14 @@ def available_models() -> list[dict]:
 
 
 def minimal_config() -> dict:
-    """A portable V2 config for a browser-terminal box (SandBase when present)."""
+    """A portable V2 config for a browser-terminal box (every provider included)."""
     cfg = build_config()
     providers = cfg.get("providers") or {}
-    sandbase = providers.get("sandbase")
     result = {"$schema": cfg.get("$schema", "https://opencode.ai/config.json")}
     if cfg.get("model"):
         result["model"] = cfg["model"]
-    if sandbase:
-        result["providers"] = {"sandbase": sandbase}
+    if providers:
+        result["providers"] = providers
     return result
 
 
@@ -355,20 +398,7 @@ def _write_remote(alias: str, item: RemoteFile, timeout: int = 60) -> None:
     command += (
         f"cat > {shlex.quote(item.path)} && chmod {item.mode:o} {shlex.quote(item.path)}"
     )
-    proc = subprocess.run(
-        [
-            "ssh",
-            "-o",
-            "BatchMode=yes",
-            "-o",
-            "ConnectTimeout=15",
-            alias,
-            command,
-        ],
-        input=item.data,
-        capture_output=True,
-        timeout=timeout,
-    )
+    proc = sshcfg.run_ssh(alias, command, timeout=timeout, data=item.data)
     if proc.returncode != 0:
         detail = (proc.stderr or b"").decode("utf-8", "replace").strip()[-240:]
         raise KcolabError(f"Could not write {item.label} on the box.", detail)
@@ -422,11 +452,11 @@ def _push_credentials(alias: str, say: Callable[[str], None], timeout: int = 60)
         return 0
     command = "python3 -c " + shlex.quote(_REMOTE_CREDS_SCRIPT)
     try:
-        proc = subprocess.run(
-            ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15", alias, command],
-            input=json.dumps(rows).encode("utf-8"),
-            capture_output=True,
+        proc = sshcfg.run_ssh(
+            alias,
+            command,
             timeout=timeout,
+            data=json.dumps(rows).encode("utf-8"),
         )
     except (OSError, subprocess.SubprocessError) as error:
         say(f"SandBase accounts not synced: {error}")
@@ -456,24 +486,12 @@ def _setup_github(alias: str, say: Callable[[str], None]) -> bool:
         "else echo KCOLAB_GITHUB_NONE; fi"
     )
     try:
-        proc = subprocess.run(
-            [
-                "ssh",
-                "-o",
-                "BatchMode=yes",
-                "-o",
-                "ConnectTimeout=15",
-                alias,
-                command,
-            ],
-            capture_output=True,
-            text=True,
-            timeout=60,
-        )
+        proc = sshcfg.run_ssh(alias, command, timeout=60)
     except (OSError, subprocess.SubprocessError) as error:
         say(f"GitHub setup skipped: {error}")
         return False
-    if proc.returncode == 0 and "KCOLAB_GITHUB_OK" in proc.stdout:
+    stdout = (proc.stdout or b"").decode("utf-8", "replace")
+    if proc.returncode == 0 and "KCOLAB_GITHUB_OK" in stdout:
         say("GitHub token attached for git + gh.")
         return True
     say("GitHub token could not be attached (git still works without it).")

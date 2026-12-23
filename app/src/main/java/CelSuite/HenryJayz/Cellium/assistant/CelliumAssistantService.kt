@@ -62,6 +62,7 @@ import CelSuite.HenryJayz.Cellium.core.CelliumTtsEngine
 import CelSuite.HenryJayz.Cellium.core.ContextModifyConfig
 import CelSuite.HenryJayz.Cellium.core.DevLogBuffer
 import CelSuite.HenryJayz.Cellium.core.PreferencesStore
+import CelSuite.HenryJayz.Cellium.core.VoiceTranscriptGate
 import CelSuite.HenryJayz.Cellium.data.BuiltInPersonas
 import CelSuite.HenryJayz.Cellium.data.CustomPersona
 import CelSuite.HenryJayz.Cellium.data.local.CelliumDatabase
@@ -764,6 +765,7 @@ class CelliumVoiceInteractionSession(context: Context) : VoiceInteractionSession
     private var shizukuBridge: ShizukuBridge? = null
 
     private var isListening = false
+    private var voiceAiFilterEnabled = true
     private var isTypingMode = false
     private var usedKeyboardThisTurn = false
     private var isVisible = false
@@ -2094,6 +2096,7 @@ class CelliumVoiceInteractionSession(context: Context) : VoiceInteractionSession
             val appCtx = context.applicationContext
             val prefs = PreferencesStore(appCtx).preferencesFlow.first()
             if (!isListening || !isVisible || isTypingMode) return@launch
+            voiceAiFilterEnabled = prefs.voiceAiFilterEnabled
             val sttEngineId = prefs.sttEngine
             if (sttEngineId != CelliumSttEngine.ENGINE_DEVICE) {
                 val opt = CelliumSttEngine.ALL_ENGINES.firstOrNull { it.id == sttEngineId }
@@ -2152,7 +2155,21 @@ class CelliumVoiceInteractionSession(context: Context) : VoiceInteractionSession
                     res.onSuccess { rawTxt ->
                         val cleaned = CelliumSttEngine.sanitizeTranscript(rawTxt)
                         if (cleaned.isNotBlank()) {
-                            askCel(cleaned)
+                            if (!voiceAiFilterEnabled) {
+                                askCel(cleaned)
+                            } else {
+                                ensureScope().launch {
+                                    val approved = VoiceTranscriptGate.approve(appCtx, cleaned)
+                                    if (!isVisible || isTypingMode) return@launch
+                                    if (approved) {
+                                        askCel(cleaned)
+                                    } else {
+                                        mainHandler.postDelayed({
+                                            if (isVisible && !isTypingMode && askJob?.isActive != true) startListening()
+                                        }, 220L)
+                                    }
+                                }
+                            }
                         } else {
                             // #21: Never nag "Didn't catch that" - silently stay armed until real speech or close!
                             mainHandler.postDelayed({
@@ -2204,7 +2221,19 @@ class CelliumVoiceInteractionSession(context: Context) : VoiceInteractionSession
             isListening = false
             runCatching { speechRecognizer?.cancel() }
             if (combined.isNotEmpty()) {
-                askCel(combined)
+                if (!voiceAiFilterEnabled) {
+                    askCel(combined)
+                } else {
+                    ensureScope().launch {
+                        val approved = VoiceTranscriptGate.approve(context.applicationContext, combined)
+                        if (!isVisible || isTypingMode) return@launch
+                        if (approved) {
+                            askCel(combined)
+                        } else if (isVisible && !isTypingMode) {
+                            startDeviceSpeechRecognizer()
+                        }
+                    }
+                }
             } else if (isVisible && !isTypingMode) {
                 startDeviceSpeechRecognizer()
             }
@@ -2288,7 +2317,7 @@ class CelliumVoiceInteractionSession(context: Context) : VoiceInteractionSession
                         if (cleaned.isNotEmpty()) {
                             if (deviceSpeechBuffer.isNotEmpty()) deviceSpeechBuffer.append(' ')
                             deviceSpeechBuffer.append(cleaned)
-                            showBubble("\"${deviceSpeechBuffer}\"")
+                            if (!voiceAiFilterEnabled) showBubble("\"${deviceSpeechBuffer}\"")
                             scheduleDeviceUtteranceFlush()
                             mainHandler.postDelayed({
                                 if (isVisible && !isTypingMode && isListening) {
@@ -2314,7 +2343,7 @@ class CelliumVoiceInteractionSession(context: Context) : VoiceInteractionSession
                             deviceLatestPartial = p
                             scheduleDeviceUtteranceFlush()
                             val preview = if (deviceSpeechBuffer.isNotEmpty()) "${deviceSpeechBuffer} $p" else p
-                            showBubble("\"$preview\"")
+                            if (!voiceAiFilterEnabled) showBubble("\"$preview\"")
                         }
                     }
                     override fun onEvent(eventType: Int, params: Bundle?) = Unit

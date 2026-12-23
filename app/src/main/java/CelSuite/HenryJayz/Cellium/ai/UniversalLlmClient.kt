@@ -367,7 +367,7 @@ class UniversalLlmClient {
     private fun fetchPollinationsTextModels(provider: ProviderProfileEntity): Result<List<String>> = runCatching {
         val reqBuilder = Request.Builder()
             .url("https://text.pollinations.ai/models")
-            .header("User-Agent", "Cel.Cellium-Android/2612.19.4")
+            .header("User-Agent", "Cel.Cellium-Android/2612.22.1")
             .get()
         if (provider.apiKey.isNotBlank()) {
             reqBuilder.header("Authorization", "Bearer ${provider.apiKey.trim()}")
@@ -411,7 +411,7 @@ class UniversalLlmClient {
             }
             val req = Request.Builder()
                 .url(url)
-                .header("User-Agent", "Cel.Cellium-Android/2612.19.4")
+                .header("User-Agent", "Cel.Cellium-Android/2612.22.1")
                 .get()
                 .build()
             client.newCall(req).execute().use { resp ->
@@ -562,7 +562,7 @@ class UniversalLlmClient {
                             .url(endpoint)
                             .header("Content-Type", "application/json")
                             .header("Accept", "application/json")
-                            .header("User-Agent", "Cel.Cellium-Android/2612.19.4")
+                            .header("User-Agent", "Cel.Cellium-Android/2612.22.1")
                             .post(payload.toRequestBody(mediaTypeJson))
                         if (needsAuth && key.isNotBlank()) rb.header("Authorization", "Bearer $key")
                         probeClient.newCall(rb.build()).execute().use { resp ->
@@ -586,6 +586,93 @@ class UniversalLlmClient {
             DevLogBuffer.add("INFO", "Models", "Live probe tested ${ordered.size} candidates for ${provider.name}; working: ${working.size}")
             Result.success(working)
         }
+    }
+
+    /**
+     * Background AI voice gate: returns true (meaningful user speech), false
+     * (music/noise/incoherent fragment) or null when unavailable (fail-open).
+     */
+    suspend fun approveVoiceTranscript(
+        provider: ProviderProfileEntity,
+        transcript: String,
+        recentContext: String = "",
+    ): Boolean? = withContext(Dispatchers.IO) {
+        if (provider.protocol == "on_device" || transcript.isBlank()) return@withContext null
+        val cleanBase = provider.baseUrl.trim().trimEnd('/')
+        if (cleanBase.isBlank()) return@withContext null
+        val prompt = buildString {
+            append("You are a strict microphone noise gate for a private AI chat app. ")
+            append("Decide if CANDIDATE is meaningful speech from the user intended for the assistant, ")
+            append("or background noise/music/TV/lyrics/random text that does not make sense. ")
+            append("Use CONTEXT only to judge whether the candidate is a plausible user reply. ")
+            append("Accept short valid replies such as yes, no, stop, continue, names, numbers, or questions. ")
+            append("Reject song lyrics, TV dialogue, repeated gibberish, and transcript fragments that make no sense.\n")
+            if (recentContext.isNotBlank()) {
+                append("CONTEXT:\n").append(recentContext.take(900)).append("\n")
+            }
+            append("CANDIDATE: \"").append(transcript.take(500).replace("\"", "'")).append("\"\n")
+            append("Reply with exactly one word: ACCEPT or REJECT.")
+        }
+        runCatching {
+            val raw = if (provider.protocol == "anthropic") {
+                val payload = buildJsonObject {
+                    put("model", provider.selectedModel.trim())
+                    put("max_tokens", 8)
+                    put("temperature", 0.0)
+                    put("messages", buildJsonArray {
+                        add(buildJsonObject {
+                            put("role", "user")
+                            put("content", prompt)
+                        })
+                    })
+                }.toString()
+                val req = Request.Builder()
+                    .url("$cleanBase/messages")
+                    .post(payload.toRequestBody(mediaTypeJson))
+                    .header("x-api-key", provider.apiKey.trim())
+                    .header("anthropic-version", "2023-06-01")
+                    .build()
+                client.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) return@use ""
+                    val root = json.parseToJsonElement(resp.body?.string().orEmpty()).jsonObject
+                    root["content"]?.jsonArray?.firstOrNull()?.jsonObject?.get("text")
+                        ?.jsonPrimitive?.contentOrNull.orEmpty()
+                }
+            } else {
+                val modelName = if (provider.id == ProviderPresets.ID_POLLINATIONS_FREE && provider.selectedModel.isBlank()) {
+                    "openai-fast"
+                } else provider.selectedModel.trim()
+                val payload = buildJsonObject {
+                    put("model", modelName)
+                    put("max_tokens", 8)
+                    put("temperature", 0.0)
+                    put("stream", false)
+                    put("messages", buildJsonArray {
+                        add(buildJsonObject {
+                            put("role", "user")
+                            put("content", prompt)
+                        })
+                    })
+                }.toString()
+                val endpoint = if (cleanBase.endsWith("/chat/completions")) cleanBase else "$cleanBase/chat/completions"
+                val rb = Request.Builder().url(endpoint).post(payload.toRequestBody(mediaTypeJson))
+                applyAuthHeaders(rb, provider)
+                client.newCall(rb.build()).execute().use { resp ->
+                    if (!resp.isSuccessful) return@use ""
+                    val root = json.parseToJsonElement(resp.body?.string().orEmpty()).jsonObject
+                    root["choices"]?.jsonArray?.firstOrNull()?.jsonObject
+                        ?.get("message")?.jsonObject?.get("content")?.jsonPrimitive?.contentOrNull.orEmpty()
+                }
+            }
+            val verdict = raw.trim().uppercase()
+            when {
+                verdict.startsWith("ACCEPT") -> true
+                verdict.startsWith("REJECT") -> false
+                verdict.contains("REJECT") -> false
+                verdict.contains("ACCEPT") -> true
+                else -> null
+            }
+        }.getOrNull()
     }
 
     fun streamChat(
@@ -917,7 +1004,7 @@ class UniversalLlmClient {
         val req = Request.Builder()
             .url(endpoint)
             .post(payload.toRequestBody(mediaTypeJson))
-            .header("User-Agent", "Cel.Cellium-Android/2612.19.4")
+            .header("User-Agent", "Cel.Cellium-Android/2612.22.1")
             .header("Accept", "text/event-stream")
             .build()
 
@@ -1371,7 +1458,7 @@ class UniversalLlmClient {
 
     private fun applyAuthHeaders(builder: Request.Builder, provider: ProviderProfileEntity) {
         val key = provider.apiKey.trim()
-        builder.header("User-Agent", "Cel.Cellium-Android/2612.19.4")
+        builder.header("User-Agent", "Cel.Cellium-Android/2612.22.1")
         if (provider.protocol == "anthropic") {
             if (key.isNotEmpty()) builder.header("x-api-key", key)
             builder.header("anthropic-version", "2023-06-01")

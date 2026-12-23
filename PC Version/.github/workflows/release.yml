@@ -15,12 +15,48 @@ permissions:
   contents: write
 
 jobs:
-  publish-release:
-    name: Publish GitHub Release
+  build-pc-linux:
+    name: Build PC Linux AppImage
     runs-on: ubuntu-latest
     steps:
       - name: Checkout Code
         uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential ccache patchelf upx-ucl
+          python -m pip install --upgrade pip
+          pip install -r "PC Version/requirements.txt" nuitka zstandard
+      - name: Build Nuitka standalone and AppImage
+        working-directory: PC Version
+        env:
+          CELSTUDIO_PYTHON_BIN: python3
+        run: |
+          python3 build_nuitka.py --run=standalone
+          bash tools/build_linux_appimage.sh
+      - name: Upload Linux AppImage artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: pc-linux-appimage
+          path: PC Version/dist/*.AppImage
+
+  publish-release:
+    name: Publish GitHub Release
+    needs: [build-pc-linux]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Download PC Linux artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: pc-linux-appimage
+          path: dist
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
@@ -44,11 +80,10 @@ jobs:
 
             | Platform | Edition | Format | Description |
             | :--- | :--- | :--- | :--- |
-            | 📱 **Android** | Native Kotlin Client | `.apk` | Universal mobile client with 1,520 avatar studio & Live calls |
-            | 🪟 **Windows** | Standalone Folder | `.7z` | Ultra LZMA2 compressed package for Windows 10/11 |
-            | 🪟 **Windows** | Portable Single-File | `.exe` | Portable Onefile instant executable |
-            | 🐧 **Linux** | Standalone Folder | `.7z` | Ultra LZMA2 compressed folder with Qt & ONNX libraries |
-            | 🐧 **Linux** | Portable Single-File | `.bin` | Single executable (`chmod +x` and launch) |
+            | 📱 **Android** | Native Kotlin Client | `.apk` | 4 ABI split APKs with 1,520 avatar studio & Live calls |
+            | 🐧 **Linux PC** | Native PySide6 Desktop | `.AppImage` | Portable single-file desktop build (`chmod +x` and launch) |
+            | 🪟 **Windows** | Portable Single-File | `.exe` | Portable Onefile executable |
+            | 🐧 **Linux** | Standalone Folder | `.7z` | Compressed folder with bundled Qt & ONNX libraries |
 
             ---
 
@@ -64,6 +99,7 @@ jobs:
             *Built automatically with ❤️ by GitHub Actions Cloud CI/CD.*
           files: |
             dist/*.apk
+            dist/*.AppImage
             dist/*.7z
             dist/*.zip
         env:

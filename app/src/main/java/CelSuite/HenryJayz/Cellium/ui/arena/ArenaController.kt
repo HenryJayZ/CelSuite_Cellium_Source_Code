@@ -26,6 +26,7 @@ import CelSuite.HenryJayz.Cellium.data.local.MessageEntity
 import CelSuite.HenryJayz.Cellium.data.local.ProviderProfileEntity
 import CelSuite.HenryJayz.Cellium.data.local.SessionEntity
 import CelSuite.HenryJayz.Cellium.shizuku.CommandAssessment
+import CelSuite.HenryJayz.Cellium.shizuku.needsPrivilegedShell
 import CelSuite.HenryJayz.Cellium.shizuku.CommandGuard
 import CelSuite.HenryJayz.Cellium.shizuku.CommandSafetyTier
 import CelSuite.HenryJayz.Cellium.shizuku.ShizukuBridge
@@ -45,6 +46,8 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.util.UUID
+
+private class ArenaEmptyResponseException : Exception("Empty response")
 
 data class ArenaParticipant(
     val slot: String, // "A", "B", "C", "D"...
@@ -386,7 +389,9 @@ class ArenaController(
         }
         val first = reordered.getOrNull(0)
         val second = reordered.getOrNull(1)
-        val validNext = if (reordered.any { it.slot == st.nextTurnSlot }) st.nextTurnSlot else reordered.first().slot
+        // Reordering immediately makes the new #1 the next speaker so STEP /
+        // Resume always starts with the order the user sees.
+        val validNext = reordered.firstOrNull()?.slot ?: st.nextTurnSlot
         _state.value = st.copy(
             participants = reordered,
             providerAId = first?.providerId ?: st.providerAId,
@@ -538,6 +543,23 @@ class ArenaController(
             } else {
                 updateArenaSessionStats(sid, clean)
             }
+        }
+    }
+
+    fun deleteArenaMessage(message: MessageEntity) {
+        soundEngine.playClick()
+        scope.launch {
+            dao.deleteMessage(message.id)
+            if (activeTopicMsgId == message.id) {
+                activeTopicMsgId = null
+                activeTopicBitmaps = emptyList()
+                activeTopicVideo = null
+                activeTopicVideoAttached = false
+            }
+            _state.value = _state.value.copy(
+                messages = _state.value.messages.filterNot { it.id == message.id },
+                errorMessage = null,
+            )
         }
     }
 
@@ -728,10 +750,17 @@ class ArenaController(
         _state.value = _state.value.copy(pendingGuard = null, errorMessage = null)
         soundEngine.playPop()
         scope.launch {
-            val runnerName = if (isShizukuConnectedProvider()) "Shizuku" else "Local Shell"
+            val shizukuReady = isShizukuConnectedProvider() || shizukuBridge.isConnected()
+            val privileged = needsPrivilegedShell(reassessment.command)
+            val useShizuku = shizukuReady || privileged
+            val runnerName = if (useShizuku) "Shizuku" else "Local Shell"
             val res = withContext(Dispatchers.IO) {
-                if (isShizukuConnectedProvider()) {
-                    shizukuBridge.runCommand(reassessment.command, timeoutSec = 20)
+                if (useShizuku) {
+                    if (!shizukuReady) {
+                        Result.failure(IllegalStateException("This command needs Shizuku. Connect it in Settings → Shizuku."))
+                    } else {
+                        shizukuBridge.runCommand(reassessment.command, timeoutSec = 20)
+                    }
                 } else {
                     shizukuBridge.runLocalShellCommand(reassessment.command, localWorkspaceDirProvider(), timeoutSec = 20)
                 }
@@ -990,21 +1019,33 @@ class ArenaController(
                             }
                         }
                     }
+                    val assembled = raw.toString().trim()
+                    val (_, withoutThought) = ProviderPresets.parseThoughts(assembled)
+                    val (_, visibleRaw) = MoodDetector.extractInlineMoodTag(withoutThought)
+                    val visible = visibleRaw.trim()
+                    if (assembled.isBlank() || visible.equals("(No response)", ignoreCase = true)) {
+                        throw ArenaEmptyResponseException()
+                    }
                     lastError = null
                     break
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
                     lastError = e
-                    val retryable = effectiveProv.protocol != "on_device" && UniversalLlmClient.isRetryableError(e)
+                    val emptyResponse = e is ArenaEmptyResponseException
+                    val retryable = effectiveProv.protocol != "on_device" && (UniversalLlmClient.isRetryableError(e) || emptyResponse)
                     if (!retryable || (!isUnlimited && attempt >= maxRetries)) {
+                        if (emptyResponse) {
+                            lastError = null
+                            break
+                        }
                         throw e
                     }
                     attempt++
                     val backoffMs = (1200L * attempt).coerceAtMost(6000L)
                     _state.value = _state.value.copy(
                         streamingContent = "",
-                        retryStatusText = "Rate limited / busy - retrying AI $slot ($attempt/$retryMaxLabel)...",
+                        retryStatusText = if (emptyResponse) "Empty response - retrying AI $slot ($attempt/$retryMaxLabel)..." else "Rate limited / busy - retrying AI $slot ($attempt/$retryMaxLabel)...",
                     )
                     delay(backoffMs)
                 }
@@ -1304,12 +1345,21 @@ class ArenaController(
                     val shellPillIdx = toolPillLabels.size
                     toolPillLabels.add("Running ${assessment.command.take(38)}")
                     publishLiveToolMeta()
-                    val shizukuOk = isShizukuConnectedProvider()
-                    val runnerName = if (shizukuOk) "Shizuku" else "Local Shell"
+                    val shizukuOk = isShizukuConnectedProvider() || shizukuBridge.isConnected()
+                    val privileged = needsPrivilegedShell(assessment.command)
+                    val useShizuku = shizukuOk || privileged
+                    val runnerName = if (useShizuku) "Shizuku" else "Local Shell"
                     _state.value = _state.value.copy(retryStatusText = "AI $slot running $runnerName command...")
                     val res = withContext(Dispatchers.IO) {
-                        if (shizukuOk) shizukuBridge.runCommand(assessment.command, timeoutSec = 20)
-                        else shizukuBridge.runLocalShellCommand(assessment.command, localWorkspaceDirProvider(), timeoutSec = 20)
+                        if (useShizuku) {
+                            if (!shizukuOk) {
+                                Result.failure(IllegalStateException("This command needs Shizuku. Connect it in Settings → Shizuku."))
+                            } else {
+                                shizukuBridge.runCommand(assessment.command, timeoutSec = 20)
+                            }
+                        } else {
+                            shizukuBridge.runLocalShellCommand(assessment.command, localWorkspaceDirProvider(), timeoutSec = 20)
+                        }
                     }
                     val output = res.getOrElse { "Error: ${it.localizedMessage}" }
                     if (shellPillIdx < toolPillLabels.size) {

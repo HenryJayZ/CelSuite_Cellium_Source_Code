@@ -2,8 +2,14 @@ package CelSuite.HenryJayz.Cellium.kolab
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
+import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.graphics.Color as AndroidColor
+import android.view.MotionEvent
+import android.view.ScaleGestureDetector
 import android.os.Build
 import android.view.ViewGroup
 import android.webkit.HttpAuthHandler
@@ -26,6 +32,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -36,8 +44,13 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentPaste
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Launch
+import androidx.compose.material.icons.rounded.Notifications
+import androidx.compose.material.icons.rounded.NotificationsOff
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.ScreenRotation
 import androidx.compose.material.icons.rounded.StopCircle
 import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material3.AlertDialog
@@ -389,6 +402,48 @@ private fun BoxCard(
                 modifier = Modifier.testTag("kolab_watch_notify"),
             )
         }
+        Spacer(Modifier.height(8.dp))
+        var sensorsExpanded by rememberSaveable { mutableStateOf(false) }
+        Row(
+            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable { sensorsExpanded = !sensorsExpanded },
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                if (sensorsExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                contentDescription = "Toggle alert sensors",
+                tint = CelLavender,
+                modifier = Modifier.size(18.dp),
+            )
+            Spacer(Modifier.width(6.dp))
+            Text(
+                text = "Alert sensors (${state.sensorAlerts.size}) · tap the bell to mute one",
+                style = MaterialTheme.typography.labelSmall,
+                color = CelTextMuted,
+                modifier = Modifier.weight(1f),
+            )
+        }
+        if (sensorsExpanded) {
+            state.sensorAlerts.forEach { (signature, label) ->
+                val muted = signature in state.mutedAlertKeys
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 1.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(label, style = MaterialTheme.typography.labelSmall, color = if (muted) CelTextMuted else CelTextPrimary, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Text(signature, style = MaterialTheme.typography.labelSmall, color = CelTextMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    IconButton(onClick = { controller.toggleAlertMute(signature) }, modifier = Modifier.size(32.dp)) {
+                        Icon(
+                            imageVector = if (muted) Icons.Rounded.NotificationsOff else Icons.Rounded.Notifications,
+                            contentDescription = if (muted) "Unmute $signature" else "Mute $signature",
+                            tint = if (muted) CelTextMuted else CelAmber,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
+            }
+        }
         Spacer(Modifier.height(10.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("Session", style = MaterialTheme.typography.labelSmall, color = CelTextMuted)
@@ -627,34 +682,71 @@ private fun ProvidersDialog(
 
 private data class TerminalQuickKey(
     val label: String,
-    val key: String,
-    val code: String,
-    val keyCode: Int,
+    val key: String = "",
+    val code: String = "",
+    val keyCode: Int = 0,
     val ctrl: Boolean = false,
     val shift: Boolean = false,
     val alt: Boolean = false,
+    val toggleModifier: String = "",
 )
 
 private val TERMINAL_QUICK_KEYS = listOf(
-    TerminalQuickKey("Esc", "Escape", "Escape", 27),
-    TerminalQuickKey("Tab", "Tab", "Tab", 9),
-    TerminalQuickKey("Ctrl+←", "ArrowLeft", "ArrowLeft", 37, ctrl = true),
-    TerminalQuickKey("Ctrl+→", "ArrowRight", "ArrowRight", 39, ctrl = true),
-    TerminalQuickKey("Del", "Delete", "Delete", 46),
-    TerminalQuickKey("Home", "Home", "Home", 36),
-    TerminalQuickKey("End", "End", "End", 35),
+    TerminalQuickKey("ESC", "Escape", "Escape", 27),
+    TerminalQuickKey("TAB", "Tab", "Tab", 9),
+    TerminalQuickKey("CTRL", toggleModifier = "ctrl"),
+    TerminalQuickKey("ALT", toggleModifier = "alt"),
+    TerminalQuickKey("HOME", "Home", "Home", 36),
+    TerminalQuickKey("END", "End", "End", 35),
+    TerminalQuickKey("PGUP", "PageUp", "PageUp", 33),
     TerminalQuickKey("↑", "ArrowUp", "ArrowUp", 38),
     TerminalQuickKey("↓", "ArrowDown", "ArrowDown", 40),
     TerminalQuickKey("←", "ArrowLeft", "ArrowLeft", 37),
     TerminalQuickKey("→", "ArrowRight", "ArrowRight", 39),
-    TerminalQuickKey("Ctrl+C", "c", "KeyC", 67, ctrl = true),
+    TerminalQuickKey("DEL", "Delete", "Delete", 46),
+    TerminalQuickKey("PGDN", "PageDown", "PageDown", 34),
 )
 
-private fun injectTerminalText(webView: WebView?, raw: String, submit: Boolean) {
+private tailrec fun Context.findHostActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findHostActivity()
+    else -> null
+}
+
+private fun injectTerminalText(
+    webView: WebView?,
+    raw: String,
+    submit: Boolean,
+    ctrl: Boolean = false,
+    alt: Boolean = false,
+) {
     if (webView == null) return
     if (raw.isEmpty() && !submit) return
+    if (ctrl && raw.length == 1) {
+        val key = raw.lowercase()
+        val code = "Key" + raw.uppercase()
+        val js = """
+            (function(){
+              try {
+                var ta = document.querySelector('.xterm-helper-textarea');
+                if (!ta) return 'no-textarea';
+                ta.focus();
+                var init = {key: ${JSONObject.quote(key)}, code: ${JSONObject.quote(code)},
+                  keyCode: ${raw.uppercase()[0].code}, which: ${raw.uppercase()[0].code},
+                  ctrlKey: true, altKey: ${alt}, shiftKey: false, metaKey: false,
+                  bubbles: true, cancelable: true};
+                ta.dispatchEvent(new KeyboardEvent('keydown', init));
+                ta.dispatchEvent(new KeyboardEvent('keyup', init));
+                return 'ok';
+              } catch (err) { return 'err:' + err; }
+            })();
+        """.trimIndent()
+        webView.evaluateJavascript(js, null)
+        return
+    }
     val payload = JSONObject.quote(raw)
     val submitFlag = if (submit) "true" else "false"
+    val altFlag = if (alt) "true" else "false"
     val js = """
         (function(txt, submit){
           function pressEnter(ta) {
@@ -662,23 +754,34 @@ private fun injectTerminalText(webView: WebView?, raw: String, submit: Boolean) 
             ta.dispatchEvent(new KeyboardEvent('keydown', init));
             ta.dispatchEvent(new KeyboardEvent('keyup', init));
           }
+          function pasteChunk(ta, chunk) {
+            try {
+              var dt = new DataTransfer();
+              dt.setData('text/plain', chunk);
+              ta.dispatchEvent(new ClipboardEvent('paste', {clipboardData: dt, bubbles:true, cancelable:true}));
+            } catch (pasteErr) {
+              try {
+                ta.value = (ta.value || '') + chunk;
+                ta.dispatchEvent(new InputEvent('input', {data: chunk, inputType: 'insertText', bubbles:true}));
+              } catch (inputErr) {}
+            }
+          }
           try {
             var ta = document.querySelector('.xterm-helper-textarea');
             if (!ta) return 'no-textarea';
             ta.focus();
-            if (txt.length > 0) {
-              try {
-                var dt = new DataTransfer();
-                dt.setData('text/plain', txt);
-                ta.dispatchEvent(new ClipboardEvent('paste', {clipboardData: dt, bubbles:true, cancelable:true}));
-              } catch (pasteErr) {
-                try {
-                  ta.value = txt;
-                  ta.dispatchEvent(new InputEvent('input', {data: txt, inputType: 'insertText', bubbles:true}));
-                } catch (inputErr) {}
+            var chunks = [];
+            for (var i = 0; i < txt.length; i += 2048) chunks.push(txt.slice(i, i + 2048));
+            var idx = 0;
+            function next() {
+              if (idx < chunks.length) {
+                pasteChunk(ta, chunks[idx++]);
+                setTimeout(next, 24);
+              } else if (submit) {
+                setTimeout(function(){ pressEnter(ta); }, 80);
               }
             }
-            if (submit) setTimeout(function(){ pressEnter(ta); }, 80);
+            next();
             return 'ok';
           } catch (err) { return 'err:' + err; }
         })($payload, $submitFlag);
@@ -686,10 +789,17 @@ private fun injectTerminalText(webView: WebView?, raw: String, submit: Boolean) 
     webView.evaluateJavascript(js, null)
 }
 
-private fun injectTerminalKey(webView: WebView?, key: TerminalQuickKey) {
+private fun injectTerminalKey(
+    webView: WebView?,
+    qk: TerminalQuickKey,
+    ctrlHeld: Boolean,
+    altHeld: Boolean,
+) {
     if (webView == null) return
-    val keyLit = JSONObject.quote(key.key)
-    val codeLit = JSONObject.quote(key.code)
+    val keyLit = JSONObject.quote(qk.key)
+    val codeLit = JSONObject.quote(qk.code)
+    val ctrl = qk.ctrl || ctrlHeld
+    val alt = qk.alt || altHeld
     val js = """
         (function(){
           try {
@@ -697,8 +807,8 @@ private fun injectTerminalKey(webView: WebView?, key: TerminalQuickKey) {
             if (!ta) return 'no-target';
             ta.focus();
             var init = {
-              key: $keyLit, code: $codeLit, keyCode: ${key.keyCode}, which: ${key.keyCode},
-              ctrlKey: ${key.ctrl}, shiftKey: ${key.shift}, altKey: ${key.alt}, metaKey: false,
+              key: $keyLit, code: $codeLit, keyCode: ${qk.keyCode}, which: ${qk.keyCode},
+              ctrlKey: $ctrl, shiftKey: ${qk.shift}, altKey: $alt, metaKey: false,
               bubbles: true, cancelable: true
             };
             ta.dispatchEvent(new KeyboardEvent('keydown', init));
@@ -721,13 +831,28 @@ private fun KolabTerminal(
     BackHandler(onBack = onClose)
     val context = LocalContext.current
     var loading by remember { mutableStateOf(true) }
-    var helperOpen by rememberSaveable { mutableStateOf(true) }
     var helperText by rememberSaveable { mutableStateOf("") }
+    var keysExpanded by rememberSaveable { mutableStateOf(false) }
+    var ctrlHeld by rememberSaveable { mutableStateOf(false) }
+    var altHeld by rememberSaveable { mutableStateOf(false) }
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
+    val scaleDetector = remember {
+        ScaleGestureDetector(context, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
+            override fun onScale(detector: ScaleGestureDetector): Boolean {
+                val wv = webViewRef ?: return false
+                return when {
+                    detector.scaleFactor > 1.02f -> { wv.zoomIn(); true }
+                    detector.scaleFactor < 0.98f -> { wv.zoomOut(); true }
+                    else -> false
+                }
+            }
+        })
+    }
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xFF050711)),
+            .background(Color(0xFF050711))
+            .imePadding(),
     ) {
         AndroidView(
             modifier = Modifier.fillMaxSize(),
@@ -743,8 +868,13 @@ private fun KolabTerminal(
                     settings.domStorageEnabled = true
                     settings.loadWithOverviewMode = true
                     settings.useWideViewPort = true
-                    settings.builtInZoomControls = false
+                    settings.builtInZoomControls = true
                     settings.displayZoomControls = false
+                    settings.setSupportZoom(true)
+                    setOnTouchListener { _, event ->
+                        scaleDetector.onTouchEvent(event)
+                        if (event.pointerCount > 1) true else false
+                    }
                     webViewClient = object : WebViewClient() {
                         override fun onPageFinished(view: WebView?, url: String?) {
                             super.onPageFinished(view, url)
@@ -779,139 +909,155 @@ private fun KolabTerminal(
                 }
             }
         }
-        IconButton(
-            onClick = onClose,
+        Row(
             modifier = Modifier
                 .align(Alignment.TopEnd)
-                .padding(10.dp)
-                .clip(CircleShape)
-                .background(Color(0xAA0A0716)),
+                .padding(10.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Icon(Icons.Rounded.Close, contentDescription = "Close terminal", tint = CelTextPrimary)
+            IconButton(
+                onClick = {
+                    val activity = context.findHostActivity()
+                    if (activity != null) {
+                        val next = if (activity.requestedOrientation == ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE) {
+                            ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                        } else {
+                            ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+                        }
+                        runCatching { activity.requestedOrientation = next }
+                    }
+                },
+                modifier = Modifier.clip(CircleShape).background(Color(0xAA0A0716)),
+            ) {
+                Icon(Icons.Rounded.ScreenRotation, contentDescription = "Rotate terminal", tint = CelTextPrimary)
+            }
+            IconButton(
+                onClick = onClose,
+                modifier = Modifier.clip(CircleShape).background(Color(0xAA0A0716)),
+            ) {
+                Icon(Icons.Rounded.Close, contentDescription = "Close terminal", tint = CelTextPrimary)
+            }
         }
         if (!loading) {
-            if (helperOpen) {
-                Column(
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .fillMaxWidth()
-                        .padding(10.dp)
-                        .clip(RoundedCornerShape(18.dp))
-                        .background(Color(0xEE080D1A))
-                        .border(1.dp, CelViolet.copy(alpha = 0.48f), RoundedCornerShape(18.dp))
-                        .padding(10.dp)
-                        .testTag("kolab_terminal_helper"),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            text = "Terminal helper",
-                            color = CelLavender,
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.Bold,
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            text = "Type here, then Insert or Send. Quick keys fix mobile Ctrl/Delete shortcuts.",
-                            color = CelTextMuted,
-                            style = MaterialTheme.typography.labelSmall,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f),
-                        )
-                        TextButton(
-                            onClick = { helperOpen = false },
-                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
-                        ) {
-                            Text("Hide", color = CelTextMuted, style = MaterialTheme.typography.labelSmall)
-                        }
-                    }
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
+            Column(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(10.dp)
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(Color(0xEE080D1A))
+                    .border(1.dp, CelViolet.copy(alpha = 0.48f), RoundedCornerShape(18.dp))
+                    .padding(8.dp)
+                    .testTag("kolab_terminal_helper"),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                if (keysExpanded) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        TERMINAL_QUICK_KEYS.forEach { qk ->
-                            OutlinedButton(
-                                onClick = { injectTerminalKey(webViewRef, qk) },
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                                modifier = Modifier.height(32.dp),
-                                shape = RoundedCornerShape(10.dp),
-                            ) {
-                                Text(
-                                    text = qk.label,
-                                    color = CelLavender,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                )
+                        Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+                            TERMINAL_QUICK_KEYS.take(7).forEach { qk ->
+                                val activeMod = (qk.toggleModifier == "ctrl" && ctrlHeld) || (qk.toggleModifier == "alt" && altHeld)
+                                OutlinedButton(
+                                    onClick = {
+                                        when (qk.toggleModifier) {
+                                            "ctrl" -> ctrlHeld = !ctrlHeld
+                                            "alt" -> altHeld = !altHeld
+                                            else -> injectTerminalKey(webViewRef, qk, ctrlHeld, altHeld)
+                                        }
+                                    },
+                                    contentPadding = PaddingValues(horizontal = 9.dp, vertical = 0.dp),
+                                    modifier = Modifier.height(32.dp),
+                                    shape = RoundedCornerShape(9.dp),
+                                    colors = if (activeMod) ButtonDefaults.outlinedButtonColors(contentColor = CelViolet) else ButtonDefaults.outlinedButtonColors(contentColor = CelLavender),
+                                ) {
+                                    Text(qk.label, style = MaterialTheme.typography.labelSmall, maxLines = 1, softWrap = false)
+                                }
                             }
                         }
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        OutlinedTextField(
-                            value = helperText,
-                            onValueChange = { helperText = it },
-                            modifier = Modifier.weight(1f),
-                            placeholder = {
-                                Text(
-                                    text = "Mini text box for fast typing...",
-                                    color = CelTextMuted,
-                                    style = MaterialTheme.typography.bodySmall,
-                                )
-                            },
-                            textStyle = MaterialTheme.typography.bodySmall.copy(
-                                fontFamily = JetBrainsMono,
-                                color = CelTextPrimary,
-                            ),
-                            maxLines = 3,
-                            shape = RoundedCornerShape(12.dp),
-                        )
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(3.dp),
-                        ) {
-                            TextButton(
-                                onClick = { injectTerminalText(webViewRef, helperText, submit = false) },
-                                enabled = helperText.isNotEmpty(),
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
-                            ) {
-                                Text("Insert", color = CelLavender, style = MaterialTheme.typography.labelMedium)
-                            }
-                            Button(
-                                onClick = {
-                                    val text = helperText
-                                    helperText = ""
-                                    injectTerminalText(webViewRef, text, submit = true)
-                                },
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
-                                modifier = Modifier.height(34.dp),
-                                shape = RoundedCornerShape(10.dp),
-                            ) {
-                                Text("Send", color = Color.White, style = MaterialTheme.typography.labelMedium)
+                        Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+                            TERMINAL_QUICK_KEYS.drop(7).forEach { qk ->
+                                OutlinedButton(
+                                    onClick = { injectTerminalKey(webViewRef, qk, ctrlHeld, altHeld) },
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                                    modifier = Modifier.height(32.dp),
+                                    shape = RoundedCornerShape(9.dp),
+                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = CelLavender),
+                                ) {
+                                    Text(qk.label, style = MaterialTheme.typography.labelSmall, maxLines = 1, softWrap = false)
+                                }
                             }
                         }
                     }
                 }
-            } else {
-                TextButton(
-                    onClick = { helperOpen = true },
-                    modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .padding(12.dp)
-                        .clip(RoundedCornerShape(18.dp))
-                        .background(Color(0xDD080D1A))
-                        .border(1.dp, CelViolet.copy(alpha = 0.5f), RoundedCornerShape(18.dp))
-                        .testTag("kolab_terminal_helper_open"),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    Text("Keyboard helper", color = CelLavender, style = MaterialTheme.typography.labelMedium)
+                    IconButton(
+                        onClick = { keysExpanded = !keysExpanded },
+                        modifier = Modifier.size(34.dp).testTag("kolab_terminal_helper_open"),
+                    ) {
+                        Icon(
+                            imageVector = if (keysExpanded) Icons.Rounded.ExpandMore else Icons.Rounded.ExpandLess,
+                            contentDescription = if (keysExpanded) "Collapse extra keys" else "Show extra keys",
+                            tint = CelLavender,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                    OutlinedTextField(
+                        value = helperText,
+                        onValueChange = { helperText = it },
+                        modifier = Modifier.weight(1f),
+                        placeholder = {
+                            Text(
+                                text = if (ctrlHeld || altHeld) "${if (ctrlHeld) "Ctrl" else ""}${if (ctrlHeld && altHeld) "+" else ""}${if (altHeld) "Alt" else ""} + type..." else "Type here for the terminal...",
+                                color = CelTextMuted,
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                        },
+                        textStyle = MaterialTheme.typography.bodySmall.copy(
+                            fontFamily = JetBrainsMono,
+                            color = CelTextPrimary,
+                        ),
+                        maxLines = 2,
+                        shape = RoundedCornerShape(12.dp),
+                    )
+                    TextButton(
+                        onClick = {
+                            val text = helperText
+                            helperText = ""
+                            val c = ctrlHeld
+                            val a = altHeld
+                            ctrlHeld = false
+                            altHeld = false
+                            injectTerminalText(webViewRef, text, submit = false, ctrl = c, alt = a)
+                        },
+                        enabled = helperText.isNotEmpty(),
+                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                    ) {
+                        Text("Ins", color = CelLavender, style = MaterialTheme.typography.labelSmall)
+                    }
+                    Button(
+                        onClick = {
+                            val text = helperText
+                            helperText = ""
+                            val c = ctrlHeld
+                            val a = altHeld
+                            ctrlHeld = false
+                            altHeld = false
+                            injectTerminalText(webViewRef, text, submit = true, ctrl = c, alt = a)
+                        },
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                        modifier = Modifier.height(36.dp),
+                        shape = RoundedCornerShape(10.dp),
+                    ) {
+                        Text("Send", color = Color.White, style = MaterialTheme.typography.labelSmall)
+                    }
                 }
             }
         }

@@ -26,6 +26,19 @@ EXCLUDE_MODULES = [
     "turtledemo",
     "PySide6.QtNetwork", "PySide6.QtSql", "PySide6.QtQml", "PySide6.QtQuick",
     "PySide6.QtOpenGL", "PySide6.QtTest", "PySide6.QtXml",
+    # Huge optional ML stacks that the desktop app never imports at runtime:
+    # noisereduce pulls torch (1,800+ modules) on import; the calibrated gate
+    # itself is numpy/scipy STFT in cellium/services/noise_gate.py.
+    "noisereduce", "torch", "torchvision", "torchaudio", "tensorflow",
+    "jax", "jaxlib", "dask", "xarray", "ray", "numba", "etils", "cv2",
+    "IPython", "matplotlib", "pandas", "sklearn", "transformers",
+    "diffusers", "accelerate", "safetensors", "sympy", "networkx",
+    # Kaggle-notebook data stack accidentally pulled by ambient imports:
+    "google", "bigframes", "bigframes_vendored", "bigquery_magics", "bokeh",
+    "plotly", "xgboost", "statsmodels", "flax", "nvidia", "ipykernel",
+    "ipywidgets", "jupyter", "jupyter_core", "jupyter_client", "jupyter_server",
+    "nbconvert", "nbformat", "ipyparallel", "botocore", "boto3", "s3transfer",
+    "geopy", "geopandas", "gi", "anywidget", "pytest",
 ]
 
 
@@ -37,7 +50,7 @@ def build(target="onefile"):
         str(py_exe), "-m", "nuitka",
         f"--{target}",
         "--enable-plugin=pyside6",
-        "--include-qt-plugins=sensible,multimedia,iconengines,imageformats",
+        "--include-qt-plugins=sensible,iconengines,imageformats",
         f"--output-dir={DIST_DIR}",
         f"--output-filename={APP_NAME}{'_onefile' if target == 'onefile' else ''}",
         "--assume-yes-for-downloads",
@@ -91,6 +104,12 @@ def build(target="onefile"):
     cmd.append("--windows-console-mode=disable")
     for mod in EXCLUDE_MODULES:
         cmd.append(f"--nofollow-import-to={mod}")
+    try:
+        jobs = max(1, min(16, int(os.environ.get("NUITKA_JOBS", os.cpu_count() or 4))))
+        if jobs > 1:
+            cmd.append(f"--jobs={jobs}")
+    except Exception:
+        pass
 
     cmd.append(str(MAIN_SCRIPT))
     print(f"\n🚀 Starting Nuitka {APP_NAME} {target.upper()} build...")
@@ -99,6 +118,7 @@ def build(target="onefile"):
         print(f"\n🎉 {APP_NAME} {target.upper()} build finished in {DIST_DIR}")
     else:
         print(f"\n❌ {APP_NAME} build failed with exit code {res.returncode}")
+        raise SystemExit(res.returncode)
 
 
 if __name__ == "__main__":

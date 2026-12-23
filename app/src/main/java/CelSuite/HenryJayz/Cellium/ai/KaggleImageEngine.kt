@@ -156,7 +156,7 @@ class KaggleImageEngine(
     companion object {
         const val API_BASE = "https://www.kaggle.com/api/v1"
         const val USER_AGENT = "Cellium/1.0"
-        const val DEFAULT_KERNEL_SLUG = "cloud-render-w1"
+        const val DEFAULT_KERNEL_SLUG = "cellium-imagine"
         const val DEFAULT_NEGATIVE_PROMPT =
             "worst quality, low quality, ugly, blurry, deformed, bad anatomy, watermark, signature"
 
@@ -610,7 +610,7 @@ class KaggleImageEngine(
                     modelCfg = modelCfg.copy(datasetSlug = if (probe.healthy) probe.slug else "")
                 }
 
-                // Step B - wait if a previous job is still active on cloud-render-w1
+                // Step B - wait if a previous job is still active on the default imagine kernel
                 onProgress(KaggleProgress("checking_status", "Checking Kaggle GPU slot..."))
                 waitForIdleSlug(username, auth, DEFAULT_KERNEL_SLUG, onProgress)
 

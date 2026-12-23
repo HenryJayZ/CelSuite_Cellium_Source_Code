@@ -2649,3 +2649,43 @@ def split_think(text: str) -> tuple[str, list]:
     wrapped = _wave7_wrap_gemma_think(str(text or ""))
     return _orig_split_think_omg(wrapped)
 # ══ WAVE_OMG_PARITY_END ══
+
+
+# ── Context-window accounting (context meter + smart auto-compact) ──────────
+CONTEXT_WARN_FRACTION = 0.90
+CONTEXT_REARM_FRACTION = 0.75
+CONTEXT_KEEP_RECENT_MESSAGES = 7
+
+
+def estimate_message_tokens(messages) -> int:
+    """Rough token estimate for chat memory dicts (chars / 4 + per-message overhead)."""
+    total = 0
+    for m in messages or []:
+        if not isinstance(m, dict):
+            continue
+        total += len(str(m.get("content", "") or "")) // 4 + 4
+    return total
+
+
+def context_window_for_model(model_key, settings=None):
+    """Best-effort context window for the active model: (tokens, exact)."""
+    settings = settings or {}
+    mid = str(model_key or "").lower()
+    if mid.endswith(".gguf") or "gguf" in mid or mid.startswith("offline"):
+        try:
+            return max(512, int(settings.get("offline_n_ctx", 2048))), True
+        except (TypeError, ValueError):
+            return 2048, True
+    table = (
+        ("gemini", 1_000_000), ("gpt-4.1", 1_000_000),
+        ("gpt-4o", 128_000), ("gpt-4-turbo", 128_000), ("gpt-3.5", 16_385),
+        ("claude", 200_000), ("deepseek", 64_000), ("grok", 131_072),
+        ("command-r", 128_000), ("kimi", 256_000), ("glm", 128_000),
+        ("sonar", 127_000), ("perplexity", 127_000), ("llama", 128_000),
+        ("qwen", 32_768), ("gemma", 8_192), ("phi-", 16_000), ("smollm", 8_192),
+        ("mistral", 32_000), ("mixtral", 32_000), ("codestral", 32_000),
+    )
+    for needle, window in table:
+        if needle in mid:
+            return window, True
+    return 64_000, False

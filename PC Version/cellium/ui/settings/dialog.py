@@ -3427,6 +3427,9 @@ class SettingsWidget(QWidget):
         self.chk_hist_nav = self._style_check(QCheckBox(
             "⌨️ Shift+PageUp/PageDown browses input history (keeps unsent draft)"))
         self.chk_hist_nav.setChecked(self.settings.get("history_shift_nav", True))
+        self.chk_auto_compact = self._style_check(QCheckBox("📦 Auto-compact Context at 90% (keeps the last 7 messages verbatim)"))
+        self.chk_auto_compact.setChecked(bool(self.settings.get("auto_compact", False)))
+        self.chk_auto_compact.setToolTip("When off, the chat shows a Compact now button at 90% context usage instead.")
 
         # ── chat-only options, kept home in Audio & Voice ───────────────
         form_audio.addWidget(self.chk_kokoro_preload)
@@ -3562,6 +3565,7 @@ class SettingsWidget(QWidget):
         form_audio.addLayout(grid)
 
         form_audio.addWidget(self.chk_hist_nav)
+        form_audio.addWidget(self.chk_auto_compact)
 
         # ============================================================
         # TAB 2: 🎙️ Live Mode
@@ -3980,6 +3984,14 @@ class SettingsWidget(QWidget):
             "She only sends a turn that actually contains speech - an empty or "
             "noise-only transcript is discarded instead of sent.")
         form_live.addWidget(self.chk_live_autosend)
+
+        self.chk_voice_ai_filter = self._style_check(QCheckBox(
+            "🛡 Background AI voice filter (reject music/noise before words appear)"))
+        self.chk_voice_ai_filter.setChecked(bool(
+            self.settings.get("voice_ai_filter_enabled", True)))
+        self.chk_voice_ai_filter.setToolTip(
+            "Runs a quick background AI check on every voice transcript using your active model and recent chat context. Chat, Live Mode and the floating pet keep listening; only approved words appear or send.")
+        form_live.addWidget(self.chk_voice_ai_filter)
 
         self.chk_live_muted = self._style_check(QCheckBox(
             "🔇 Start every call muted (nothing is recorded until you unmute)"))
@@ -5531,6 +5543,7 @@ class SettingsWidget(QWidget):
         self.settings["live_voice_id"] = self.combo_live_voice.currentData() or ""
         self.settings["live_push_to_talk"] = bool(self.chk_ptt.isChecked())
         self.settings["live_auto_send"] = bool(self.chk_live_autosend.isChecked())
+        self.settings["voice_ai_filter_enabled"] = bool(self.chk_voice_ai_filter.isChecked())
         self.settings["live_mic_muted"] = bool(self.chk_live_muted.isChecked())
         self.settings["live_show_names"] = bool(self.chk_live_names.isChecked())
         self.settings["pet_mode_enabled"] = bool(self.chk_pet_mode.isChecked())
@@ -5675,6 +5688,7 @@ class SettingsWidget(QWidget):
         self.settings["offline_repeat_penalty"] = self.slider_rep_pen.value() / 100.0
         self.settings["offline_gpu_layers"] = self.spin_gpu_layers.value()
         self.settings["auto_load_offline_to_ram"] = self.chk_auto_load_ram.isChecked()
+        self.settings["auto_compact"] = self.chk_auto_compact.isChecked()
         # Offline GGUF label switches (size ON, "Offline" tag OFF by default).
         self.settings["show_offline_model_size"] = bool(self.toggle_off_size.isChecked())
         self.settings["show_offline_model_tag"] = bool(self.toggle_off_tag.isChecked())

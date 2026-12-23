@@ -14,32 +14,26 @@
   "occlusion_offset": 0,
   "points": [
     [
-      130,
+      140,
       116,
       "eyebrow",
       true
     ],
     [
-      140,
+      150,
       112,
       "eyebrow",
       true
     ],
     [
-      150,
+      160,
       110,
       "eyebrow",
       true
     ],
     [
-      160,
-      108,
-      "eyebrow",
-      true
-    ],
-    [
       170,
-      106,
+      108,
       "eyebrow",
       true
     ],
@@ -57,24 +51,30 @@
     ],
     [
       200,
-      108,
+      106,
       "eyebrow",
       true
     ],
     [
       210,
-      110,
+      108,
       "eyebrow",
       true
     ],
     [
       220,
-      112,
+      110,
       "eyebrow",
       true
     ],
     [
       230,
+      112,
+      "eyebrow",
+      true
+    ],
+    [
+      240,
       116,
       "eyebrow",
       true

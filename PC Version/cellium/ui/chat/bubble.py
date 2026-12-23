@@ -98,6 +98,119 @@ def _refresh_avatar_labels(widget) -> None:
         pass
 
 
+class LiveVisualCard(QFrame):
+    """Sandboxed live SVG/HTML preview rendered inside a chat bubble."""
+
+    def __init__(self, vtype: str, content: str, parent=None):
+        super().__init__(parent)
+        self.vtype = "svg" if str(vtype).lower() == "svg" else "html"
+        self.content = content or ""
+        self.setStyleSheet(
+            "QFrame { background: rgba(8,6,17,0.96); border: 1px solid rgba(147,51,234,0.45); border-radius: 12px; }"
+        )
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(8, 6, 8, 8)
+        lay.setSpacing(6)
+        head = QHBoxLayout()
+        title = QLabel("🎨 Live SVG" if self.vtype == "svg" else "🎨 Live HTML")
+        title.setStyleSheet("color: #C084FC; font-weight: 800; font-size: 11px; border: none;")
+        head.addWidget(title)
+        head.addStretch(1)
+        for label, slot in (("Copy raw", self._copy_raw), ("Export", self._export), ("Canvas", self._fullscreen)):
+            btn = QPushButton(label)
+            btn.setCursor(Qt.CursorShape.PointingHandCursor)
+            btn.setStyleSheet(
+                "QPushButton{background:rgba(147,51,234,0.18);color:#E9D5FF;border:1px solid rgba(147,51,234,0.4);"
+                "border-radius:7px;padding:3px 8px;font-size:10px;font-weight:700;}"
+                "QPushButton:hover{background:rgba(147,51,234,0.45);color:#fff;}"
+            )
+            btn.clicked.connect(slot)
+            head.addWidget(btn)
+        lay.addLayout(head)
+        self._view = self._make_view()
+        if self._view is not None:
+            self._view.setFixedHeight(220)
+            lay.addWidget(self._view)
+
+    def _html_doc(self) -> str:
+        if self.vtype == "svg":
+            body = self.content if self.content.lstrip().lower().startswith("<svg") else (
+                '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 240">' + self.content + "</svg>"
+            )
+            return (
+                "<!doctype html><html><head><meta charset='utf-8'><style>"
+                "html,body{margin:0;background:#080611;height:100%;display:flex;align-items:center;"
+                "justify-content:center;overflow:hidden}svg{max-width:100%;max-height:100%}"
+                "</style></head><body>" + body + "</body></html>"
+            )
+        if "<html" in self.content.lower():
+            return self.content
+        return (
+            "<!doctype html><html><head><meta charset='utf-8'><style>"
+            "html,body{margin:0;padding:10px;background:#080611;color:#F4ECFF;font-family:sans-serif;font-size:13px}"
+            "button{background:#7C3AED;color:white;border:0;border-radius:7px;padding:6px 11px;font-weight:600}"
+            "</style></head><body>" + self.content + "</body></html>"
+        )
+
+    def _make_view(self):
+        try:
+            from PySide6.QtWebEngineWidgets import QWebEngineView
+            view = QWebEngineView(self)
+            view.setHtml(self._html_doc())
+            return view
+        except Exception:
+            pass
+        try:
+            if self.vtype == "svg":
+                from PySide6.QtSvgWidgets import QSvgWidget
+                from PySide6.QtCore import QByteArray
+                w = QSvgWidget(self)
+                w.load(QByteArray(self.content.encode("utf-8")))
+                return w
+        except Exception:
+            pass
+        fallback = QLabel("Live preview unavailable - use Copy raw / Export.")
+        fallback.setWordWrap(True)
+        fallback.setStyleSheet("color: #9B8AB8; font-family: monospace; font-size: 11px; border: none;")
+        return fallback
+
+    def _copy_raw(self) -> None:
+        from PySide6.QtWidgets import QApplication
+        QApplication.clipboard().setText(self.content)
+
+    def _export(self) -> None:
+        from PySide6.QtWidgets import QFileDialog
+        ext = "svg" if self.vtype == "svg" else "html"
+        path, _ = QFileDialog.getSaveFileName(self, "Export raw canvas", f"cellium_canvas.{ext}")
+        if path:
+            try:
+                Path(path).write_text(self.content, encoding="utf-8")
+            except Exception:
+                pass
+
+    def _fullscreen(self) -> None:
+        from PySide6.QtWidgets import QDialog, QVBoxLayout as _VBox, QHBoxLayout as _HBox, QPushButton as _Btn
+        dlg = QDialog(self)
+        dlg.setWindowTitle("Canvas · " + self.vtype.upper())
+        dlg.resize(980, 720)
+        dlg.setStyleSheet("QDialog { background: #05040B; }")
+        v = _VBox(dlg)
+        bar = _HBox()
+        for label, slot in (("Copy raw", self._copy_raw), ("Export", self._export)):
+            b = _Btn(label)
+            b.clicked.connect(slot)
+            bar.addWidget(b)
+        bar.addStretch(1)
+        close = _Btn("Close")
+        close.clicked.connect(dlg.accept)
+        bar.addWidget(close)
+        v.addLayout(bar)
+        view = self._make_view()
+        if view is not None:
+            v.addWidget(view, 1)
+        dlg.exec()
+
+
 class MessageBubble(QWidget):
     def __init__(self, role, content, meta=None, glass_opacity=0.72, accent_color="#C084FC",
                  attached_images=None, attached_files=None, is_ghost=False, parent=None):
@@ -256,18 +369,62 @@ class MessageBubble(QWidget):
         except Exception:
             pass
 
-    def _render_markdown(self, text: str):
-        """Render markdown text with full support for code blocks, tables, etc.
+    @staticmethod
+    def _prepare_links(text: str) -> str:
+        """Make every link previewable/clickable while keeping raw URLs visible."""
+        import re as _re
+        parts = _re.split(r"(```.*?```)", text, flags=_re.DOTALL)
+        out = []
+        for part in parts:
+            if part.startswith("```"):
+                out.append(part)
+                continue
+            lines = []
+            for line in part.split("\n"):
+                stripped = line.strip()
+                md = _re.match(r"^\[([^\]]+)\]\((https?://[^)]+)\)$", stripped)
+                if md:
+                    lines.append(f"[{md.group(1)}]({md.group(2)}) — {md.group(2)}")
+                    continue
+                if _re.match(r"^(https?://|www\.)\S+$", stripped):
+                    url = stripped if stripped.startswith("http") else "https://" + stripped
+                    lines.append(f"[{stripped}]({url})")
+                    continue
+                # Bare inline URLs (skip ones already inside markdown links / html hrefs).
+                line = _re.sub(
+                    r'(?<![\]\(=])(?<!href=")(https?://[^\s<>"\'\)\]]+)',
+                    lambda m: f"[{m.group(1)}]({m.group(1)})" if not m.group(1).startswith("http") or True else m.group(1),
+                    line,
+                )
+                lines.append(line)
+            out.append("\n".join(lines))
+        return "".join(out)
 
-        Uses the shared `format_cel_markdown` pipeline (mistune with Qt and
-        escaped-<pre> fallbacks plus theme injection). This method previously
-        ran its own weaker regex converter, which is why headings, tables,
-        task lists and emphasis never rendered in message bodies.
-        """
+    def _render_markdown(self, text: str):
+        """Render markdown with live SVG/HTML blocks, code cards and link previews."""
         from cellium.core.utils import format_cel_markdown
-        html_content = format_cel_markdown(text)
-        # Split by our custom code block markers to handle them as interactive widgets
-        self._render_html_with_code_blocks(html_content)
+        live_re = re.compile(
+            r"<live_visual\s+type\s*=\s*[\"']?(svg|html)[\"']?\s*>(.*?)(?:</live_visual>|$)",
+            re.DOTALL | re.IGNORECASE,
+        )
+        chunks = []
+        cursor = 0
+        for match in live_re.finditer(text or ""):
+            if match.start() > cursor:
+                chunks.append(("text", text[cursor:match.start()]))
+            chunks.append(("visual", match.group(1).lower(), match.group(2).strip("\n\r")))
+            cursor = match.end()
+        if cursor < len(text or ""):
+            chunks.append(("text", text[cursor:]))
+        if not chunks:
+            chunks = [("text", text or "")]
+        for chunk in chunks:
+            if chunk[0] == "visual":
+                self.layout_v.addWidget(LiveVisualCard(chunk[1], chunk[2], self))
+                continue
+            prepared = self._prepare_links(chunk[1])
+            html_content = format_cel_markdown(prepared)
+            self._render_html_with_code_blocks(html_content)
 
     def _markdown_to_html(self, text: str) -> str:
         """Convert markdown to HTML (lightweight, no external deps)."""
@@ -419,6 +576,64 @@ class MessageBubble(QWidget):
         """
         import html as _html
         return _html.escape("" if text is None else str(text), quote=True)
+    def _add_rich_action_card(self, lang: str, code: str) -> None:
+        import re as _re
+        from PySide6.QtGui import QDesktopServices
+        from PySide6.QtCore import QUrl
+        card = QFrame(self)
+        card.setStyleSheet(
+            "QFrame { background: rgba(147,51,234,0.10); border: 1px solid rgba(147,51,234,0.45); border-radius: 11px; }"
+        )
+        v = QVBoxLayout(card)
+        v.setContentsMargins(10, 8, 10, 8)
+        v.setSpacing(5)
+        if lang in ("play", "app"):
+            m = _re.search(r"id=([A-Za-z0-9_.]+)", code)
+            pkg = m.group(1) if m else code.strip().splitlines()[0].strip() if code.strip() else ""
+            url = code.strip() if code.strip().startswith("http") else f"https://play.google.com/store/apps/details?id={pkg}"
+            title = QLabel(f"📱 {pkg or 'Android app'} · Google Play / app card")
+            title.setStyleSheet("color: #E9D5FF; font-weight: 800; font-size: 11px; border: none;")
+            v.addWidget(title)
+            link = QLabel(f'<a href="{url}" style="color:#7DD3FC;">{url}</a>')
+            link.setTextFormat(Qt.TextFormat.RichText)
+            link.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse | Qt.TextInteractionFlag.LinksAccessibleByMouse)
+            link.setOpenExternalLinks(True)
+            link.setStyleSheet("border: none; font-size: 11px;")
+            v.addWidget(link)
+            btn = QPushButton("Open app page")
+            btn.setStyleSheet("padding:4px 10px;font-size:11px;")
+            btn.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(url)))
+            v.addWidget(btn)
+        elif lang == "settings":
+            title = QLabel("⚙ Device settings")
+            title.setStyleSheet("color: #E9D5FF; font-weight: 800; font-size: 11px; border: none;")
+            v.addWidget(title)
+            for line in [ln.strip() for ln in code.splitlines() if ln.strip()]:
+                v.addWidget(QLabel("• " + line.replace("=", "  →  ")))
+        else:
+            title = QLabel("🚀 Quick launch apps")
+            title.setStyleSheet("color: #E9D5FF; font-weight: 800; font-size: 11px; border: none;")
+            v.addWidget(title)
+            for line in [ln.strip() for ln in code.splitlines() if ln.strip()]:
+                parts = [p.strip() for p in line.split("=", 1)]
+                label = parts[0]
+                target = parts[1] if len(parts) > 1 else parts[0]
+                btn = QPushButton(label)
+                btn.setStyleSheet("padding:4px 10px;font-size:11px;")
+                def _launch(_=False, t=target):
+                    if t.startswith("http") or "." in t:
+                        url = t if t.startswith("http") else "https://play.google.com/store/apps/details?id=" + t
+                        QDesktopServices.openUrl(QUrl(url))
+                    else:
+                        try:
+                            import subprocess, shlex
+                            subprocess.Popen(shlex.split(t), start_new_session=True)
+                        except Exception:
+                            pass
+                btn.clicked.connect(_launch)
+                v.addWidget(btn)
+        self.layout_v.addWidget(card)
+
     def _render_html_with_code_blocks(self, html: str):
         """Render HTML, but extract <pre><code> blocks as interactive widgets."""
         import re
@@ -438,7 +653,11 @@ class MessageBubble(QWidget):
                 raw_code = code_match.group(1) if code_match else ""
                 import html as _html_mod
                 code = _html_mod.unescape(raw_code)
-                
+
+                if lang.lower() in ("play", "app", "settings", "quicklaunch", "quick_launch", "apps"):
+                    self._add_rich_action_card(lang.lower(), code)
+                    continue
+
                 # Create interactive code card
                 card = QFrame()
                 card.setStyleSheet("""

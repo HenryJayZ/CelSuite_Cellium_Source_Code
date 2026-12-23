@@ -110,6 +110,7 @@ fun OnboardingScreen(
     providers: List<ProviderProfileEntity>,
     initialTermsAccepted: Boolean,
     initialAvatarGender: String = "Female",
+    initialUserName: String = "",
     googleAuthBusy: Boolean,
     googleAuthError: String?,
     signedInEmail: String?,
@@ -117,6 +118,7 @@ fun OnboardingScreen(
     onContinueAsGuest: () -> Unit,
     onContinueWithGoogle: () -> Unit,
     onSelectAvatarGender: (String) -> Unit = {},
+    onSaveUserName: (String) -> Unit = {},
     onSaveProviderConfig: suspend (ProviderProfileEntity) -> Unit,
     onFetchModels: suspend (ProviderProfileEntity) -> Result<List<String>>,
     onCompleteOnboarding: (selectedProviderId: String) -> Unit,
@@ -124,6 +126,7 @@ fun OnboardingScreen(
     val visuals = LocalCelliumVisuals.current
     var step by remember { mutableIntStateOf(if (initialTermsAccepted) 1 else 0) }
     var chosenAvatarGender by remember(initialAvatarGender) { mutableStateOf(initialAvatarGender.ifBlank { "Female" }) }
+    var userNameDraft by remember { mutableStateOf(initialUserName) }
 
     CelliumBackground(dimAlpha = 0.56f) {
         Box(
@@ -201,12 +204,21 @@ fun OnboardingScreen(
                             googleAuthBusy = googleAuthBusy,
                             googleAuthError = googleAuthError,
                             signedInEmail = signedInEmail,
+                            userName = userNameDraft,
+                            onUserNameChange = { userNameDraft = it },
                             onGuest = {
+                                onSaveUserName(userNameDraft)
                                 onContinueAsGuest()
                                 step = 2
                             },
-                            onGoogle = { onContinueWithGoogle() },
-                            onContinueAfterGoogle = { step = 2 },
+                            onGoogle = {
+                                onSaveUserName(userNameDraft)
+                                onContinueWithGoogle()
+                            },
+                            onContinueAfterGoogle = {
+                                onSaveUserName(userNameDraft)
+                                step = 2
+                            },
                         )
                         2 -> ChooseAvatarStyleStep(
                             selectedGender = chosenAvatarGender,
@@ -347,6 +359,8 @@ private fun ProfileChoiceStep(
     googleAuthBusy: Boolean,
     googleAuthError: String?,
     signedInEmail: String?,
+    userName: String,
+    onUserNameChange: (String) -> Unit,
     onGuest: () -> Unit,
     onGoogle: () -> Unit,
     onContinueAfterGoogle: () -> Unit,
@@ -370,6 +384,21 @@ private fun ProfileChoiceStep(
                 text = "Everything works 100% locally in Guest Mode. Google Sign-In is completely optional if you want private cloud backup for your API keys, stats, settings, chats, personas, and memories.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = CelTextSecondary,
+            )
+        }
+
+        GlassCard(highlighted = true, shape = RoundedCornerShape(22.dp)) {
+            Text("What should Cel call you?", style = MaterialTheme.typography.titleMedium, color = CelTextPrimary)
+            Spacer(Modifier.height(8.dp))
+            OutlinedTextField(
+                value = userName,
+                onValueChange = { onUserNameChange(it.take(40)) },
+                singleLine = true,
+                placeholder = { Text("Your name (optional)") },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("user_name_field"),
+                shape = RoundedCornerShape(14.dp),
             )
         }
 

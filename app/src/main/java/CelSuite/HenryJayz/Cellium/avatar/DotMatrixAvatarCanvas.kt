@@ -82,6 +82,53 @@ private fun sampleBout(curve: FloatArray, tSec: Float, cycleS: Float): Float {
     return curve[idx] * (1f - u) + curve[(idx + 1) % n] * u
 }
 
+private val PARTICLE_DRAW_ORDER = mapOf(
+    AvatarKind.BLUSH to 0,
+    AvatarKind.PERM_BLUSH to 0,
+    AvatarKind.DUST to 1,
+    AvatarKind.BOTTOM_BAR to 2,
+    AvatarKind.MID_BAR to 3,
+    AvatarKind.STEM to 4,
+    AvatarKind.ICON to 5,
+    AvatarKind.TEAR to 6,
+    AvatarKind.CARTOON_SWEAT to 6,
+    AvatarKind.EXCLAMATION to 7,
+    AvatarKind.EYELID to 8,
+    AvatarKind.EYEBROW to 9,
+)
+
+/**
+ * Per-side (eyelid bottom, closing travel) measured from the expression geometry.
+ * Every gender gets an exact full blink regardless of its lid depth metadata.
+ * Returns [lidBottomLeft, gapLeft, lidBottomRight, gapRight] in canonical units.
+ */
+private fun computeBlinkGeometry(expr: AvatarExpression?): FloatArray {
+    if (expr == null) return floatArrayOf(0f, 0f, 0f, 0f)
+    val lidsL = ArrayList<Float>(); val lidsR = ArrayList<Float>()
+    val eyeL = ArrayList<Float>(); val eyeR = ArrayList<Float>()
+    for (p in expr.points) {
+        val y = p.y
+        val lidList = if (p.left) lidsL else lidsR
+        val eyeList = if (p.left) eyeL else eyeR
+        when (p.kind) {
+            AvatarKind.EYELID -> { lidList.add(y); eyeList.add(y) }
+            AvatarKind.STEM, AvatarKind.MID_BAR, AvatarKind.BOTTOM_BAR -> eyeList.add(y)
+            else -> Unit
+        }
+    }
+    fun pair(lids: List<Float>, eye: List<Float>): Pair<Float, Float> {
+        if (lids.isEmpty() || eye.size <= lids.size) {
+            return Pair(lids.maxOrNull() ?: 0f, 0f)
+        }
+        val lidBottom = lids.maxOrNull() ?: 0f
+        val gap = (eye.maxOrNull()!!.toFloat() - lidBottom).coerceAtLeast(0f)
+        return Pair(lidBottom, gap)
+    }
+    val left = pair(lidsL, eyeL)
+    val right = pair(lidsR, eyeR)
+    return floatArrayOf(left.first, left.second, right.first, right.second)
+}
+
 /**
  * Authentic Cerebellium Dot-Matrix Avatar Canvas (ported directly from cellium/ui/avatar/widget.py).
  * Never joins points into polylines - every data point is rendered as a glowing rounded dot square
@@ -191,6 +238,7 @@ fun DotMatrixAvatarCanvas(
         val sleepyDust = SLEEPY_DUST_KEYWORDS.any { it in bl }
         val blinkLerp = if (isTired) 0.07f else 0.35f
         val shakeAmp = if (intense) 1.45f else 0f
+        val blinkGeom = computeBlinkGeometry(expr)
         val pts = expr.points
 
         var lastFrameMs = 0L
@@ -240,6 +288,13 @@ fun DotMatrixAvatarCanvas(
                 val touchActive = wallNow <= sim.touchActiveUntilMs
                 val mouth = mouthOpenness.coerceIn(0f, 1f)
                 val morphLerp = (1f - (1f - 0.19f).pow(dtMs / 16.67f)).coerceIn(0.08f, 0.34f)
+                val blinkProgress = (sim.blinkOffset / 160f).coerceIn(0f, 1f)
+                // One shared jitter / shake per frame moves the whole face together,
+                // so eyebrows and eye pixels never drift apart from each other.
+                val sharedJx = if (softMicroShake) sin(tSec * 7.6f) * 1.35f + (rng.nextFloat() - 0.5f) * 1.35f else 0f
+                val sharedJy = if (softMicroShake) cos(tSec * 6.9f) * 1.35f + (rng.nextFloat() - 0.5f) * 1.35f else 0f
+                val sharedShakeX = sin(tSec * 26f) * shakeAmp
+                val sharedShakeY = cos(tSec * 23f) * shakeAmp
 
                 for (i in particles.indices) {
                     val p = particles[i]
@@ -248,7 +303,12 @@ fun DotMatrixAvatarCanvas(
                         p.ty = pts[i].y
                     }
                     val sideBlinks = if (p.left) expr.blinkLeft else expr.blinkRight
-                    val effBlink = if (sideBlinks) sim.blinkOffset else 0f
+                    val sideProgress = if (canBlink && sideBlinks) blinkProgress else 0f
+                    val geomBase = if (p.left) 0 else 2
+                    val lidBottom = blinkGeom[geomBase]
+                    val blinkGap = blinkGeom[geomBase + 1]
+                    val sideDrop = sideProgress * blinkGap
+                    val sideEdge = lidBottom + sideDrop
 
                     var tx = p.tx
                     var ty = p.ty + breathY + boutDy
@@ -300,19 +360,11 @@ fun DotMatrixAvatarCanvas(
 
                     when (p.kind) {
                         AvatarKind.EYELID -> {
-                            ty = min(300f, ty + effBlink)
+                            ty += sideDrop
                             p.alpha = 255f
                         }
-                        AvatarKind.MID_BAR -> {
-                            ty += min(effBlink, 25f)
-                            p.alpha = if (effBlink > 1.5f && restingTy < eyelidEdge) {
-                                (p.alpha - 80f).coerceAtLeast(0f)
-                            } else {
-                                (p.alpha + 80f).coerceAtMost(255f)
-                            }
-                        }
-                        AvatarKind.STEM, AvatarKind.BOTTOM_BAR -> {
-                            p.alpha = if (effBlink > 1.5f && restingTy < eyelidEdge) {
+                        AvatarKind.MID_BAR, AvatarKind.STEM, AvatarKind.BOTTOM_BAR -> {
+                            p.alpha = if (sideProgress > 0.01f && restingTy <= sideEdge + 0.5f) {
                                 (p.alpha - 80f).coerceAtLeast(0f)
                             } else {
                                 (p.alpha + 80f).coerceAtMost(255f)
@@ -320,7 +372,7 @@ fun DotMatrixAvatarCanvas(
                         }
                         AvatarKind.EYEBROW -> {
                             val dip = if (p.left) expr.leftEyebrowDip else expr.rightEyebrowDip
-                            ty += min(effBlink * 0.08f, dip)
+                            ty += dip * sideProgress
                             p.alpha = 255f
                         }
                         AvatarKind.BLUSH, AvatarKind.PERM_BLUSH -> {
@@ -338,16 +390,13 @@ fun DotMatrixAvatarCanvas(
                     }
 
                     if (shakeAmp > 0f) {
-                        tx += sin(tSec * 26f + seed) * shakeAmp
-                        ty += cos(tSec * 23f + seed * 1.31f) * shakeAmp
+                        tx += sharedShakeX
+                        ty += sharedShakeY
                         p.jx = 0f
                         p.jy = 0f
                     } else if (softMicroShake) {
-                        val pxPhase = p.idx * 1.37f
-                        val targetJx = sin(tSec * 7.6f + pxPhase) * 1.35f + (rng.nextFloat() - 0.5f) * 1.35f
-                        val targetJy = cos(tSec * 6.9f + pxPhase * 1.43f) * 1.35f + (rng.nextFloat() - 0.5f) * 1.35f
-                        p.jx += (targetJx - p.jx) * 0.44f
-                        p.jy += (targetJy - p.jy) * 0.44f
+                        p.jx = sharedJx
+                        p.jy = sharedJy
                     } else {
                         p.jx = 0f
                         p.jy = 0f
@@ -422,7 +471,8 @@ fun DotMatrixAvatarCanvas(
         }
 
         val globalAlpha = (1f - (expression?.fadeOpacity ?: 0f)).coerceIn(0f, 1f)
-        for (p in particles) {
+        val orderedParticles = particles.sortedBy { PARTICLE_DRAW_ORDER[it.kind] ?: 4 }
+        for (p in orderedParticles) {
             val a = ((p.alpha / 255f) * globalAlpha).coerceIn(0f, 1f)
             if (a <= 0.01f) continue
             val cx = (p.cx + p.jx).coerceIn(18f, 582f)

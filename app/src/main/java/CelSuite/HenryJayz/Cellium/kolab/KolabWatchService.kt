@@ -174,6 +174,7 @@ class KolabWatchService : Service() {
         val store = KolabStore(applicationContext)
         val client = KolabKaggleClient()
         var accessToken = ""
+        var lastKeepAlive = 0L
         var backoffMs = 4_000L
         var bridgeWaitDeadline = 0L
         try {
@@ -205,6 +206,27 @@ class KolabWatchService : Service() {
                         versionHint = version
                     }
                     backoffMs = 4_000L
+                    // Phone-side keepalive: while this foreground service is up,
+                    // touch the Kaggle kernel session every 5 minutes so shutting
+                    // the PC does not immediately idle-stop the box.
+                    val nowAlive = SystemClock.elapsedRealtime()
+                    if (nowAlive - lastKeepAlive >= 5L * 60L * 1000L) {
+                        lastKeepAlive = nowAlive
+                        val session = runCatching {
+                            withContext(Dispatchers.IO) {
+                                client.session(accessToken, settings.notebookSlug, version)
+                            }
+                        }.getOrNull()
+                        if (session != null && session.status in ENDED_STATES) {
+                            showAlert(
+                                kind = "stopped",
+                                sessionTitle = "OpenCode",
+                                detail = "The Kaggle box session ended.",
+                                outcome = "ended",
+                            )
+                            break
+                        }
+                    }
                     val started = SystemClock.elapsedRealtime()
                     client.streamLogs(
                         token = accessToken,
@@ -277,6 +299,7 @@ class KolabWatchService : Service() {
     private fun showAlert(kind: String, sessionTitle: String, detail: String, outcome: String) {
         val cleanTitle = sessionTitle.trim().ifBlank { "OpenCode" }
         val cleanDetail = detail.trim()
+        val signature = alertSignature(kind, cleanDetail)
         val title: String
         val text: String
         val pattern: LongArray
@@ -312,6 +335,9 @@ class KolabWatchService : Service() {
                 pattern = longArrayOf(0L, 150L, 80L, 150L)
             }
         }
+        val store = KolabStore(this)
+        store.recordSensorAlert(signature, "$title · ${text.take(90)}")
+        if (store.loadMutedAlertKeys().contains(signature)) return
         vibrate(pattern)
         if (!CelliumNotificationManager.hasNotificationPermission(this)) return
         val openIntent = Intent(this, MainActivity::class.java).apply {
@@ -367,5 +393,37 @@ class KolabWatchService : Service() {
         private const val PREFS = "cellium_kolab_watch"
         private const val KEY_LAST_TS = "last_alert_ts"
         private val ENDED_STATES = setOf("ERROR", "COMPLETE", "CANCEL_ACKNOWLEDGED", "CANCELLED")
+
+        /** Stable notification signature: per-kind bell + normalized unique error sensor. */
+        fun alertSignature(kind: String, detail: String): String {
+            val cleanKind = kind.trim().lowercase().ifBlank { "update" }
+            if (cleanKind != "error") return cleanKind
+            val low = detail.lowercase()
+            return when {
+                low.contains("rate") || low.contains("limit") || low.contains("quota") -> "error:rate-limit"
+                low.contains("overload") || low.contains("provider") -> "error:provider-error"
+                low.contains("timeout") || low.contains("timed out") -> "error:timeout"
+                low.contains("auth") || low.contains("401") || low.contains("api key") || low.contains("key") -> "error:auth"
+                low.contains("connect") || low.contains("network") || low.contains("tunnel") -> "error:network"
+                else -> {
+                    val words = low.replace(Regex("[^a-z0-9]+"), " ").trim()
+                        .split(" ").filter { it.isNotBlank() }.take(4).joinToString("-")
+                    if (words.isBlank()) "error:generic" else "error:$words"
+                }
+            }
+        }
+
+        fun defaultSensorLabels(): Map<String, String> = linkedMapOf(
+            "done" to "OpenCode finished",
+            "question" to "OpenCode asked a question",
+            "permission" to "OpenCode needs permission",
+            "stopped" to "OpenCode stopped",
+            "error:rate-limit" to "Provider rate limit / quota",
+            "error:provider-error" to "Provider error / overload",
+            "error:timeout" to "Request timeout",
+            "error:auth" to "Authentication / API key",
+            "error:network" to "Network / tunnel error",
+            "error:generic" to "Other OpenCode error",
+        )
     }
 }

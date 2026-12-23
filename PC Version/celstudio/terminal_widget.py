@@ -178,7 +178,14 @@ class TerminalWidget(QWidget):
         self.setFocusPolicy(Qt.StrongFocus)
         self.setAttribute(Qt.WA_OpaquePaintEvent, True)
         self.setMinimumSize(480, 280)
-        self.setCursor(Qt.CursorShape.IBeamCursor)
+        # Normal arrow cursor for TUI mouse interaction; I-beam only while
+        # holding Shift for local text selection.
+        self.setCursor(Qt.CursorShape.ArrowCursor)
+        self._out_queue = bytearray()
+        self._write_timer = QTimer(self)
+        self._write_timer.setInterval(8)
+        self._write_timer.timeout.connect(self._flush_out_queue)
+        self._write_timer.start()
 
         self._base_font_pt = 10.0
         self._font_zoom = 1.0
@@ -327,7 +334,7 @@ class TerminalWidget(QWidget):
         reconnect_on_pause: bool = False,
         reset_stats: bool = True,
     ) -> bool:
-        self._resume_argv = list(argv) if reconnect_on_pause else None
+        self._resume_argv = list(argv)
         self._reconnect_on_pause = bool(reconnect_on_pause)
         if reset_stats:
             self.rx_bytes = 0
@@ -601,13 +608,32 @@ class TerminalWidget(QWidget):
         self._push_size()
 
     def _write(self, data: bytes) -> None:
-        if self.master_fd is None or self._paused:
+        if not data:
             return
-        try:
-            os.write(self.master_fd, data)
-            self.tx_bytes += len(data)
-        except OSError:
-            pass
+        # Queue writes instead of a single blocking os.write: large pastes
+        # (tens/hundreds of KB) used to hit BlockingIOError and disappear.
+        self._out_queue.extend(data)
+        self._flush_out_queue()
+
+    def _flush_out_queue(self) -> None:
+        if not self._out_queue:
+            return
+        if self.master_fd is None or self._paused:
+            self._out_queue.clear()
+            return
+        while self._out_queue:
+            try:
+                chunk = bytes(self._out_queue[:65536])
+                written = os.write(self.master_fd, chunk)
+                if written <= 0:
+                    break
+                del self._out_queue[:written]
+                self.tx_bytes += written
+            except (BlockingIOError, InterruptedError):
+                break
+            except OSError:
+                self._out_queue.clear()
+                break
 
     def _finish(self) -> None:
         code = self.process.poll() if self.process else -1
@@ -616,6 +642,7 @@ class TerminalWidget(QWidget):
 
     def _suspend_transport(self) -> None:
         """Close the local SSH/PTY without clearing the logical session."""
+        self._out_queue.clear()
         if self.notifier is not None:
             self.notifier.setEnabled(False)
             self.notifier.deleteLater()
@@ -645,6 +672,7 @@ class TerminalWidget(QWidget):
     def stop(self) -> None:
         was_paused = self._paused
         self._paused = False
+        self._out_queue.clear()
         self._resume_argv = None
         self._reconnect_on_pause = False
         self._suspend_transport()
@@ -668,7 +696,6 @@ class TerminalWidget(QWidget):
         return bool(
             self._paused
             and self.running
-            and self._reconnect_on_pause
             and self._resume_argv
             and self.master_fd is None
         )
@@ -684,7 +711,10 @@ class TerminalWidget(QWidget):
         if not self.is_running() or self._paused:
             return
         self._paused = True
-        if self._reconnect_on_pause and self._resume_argv:
+        self._out_queue.clear()
+        # ALWAYS close the transport on pause. A soft pause leaves SSH/PTY
+        # buffers piling up and dumps several MB at 4x replay speed on resume.
+        if self._resume_argv:
             self._suspend_transport()
         elif self.notifier is not None:
             self.notifier.setEnabled(False)
@@ -696,10 +726,10 @@ class TerminalWidget(QWidget):
         """Resume reads, reattaching the tmux session after a detached pause."""
         if not self._paused:
             return
-        if self._reconnect_on_pause and self._resume_argv and self.master_fd is None:
+        if self._resume_argv and self.master_fd is None:
             argv = list(self._resume_argv)
             self._cursor_timer.stop()
-            if not self._spawn(argv, reconnect_on_pause=True, reset_stats=False):
+            if not self._spawn(argv, reconnect_on_pause=self._reconnect_on_pause, reset_stats=False):
                 self.paused_changed.emit(True)
                 return
             self.paused_changed.emit(False)
@@ -1181,7 +1211,12 @@ class TerminalWidget(QWidget):
             return
         super().mouseDoubleClickEvent(event)
 
+    def enterEvent(self, event) -> None:  # noqa: N802
+        self.setCursor(Qt.CursorShape.ArrowCursor)
+        super().enterEvent(event)
+
     def mouseMoveEvent(self, event) -> None:  # noqa: N802
+        self.setCursor(Qt.CursorShape.IBeamCursor if (event.modifiers() & Qt.ShiftModifier) else Qt.CursorShape.ArrowCursor)
         if self._pending is not None and event.buttons() & Qt.MouseButton.LeftButton:
             if not self._dragging:
                 start = self._pending["position"]

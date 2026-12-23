@@ -86,12 +86,6 @@
       true
     ],
     [
-      340,
-      122,
-      "eyebrow",
-      false
-    ],
-    [
       350,
       122,
       "eyebrow",
@@ -153,6 +147,12 @@
     ],
     [
       450,
+      122,
+      "eyebrow",
+      false
+    ],
+    [
+      460,
       122,
       "eyebrow",
       false

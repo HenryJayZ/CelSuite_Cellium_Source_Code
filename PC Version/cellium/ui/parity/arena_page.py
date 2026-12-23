@@ -73,6 +73,7 @@ SLOT_COLORS = ("#C084FC", "#60A5FA", "#34D399", "#F472B6", "#FBBF24", "#22D3EE",
 class ParticipantCard(QFrame):
     changed = Signal()
     remove_requested = Signal(object)
+    move_requested = Signal(object, int)
 
     def __init__(self, slot: str, providers: list[str], personas: list[str], on_change, parent=None):
         super().__init__(parent)
@@ -91,6 +92,24 @@ class ParticipantCard(QFrame):
         title.setStyleSheet(f"color: {color}; font-size: 13px; font-weight: 800; border: none;")
         head.addWidget(title)
         head.addStretch(1)
+        self.move_up_btn = QPushButton("↑")
+        self.move_up_btn.setFixedSize(23, 23)
+        self.move_up_btn.setToolTip("Move participant up (#1 speaks next)")
+        self.move_up_btn.setStyleSheet(
+            "QPushButton { background: rgba(147,51,234,0.18); color: #E9D5FF; border: 1px solid rgba(147,51,234,0.45); border-radius: 11px; font-weight: bold; }"
+            "QPushButton:hover { background: rgba(147,51,234,0.45); color: white; }"
+        )
+        self.move_up_btn.clicked.connect(lambda: self.move_requested.emit(self, -1))
+        head.addWidget(self.move_up_btn)
+        self.move_down_btn = QPushButton("↓")
+        self.move_down_btn.setFixedSize(23, 23)
+        self.move_down_btn.setToolTip("Move participant down")
+        self.move_down_btn.setStyleSheet(
+            "QPushButton { background: rgba(147,51,234,0.18); color: #E9D5FF; border: 1px solid rgba(147,51,234,0.45); border-radius: 11px; font-weight: bold; }"
+            "QPushButton:hover { background: rgba(147,51,234,0.45); color: white; }"
+        )
+        self.move_down_btn.clicked.connect(lambda: self.move_requested.emit(self, 1))
+        head.addWidget(self.move_down_btn)
         self.remove_btn = QPushButton("✕")
         self.remove_btn.setFixedSize(23, 23)
         self.remove_btn.setToolTip("Remove participant")
@@ -204,6 +223,7 @@ class ArenaPage(QWidget):
         self._stop_requested = False
         self._turn_count = 0
         self._next_idx = 0
+        self._blank_retries = 0
         self._turn_worker: ArenaTurnWorker | None = None
         self._stream_text = ""
         self._stream_slot = ""
@@ -332,7 +352,9 @@ class ArenaPage(QWidget):
 
         # transcript
         self.transcript = QTextBrowser()
-        self.transcript.setOpenExternalLinks(True)
+        self.transcript.setOpenExternalLinks(False)
+        self.transcript.setOpenLinks(False)
+        self.transcript.anchorClicked.connect(self._on_transcript_link)
         self.transcript.setStyleSheet(
             "QTextBrowser { background: rgba(8,6,18,0.74); border: 1.2px solid rgba(147,51,234,0.30); border-radius: 16px; padding: 12px; color: #F4ECFF; font-size: 13px; }"
         )
@@ -496,6 +518,7 @@ class ArenaPage(QWidget):
                 card.model.setCurrentText(model)
             card.persona.setCurrentText(personas[min(len(self._cards), len(personas) - 1)])
         card.remove_requested.connect(self._remove_participant)
+        card.move_requested.connect(self._move_participant)
         self._cards.append(card)
         self._reflow_participants()
         if refresh:
@@ -507,8 +530,29 @@ class ArenaPage(QWidget):
         self._cards.remove(card)
         card.setParent(None)
         card.deleteLater()
+        # New #1 becomes the next speaker for STEP / Resume.
+        self._next_idx = 0
         self._reflow_participants()
         self._on_participant_change()
+        if self._running:
+            self.status_label.setText(f"Order updated - next speaker: AI {self._cards[0].slot}")
+
+    def _move_participant(self, card: ParticipantCard, delta: int) -> None:
+        try:
+            idx = self._cards.index(card)
+        except ValueError:
+            return
+        nxt = idx + int(delta)
+        if nxt < 0 or nxt >= len(self._cards):
+            return
+        self._cards[idx], self._cards[nxt] = self._cards[nxt], self._cards[idx]
+        # Reordering always makes the visible #1 participant the next speaker.
+        self._next_idx = 0
+        self._reflow_participants()
+        self._on_participant_change()
+        if self._running:
+            self.status_label.setText(f"Order updated - next speaker: AI {self._cards[0].slot}")
+        self._render_transcript()
 
     def _reflow_participants(self) -> None:
         while self.part_layout.count():
@@ -516,10 +560,12 @@ class ArenaPage(QWidget):
             w = item.widget()
             if w is not None:
                 w.setParent(None)
-        for card in self._cards:
+        for i, card in enumerate(self._cards):
             card.setParent(self.part_holder)
             self.part_layout.addWidget(card)
             card.remove_btn.setEnabled(len(self._cards) > 2)
+            card.move_up_btn.setEnabled(i > 0)
+            card.move_down_btn.setEnabled(i < len(self._cards) - 1)
         self.part_layout.addStretch(1)
         self.btn_add_ai.setEnabled(len(self._cards) < 8)
 
@@ -641,6 +687,35 @@ class ArenaPage(QWidget):
             return "You"
         return str(msg.get("speaker") or f"AI {msg.get('slot', '?')}")
 
+    @staticmethod
+    def _linkify_html(escaped_text: str) -> str:
+        import re
+        url_re = re.compile(r"(https?://[^\s<>&quot;]+)")
+        return url_re.sub(
+            lambda m: f"<a href=\"{m.group(1)}\" style=\"color:#7DD3FC;\">{m.group(1)}</a>",
+            escaped_text,
+        )
+
+    def _on_transcript_link(self, url) -> None:
+        target = url.toString() if hasattr(url, "toString") else str(url)
+        if target.startswith("arena-del:"):
+            try:
+                index = int(target.split(":", 1)[1])
+            except Exception:
+                return
+            if 0 <= index < len(self._messages):
+                removed = self._messages.pop(index)
+                self._save_sessions()
+                self.status_label.setText(f"Deleted message from {self._speaker_name(removed)}")
+                self._render_transcript()
+            return
+        try:
+            from PySide6.QtGui import QDesktopServices
+            from PySide6.QtCore import QUrl
+            QDesktopServices.openUrl(QUrl(target))
+        except Exception:
+            pass
+
     def _render_transcript(self) -> None:
         chunks = []
         if not self._messages and not self._stream_text:
@@ -651,7 +726,7 @@ class ArenaPage(QWidget):
                 "You can pause/resume, inject a message mid-conversation, or export JSON/Markdown."
                 "</div>"
             )
-        for msg in self._messages:
+        for msg_index, msg in enumerate(self._messages):
             role = msg.get("role")
             color = msg.get("color") or (("#60A5FA" if role == "user" else "#C084FC"))
             speaker = html.escape(self._speaker_name(msg))
@@ -662,14 +737,15 @@ class ArenaPage(QWidget):
                 if msg.get("persona"):
                     meta_bits.append(str(msg["persona"]))
             meta = (" · " + html.escape(" · ".join(meta_bits))) if meta_bits else ""
-            body = html.escape(str(msg.get("content") or "")).replace("\n", "<br>")
+            body = self._linkify_html(html.escape(str(msg.get("content") or "")).replace("\n", "<br>"))
             if msg.get("role") == "error":
                 color = "#F87171"
             chunks.append(
                 f"<div style='margin:8px 0 12px 0; padding:9px 12px; border-left:3px solid {color}; "
                 f"background:rgba(255,255,255,0.035); border-radius:0 10px 10px 0;'>"
                 f"<div style='color:{color}; font-weight:800; font-size:12px;'>{speaker}"
-                f"<span style='color:#8E82A8; font-weight:400;'>{meta}</span></div>"
+                f"<span style='color:#8E82A8; font-weight:400;'>{meta}</span>"
+                f"<a href='arena-del:{msg_index}' style='color:#F87171; font-weight:600; text-decoration:none; float:right;'>🗑 delete</a></div>"
                 f"<div style='color:#F4ECFF; margin-top:4px; line-height:1.45;'>{body}</div></div>"
             )
         if self._stream_text:
@@ -744,6 +820,7 @@ class ArenaPage(QWidget):
     def _stop_arena(self) -> None:
         self._stop_requested = True
         self._paused = False
+        self._blank_retries = 0
         worker = self._turn_worker
         if worker is not None and worker.isRunning():
             worker.request_stop()
@@ -861,6 +938,26 @@ class ArenaPage(QWidget):
             return
         full = (text or self._stream_text or "").strip()
         self._stream_text = ""
+        is_blank = (not full) or full.lower() in ("(no response)", "(no response)", "(empty response)", "(empty)")
+        if is_blank and not self._stop_requested:
+            # Auto-retry empty / "(No Response)" turns without advancing the speaker.
+            if self._blank_retries < 2:
+                self._blank_retries += 1
+                self._turn_worker = None
+                self.status_label.setText(f"Empty response from {speaker} - retrying ({self._blank_retries}/2)…")
+                self._render_transcript()
+                self._schedule_next_turn(650)
+                return
+            self._blank_retries = 0
+            self._append_message({
+                "role": "error", "slot": cfg["slot"], "speaker": f"{speaker} empty",
+                "content": "(No Response) - retried twice and still empty.", "color": "#F87171",
+            })
+            self._turn_worker = None
+            self._save_sessions()
+            self._finish_running("Empty response - stopped after 2 retries.")
+            return
+        self._blank_retries = 0
         if self._stop_requested:
             if full:
                 self._append_message({

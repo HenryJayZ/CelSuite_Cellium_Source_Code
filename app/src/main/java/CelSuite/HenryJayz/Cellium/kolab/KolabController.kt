@@ -30,7 +30,7 @@ data class KolabUiState(
     val quota: String = "",
     val kernelStatus: String = "",
     val kernelVersion: String = "",
-    val notebookSlug: String = KolabStore.DEFAULT_SLUG,
+    val notebookSlug: String = "",
     val accelerator: String = "NvidiaTeslaT4",
     val hours: Int = 9,
     val tunnel: String = "cloudflare",
@@ -40,6 +40,8 @@ data class KolabUiState(
     val providersReady: Boolean = false,
     val terminalOpen: Boolean = false,
     val watchNotify: Boolean = true,
+    val sensorAlerts: Map<String, String> = emptyMap(),
+    val mutedAlertKeys: Set<String> = emptySet(),
 )
 
 /**
@@ -58,10 +60,13 @@ class KolabController(private val context: Context) {
     init {
         val secrets = store.loadSecrets()
         val settings = store.loadSettings()
+        val resolvedSlug = settings.notebookSlug.trim().ifBlank {
+            if (secrets.username.isNotBlank()) "${secrets.username.trim()}/${KolabStore.DEFAULT_SLUG_SUFFIX}" else ""
+        }
         state = state.copy(
             configured = secrets.refreshToken.isNotBlank(),
             username = secrets.username,
-            notebookSlug = settings.notebookSlug,
+            notebookSlug = resolvedSlug,
             accelerator = settings.accelerator,
             hours = settings.hours,
             tunnel = settings.tunnel,
@@ -70,6 +75,8 @@ class KolabController(private val context: Context) {
             sessionId = store.loadSessionId(),
             providersReady = secrets.opencodeAuth.isNotBlank() || secrets.opencodeConfig.isNotBlank(),
             watchNotify = settings.watchNotify,
+            sensorAlerts = mergedSensorAlerts(store.loadSensorAlerts()),
+            mutedAlertKeys = store.loadMutedAlertKeys(),
         )
     }
 
@@ -80,11 +87,25 @@ class KolabController(private val context: Context) {
             runCatching {
                 val kernel = withContext(Dispatchers.IO) { client.kernel(token, state.notebookSlug) }
                 val session = withContext(Dispatchers.IO) { client.session(token, state.notebookSlug) }
+                val version = if (kernel.version > 0) "v${kernel.version}" else ""
                 state = state.copy(
-                    kernelVersion = if (kernel.version > 0) "v${kernel.version}" else "",
+                    kernelVersion = version,
                     kernelStatus = session.status,
                     error = "",
                 )
+                if (state.bridgeUrl.isBlank() && version.isNotBlank() && session.status in ACTIVE_STATES) {
+                    val adopted = findReadyBridge(token, state.notebookSlug, version)
+                    if (adopted != null) {
+                        store.saveBridge(adopted.first, adopted.second, adopted.third)
+                        state = state.copy(
+                            bridgeUrl = adopted.first,
+                            bridgeUser = adopted.second,
+                            kernelStatus = "RUNNING",
+                            terminalOpen = false,
+                        )
+                        appendLog("Attached to the existing running box (like PC KCT).")
+                    }
+                }
             }
             refreshQuota()
             if (state.watchNotify && state.bridgeUrl.isNotBlank()) startWatchService()
@@ -96,9 +117,16 @@ class KolabController(private val context: Context) {
         result.onSuccess { username ->
             val importedRefresh = store.loadSecrets().refreshToken
             if (importedRefresh.isNotBlank()) secureStore.saveOAuth(username, importedRefresh, "", 0L)
+            val oldSlug = state.notebookSlug.trim()
+            val shouldAdoptAuto = oldSlug.isEmpty() || oldSlug.endsWith("/kcolab-box")
+            val newSlug = if (shouldAdoptAuto && username.isNotBlank()) "$username/${KolabStore.DEFAULT_SLUG_SUFFIX}" else oldSlug
+            if (newSlug != store.loadSettings().notebookSlug) {
+                store.saveSettings(store.loadSettings().copy(notebookSlug = newSlug))
+            }
             state = state.copy(
                 configured = true,
                 username = username,
+                notebookSlug = newSlug,
                 error = "",
                 logs = listOf("Kaggle account linked. Minting an access token…"),
             )
@@ -137,6 +165,25 @@ class KolabController(private val context: Context) {
                 onDone(Result.failure(err))
             }
         }
+    }
+
+    fun toggleAlertMute(signature: String) {
+        val clean = signature.trim()
+        if (clean.isBlank()) return
+        val muted = clean in store.loadMutedAlertKeys()
+        store.setAlertMuted(clean, !muted)
+        state = state.copy(
+            mutedAlertKeys = store.loadMutedAlertKeys(),
+            sensorAlerts = mergedSensorAlerts(store.loadSensorAlerts()),
+        )
+        appendLog(if (!muted) "Muted alert sensor: $clean" else "Unmuted alert sensor: $clean")
+    }
+
+    private fun mergedSensorAlerts(saved: Map<String, String>): Map<String, String> {
+        val out = LinkedHashMap<String, String>()
+        out.putAll(KolabWatchService.defaultSensorLabels())
+        out.putAll(saved)
+        return out
     }
 
     fun setNotebookSlug(value: String) {
@@ -225,9 +272,56 @@ class KolabController(private val context: Context) {
             if (state.watchNotify) startWatchService(version = "")
             try {
                 val token = token()
-                val settings = store.loadSettings()
+                val loadedSettings = store.loadSettings()
+                val autoSlug = loadedSettings.notebookSlug.trim().ifBlank {
+                    val u = store.loadSecrets().username.trim()
+                    if (u.isNotBlank()) "$u/${KolabStore.DEFAULT_SLUG_SUFFIX}" else ""
+                }
+                if (autoSlug.isBlank()) {
+                    state = state.copy(
+                        busy = false,
+                        error = "Set Notebook slug as owner/notebook (for example yourname/kcolab-box).",
+                    )
+                    return@launch
+                }
+                val settings = if (autoSlug != loadedSettings.notebookSlug) {
+                    store.saveSettings(loadedSettings.copy(notebookSlug = autoSlug))
+                    state = state.copy(notebookSlug = autoSlug)
+                    loadedSettings.copy(notebookSlug = autoSlug)
+                } else loadedSettings
                 val kernel = withContext(Dispatchers.IO) {
                     client.kernel(token, settings.notebookSlug)
+                }
+                // PC KCT reattaches to a box that is already running instead of
+                // pushing a new container. Do the same on mobile: inspect the
+                // live session and harvest KOLAB_READY from its logs.
+                if (state.bridgeUrl.isBlank() && kernel.version > 0) {
+                    val version = "v${kernel.version}"
+                    val existing = withContext(Dispatchers.IO) {
+                        runCatching { client.session(token, settings.notebookSlug, version) }.getOrNull()
+                    }
+                    if (existing != null && existing.status in ACTIVE_STATES) {
+                        appendLog("Found a running box (${existing.status}) - attaching instead of launching a new one…")
+                        val adopted = findReadyBridge(token, settings.notebookSlug, version)
+                        if (adopted != null) {
+                            store.saveBridge(adopted.first, adopted.second, adopted.third)
+                            state = state.copy(
+                                busy = false,
+                                stage = "ready",
+                                kernelVersion = version,
+                                kernelStatus = existing.status,
+                                bridgeUrl = adopted.first,
+                                bridgeUser = adopted.second,
+                                terminalOpen = true,
+                                error = "",
+                            )
+                            appendLog("Attached to existing box: ${adopted.first}")
+                            if (state.watchNotify) startWatchService(version)
+                            refreshQuota()
+                            return@launch
+                        }
+                        appendLog("Existing box is running but KOLAB_READY was not found in its logs; continuing safely.")
+                    }
                 }
                 val bridgeUser = "kolab"
                 val bridgePass = randomToken(24)
@@ -242,6 +336,11 @@ class KolabController(private val context: Context) {
                         .put("tunnel", settings.tunnel)
                         .put("bridge_user", bridgeUser)
                         .put("bridge_pass", bridgePass)
+                        // Box-side Kaggle keepalive: the box pings its own kernel
+                        // session every 5 min so the PC can be shut down.
+                        .put("notebook_slug", settings.notebookSlug)
+                        .put("kaggle_refresh_token", providerSecrets.refreshToken)
+                        .put("kaggle_username", providerSecrets.username)
                     if (providerSecrets.opencodeConfig.isNotBlank()) {
                         cfg.put("opencode_config", providerSecrets.opencodeConfig)
                     }
@@ -463,6 +562,22 @@ class KolabController(private val context: Context) {
         }
     }
 
+    private suspend fun findReadyBridge(token: String, slug: String, version: String): Triple<String, String, String>? {
+        var found: Triple<String, String, String>? = null
+        withContext(Dispatchers.IO) {
+            runCatching {
+                client.streamLogs(token, slug, version, idleSeconds = 8) { line ->
+                    val parsed = parseReady(line)
+                    if (parsed != null) {
+                        found = parsed
+                        true
+                    } else false
+                }
+            }
+        }
+        return found
+    }
+
     private suspend fun token(): String {
         val refresh = store.loadSecrets().refreshToken
         if (refresh.isBlank()) throw KolabException("Kaggle sign-in is missing.")
@@ -485,6 +600,9 @@ class KolabController(private val context: Context) {
     private fun parseReady(line: String): Triple<String, String, String>? {
         val match = Regex("""KOLAB_READY\s+url=(\S+)\s+user=(\S+)\s+pass=(\S+)""")
             .find(line) ?: return null
+        Regex("""\bimg=(\S+)""").find(line)?.groupValues?.getOrNull(1)?.let { imgUrl ->
+            store.saveImageUrl(imgUrl)
+        }
         return Triple(match.groupValues[1], match.groupValues[2], match.groupValues[3])
     }
 
@@ -535,5 +653,6 @@ class KolabController(private val context: Context) {
 
     companion object {
         private val ENDED_STATES = setOf("ERROR", "COMPLETE", "CANCEL_ACKNOWLEDGED", "CANCELLED")
+        private val ACTIVE_STATES = setOf("QUEUED", "RUNNING", "STARTING", "PENDING", "NEW")
     }
 }

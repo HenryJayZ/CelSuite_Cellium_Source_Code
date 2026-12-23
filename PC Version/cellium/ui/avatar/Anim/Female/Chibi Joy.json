@@ -86,38 +86,32 @@
       true
     ],
     [
-      340,
+      350,
       86,
       "eyebrow",
       false
     ],
     [
-      350,
+      360,
       80,
       "eyebrow",
       false
     ],
     [
-      360,
+      370,
       75,
       "eyebrow",
       false
     ],
     [
-      370,
+      380,
       72,
       "eyebrow",
       false
     ],
     [
-      380,
-      69,
-      "eyebrow",
-      false
-    ],
-    [
       390,
-      68,
+      69,
       "eyebrow",
       false
     ],
@@ -129,30 +123,36 @@
     ],
     [
       410,
-      69,
+      68,
       "eyebrow",
       false
     ],
     [
       420,
-      72,
+      69,
       "eyebrow",
       false
     ],
     [
       430,
-      75,
+      72,
       "eyebrow",
       false
     ],
     [
       440,
-      80,
+      75,
       "eyebrow",
       false
     ],
     [
       450,
+      80,
+      "eyebrow",
+      false
+    ],
+    [
+      460,
       86,
       "eyebrow",
       false

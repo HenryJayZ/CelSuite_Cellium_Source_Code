@@ -177,6 +177,8 @@ fun CelliumApp(
             providers = onboardingProviders,
             initialTermsAccepted = prefs.termsAccepted,
             initialAvatarGender = prefs.avatarGender,
+            initialUserName = prefs.userName,
+            onSaveUserName = { name -> scope.launch { viewModel.prefsStore.updateUserName(name) } },
             googleAuthBusy = googleBusy,
             googleAuthError = googleErr,
             signedInEmail = currentUser?.email,

@@ -17,6 +17,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
 import rikka.shizuku.Shizuku
 import java.io.File
+import java.util.Random
 import java.util.concurrent.TimeUnit
 
 enum class ShizukuStatus {
@@ -41,6 +42,12 @@ class ShizukuBridge(private val context: Context) {
 
     @Volatile
     private var shellService: IShizukuShellService? = null
+
+    /** Full-resolution display size of the most recent screencap (for coordinate mapping). */
+    @Volatile var lastCaptureFullWidth: Int = 0
+        private set
+    @Volatile var lastCaptureFullHeight: Int = 0
+        private set
 
     private val userServiceArgs by lazy {
         val isDebug = (appContext.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
@@ -217,10 +224,23 @@ class ShizukuBridge(private val context: Context) {
             val w = bounds.outWidth
             val h = bounds.outHeight
             if (w <= 0 || h <= 0) return@withContext null
+            lastCaptureFullWidth = w
+            lastCaptureFullHeight = h
             var sample = 1
-            while (maxOf(w / sample, h / sample) > maxDim) sample *= 2
+            while (maxOf(w / sample, h / sample) > maxDim * 2) sample *= 2
             val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sample }
-            BitmapFactory.decodeFile(outFile.absolutePath, decodeOpts)
+            val decoded = BitmapFactory.decodeFile(outFile.absolutePath, decodeOpts) ?: return@withContext null
+            val longest = maxOf(decoded.width, decoded.height)
+            if (longest <= maxDim) {
+                decoded
+            } else {
+                val scale = maxDim.toFloat() / longest.toFloat()
+                val targetW = (decoded.width * scale).toInt().coerceAtLeast(1)
+                val targetH = (decoded.height * scale).toInt().coerceAtLeast(1)
+                val scaled = Bitmap.createScaledBitmap(decoded, targetW, targetH, true)
+                if (scaled !== decoded) decoded.recycle()
+                scaled
+            }
         } catch (e: Exception) {
             DevLogBuffer.add("WARN", "ShizukuScreen", "Shizuku screencap failed: ${e.localizedMessage}")
             null
@@ -229,17 +249,52 @@ class ShizukuBridge(private val context: Context) {
         }
     }
 
-    /** Executes a privileged screen tap at pixel coordinates (x, y) via Shizuku. */
-    suspend fun tapScreen(x: Int, y: Int): Result<String> {
-        val sx = x.coerceIn(0, 8192)
-        val sy = y.coerceIn(0, 8192)
-        return runCommand("input tap $sx $sy", timeoutSec = 6)
+    /**
+     * Executes a finger-like screen tap at real display pixel coordinates via Shizuku.
+     *
+     * `input tap` injects a zero-duration down+up pair that apps can (and do) spot
+     * as a bot click. A tiny same-point-ish `input touchscreen swipe` gives the
+     * gesture a real press duration (55-115 ms), a 0-2 px micro-slip, a random
+     * sub-pixel variance and the TOUCHSCREEN source tool type, so targets treat
+     * it like a quick finger tap. Falls back to `input tap` only if swipe fails.
+     */
+    suspend fun tapScreen(x: Int, y: Int, displayW: Int = 0, displayH: Int = 0): Result<String> {
+        val realW = if (displayW > 0) displayW else lastCaptureFullWidth
+        val realH = if (displayH > 0) displayH else lastCaptureFullHeight
+        val maxX = if (realW > 0) realW - 1 else 8191
+        val maxY = if (realH > 0) realH - 1 else 8191
+        val cx = x.coerceIn(0, maxX.coerceAtLeast(0))
+        val cy = y.coerceIn(0, maxY.coerceAtLeast(0))
+        val rnd = Random()
+        // Micro-slip: 0..2 px in a random direction - a real finger never lands
+        // on the exact same mathematical pixel down and up.
+        val dx = rnd.nextInt(-2, 3)
+        val dy = rnd.nextInt(-2, 3)
+        val ex = (cx + dx).coerceIn(0, maxX.coerceAtLeast(0))
+        val ey = (cy + dy).coerceIn(0, maxY.coerceAtLeast(0))
+        val pressMs = 55 + rnd.nextInt(60)
+        val gesture = runCommand(
+            "input touchscreen swipe $cx $cy $ex $ey $pressMs",
+            timeoutSec = 8,
+        )
+        if (gesture.isSuccess) return gesture
+        return runCommand("input touchscreen tap $cx $cy", timeoutSec = 6)
+            .let { if (it.isSuccess) it else runCommand("input tap $cx $cy", timeoutSec = 6) }
     }
 
-    /** Executes a privileged swipe gesture via Shizuku. */
+    /** Executes a privileged finger-like swipe gesture via Shizuku (slight curved path variation). */
     suspend fun swipeScreen(x1: Int, y1: Int, x2: Int, y2: Int, durationMs: Int = 260): Result<String> {
-        val d = durationMs.coerceIn(50, 2000)
-        return runCommand("input swipe $x1 $y1 $x2 $y2 $d", timeoutSec = 8)
+        val rnd = Random()
+        val dur = (durationMs.coerceIn(120, 2000) + rnd.nextInt(-18, 19)).coerceIn(100, 2000)
+        val midX = ((x1 + x2) / 2) + rnd.nextInt(-4, 5)
+        val midY = ((y1 + y2) / 2) + rnd.nextInt(-4, 5)
+        val curved = runCommand(
+            "input touchscreen swipe $x1 $y1 $midX $midY $((dur / 2).coerceAtLeast(40)) && " +
+                "input touchscreen swipe $midX $midY $x2 $y2 $((dur / 2).coerceAtLeast(40))",
+            timeoutSec = 10,
+        )
+        if (curved.isSuccess) return curved
+        return runCommand("input touchscreen swipe $x1 $y1 $x2 $y2 $dur", timeoutSec = 8)
     }
 
     /** Sends an Android keyevent (e.g., KEYCODE_HOME=3, KEYCODE_BACK=4) via Shizuku. */
@@ -343,4 +398,20 @@ class ShizukuBridge(private val context: Context) {
     companion object {
         private const val REQ_CODE_SHIZUKU = 9401
     }
+}
+
+
+/**
+ * True for commands that only work from Android's shell/root UID (`input`,
+ * `cmd`, `pm`, `am`, `settings`, `screencap`, …). Running these in the app's own
+ * UID throws SecurityException (e.g. INJECT_EVENTS for `input tap`), so they
+ * must go through Shizuku instead of the local shell.
+ */
+fun needsPrivilegedShell(command: String): Boolean {
+    val privileged = setOf(
+        "input", "cmd", "am", "pm", "settings", "screencap", "screenrecord",
+        "uiautomator", "dumpsys", "svc", "wm", "appops", "deviceidle", "monkey",
+    )
+    return Regex("(^|[;&|]\\s*)(" + privileged.joinToString("|") + ")\\b")
+        .containsMatchIn(command.trim())
 }

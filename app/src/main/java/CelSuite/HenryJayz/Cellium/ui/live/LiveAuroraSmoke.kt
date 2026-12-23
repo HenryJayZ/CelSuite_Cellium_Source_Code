@@ -47,7 +47,7 @@ private class AuroraPhysics {
 
     init {
         val rnd = Random(261219L)
-        plumes = List(34) {
+        plumes = List(24) {
             Plume(
                 x = rnd.nextFloat(),
                 y = 0.35f + rnd.nextFloat() * 0.85f,
@@ -59,7 +59,7 @@ private class AuroraPhysics {
                 drift = (rnd.nextFloat() - 0.5f) * 0.35f,
             )
         }
-        motes = List(70) {
+        motes = List(42) {
             Mote(
                 x = rnd.nextFloat(),
                 y = 0.45f + rnd.nextFloat() * 0.65f,
@@ -120,6 +120,8 @@ fun LiveAuroraSmoke(
     primary: Color,
     secondary: Color,
     accent: Color,
+    smokeEnabled: Boolean = true,
+    waveEnabled: Boolean = true,
 ) {
     val physics = remember { AuroraPhysics() }
     val latestEnergy by rememberUpdatedState(energy)
@@ -128,12 +130,21 @@ fun LiveAuroraSmoke(
     var tick by remember { mutableFloatStateOf(0f) }
     var simTime by remember { mutableFloatStateOf(0f) }
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(smokeEnabled, waveEnabled) {
+        if (!smokeEnabled && !waveEnabled) return@LaunchedEffect
         var lastNanos = 0L
+        var lastFrameNanos = 0L
         while (isActive) {
             withFrameNanos { now ->
-                if (lastNanos == 0L) lastNanos = now
-                val dt = ((now - lastNanos) / 1_000_000_000.0).toFloat().coerceIn(0.008f, 0.034f)
+                if (lastNanos == 0L) {
+                    lastNanos = now
+                    lastFrameNanos = now
+                }
+                // Cap simulation + redraw to ~30 fps; high-refresh phones were
+                // re-running the whole curl-noise loop 60-120x per second.
+                if (now - lastFrameNanos < 33_000_000L) return@withFrameNanos
+                lastFrameNanos = now
+                val dt = ((now - lastNanos) / 1_000_000_000.0).toFloat().coerceIn(0.008f, 0.040f)
                 lastNanos = now
                 simTime += dt
                 physics.step(dt, simTime, latestEnergy, latestPitch, latestActive)
@@ -153,20 +164,23 @@ fun LiveAuroraSmoke(
         val p = pitch.coerceIn(0f, 1f)
         val minDim = min(w, h)
         val maxDim = max(w, h)
+        if (!smokeEnabled && !waveEnabled) return@Canvas
 
         // Soft dark floor so the smoke feels grounded in the OLED black.
-        drawRect(
-            brush = Brush.verticalGradient(
-                0.0f to Color.Transparent,
-                0.42f to Color(0xFF080417).copy(alpha = 0.18f + e * 0.10f),
-                1.0f to Color(0xFF0D0622).copy(alpha = 0.55f),
-            ),
-            topLeft = Offset(0f, 0f),
-            size = Size(w, h),
-        )
+        if (smokeEnabled) {
+            drawRect(
+                brush = Brush.verticalGradient(
+                    0.0f to Color.Transparent,
+                    0.42f to Color(0xFF080417).copy(alpha = 0.18f + e * 0.10f),
+                    1.0f to Color(0xFF0D0622).copy(alpha = 0.55f),
+                ),
+                topLeft = Offset(0f, 0f),
+                size = Size(w, h),
+            )
+        }
 
         // Large layered smoke plumes built from soft radial gradients.
-        for (b in physics.plumes) {
+        if (smokeEnabled) for (b in physics.plumes) {
             val cx = b.x * w
             val cy = b.y * h
             val pulse = 0.88f + 0.22f * sin(t * (1.1f + p * 1.4f) + b.phase) + e * 0.42f
@@ -195,6 +209,7 @@ fun LiveAuroraSmoke(
         }
 
         // Flowing aurora ribbons: sway laterally with pitch and breathe with volume.
+        if (waveEnabled) {
         fun ribbonPath(seed: Float, ampScale: Float, yBase: Float): Path {
             val path = Path()
             val steps = 42
@@ -243,8 +258,10 @@ fun LiveAuroraSmoke(
             )
         }
 
+        }
+
         // Bottom glow bed that pulses when Cel speaks or listens.
-        drawRect(
+        if (smokeEnabled || waveEnabled) drawRect(
             brush = Brush.verticalGradient(
                 0.52f to Color.Transparent,
                 0.86f to primary.copy(alpha = 0.05f + e * 0.10f),
@@ -255,7 +272,7 @@ fun LiveAuroraSmoke(
         )
 
         // Tiny luminous smoke motes like backlit ash.
-        for (m in physics.motes) {
+        if (smokeEnabled) for (m in physics.motes) {
             val twinkle = 0.35f + 0.65f * (0.5f + 0.5f * sin(t * (1.8f + p * 3.5f) + m.phase))
             val c = when {
                 m.hue < 0.35f -> primary
