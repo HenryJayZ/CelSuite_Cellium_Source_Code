@@ -137,8 +137,36 @@ if dst_db.exists():
     except sqlite3.Error:
         pass
 
+def db_stats(path):
+    if not path.exists():
+        return (0, 0, 0)
+    try:
+        sessions = session_count(path)
+        con = sqlite3.connect("file:%s?mode=ro" % path, uri=True, timeout=8)
+        try:
+            for table in ("session_message", "message_v2", "message"):
+                try:
+                    row = con.execute("select count(*), coalesce(max(time_created), 0) from " + table).fetchone()
+                    return (sessions, int(row[0] or 0), int(row[1] or 0))
+                except sqlite3.Error:
+                    continue
+            return (sessions, 0, 0)
+        finally:
+            con.close()
+    except (sqlite3.Error, OSError):
+        return (0, 0, 0)
+
+
 mirror_db_ok = src_db.exists() and session_count(src_db) > 0
-if mirror_db_ok and session_count(dst_db) == 0:
+root_stats = db_stats(dst_db)
+mirror_stats = db_stats(src_db)
+replace_root_db = mirror_db_ok and (
+    root_stats[0] == 0
+    or mirror_stats[0] > root_stats[0]
+    or (mirror_stats[0] == root_stats[0] and mirror_stats[1] > root_stats[1])
+    or (mirror_stats[0] == root_stats[0] and mirror_stats[1] == root_stats[1] and mirror_stats[2] > root_stats[2])
+)
+if replace_root_db:
     tmp_db = share_dst / ".opencode.db.seed"
     try:
         src = sqlite3.connect(str(src_db), timeout=10)

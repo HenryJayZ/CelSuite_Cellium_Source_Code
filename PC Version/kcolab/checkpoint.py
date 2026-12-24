@@ -895,11 +895,26 @@ def restore_scope(env, td, target, cfg, require_chats):
     if manifest is not None:
         if require_chats:
             remote_sessions = int(manifest.get("sessions") or 0)
-            local_sessions = session_count(target / ".kcolab/opencode-data/share/opencode.db")
+            local_db = target / ".kcolab/opencode-data/share/opencode.db"
+            local_sessions = session_count(local_db)
             if remote_sessions > 0 and local_sessions >= remote_sessions:
-                # The box already has every chat the backup knows about; do not
-                # pull the multi-GB archive chain just to overwrite newer files.
-                return "current", local_sessions
+                # Only skip when the local DB is at least as new/sizeable as the
+                # manifest copy. A stale Kaggle-persisted DB can have the same
+                # session count but older/smaller data.
+                info = (manifest.get("files") or {}).get(".kcolab/opencode-data/share/opencode.db") or {}
+                try:
+                    st = local_db.stat()
+                    local_m = int(st.st_mtime_ns)
+                    local_s = int(st.st_size)
+                except OSError:
+                    local_m, local_s = 0, 0
+                remote_m = int(info.get("m") or 0)
+                remote_s = int(info.get("s") or 0)
+                if local_m and remote_m and local_m >= remote_m and (remote_s <= 0 or local_s >= remote_s):
+                    return "current", local_sessions
+                if local_sessions > remote_sessions and (remote_m <= 0 or local_m >= remote_m):
+                    return "current", local_sessions
+                # Fall through: restore the newer checkpoint over the stale copy.
         steps = manifest.get("steps", [])
         names = [str(step.get("asset") or "") for step in steps]
         downloaded = download_assets(names, td, env)
@@ -958,6 +973,9 @@ def restore(args):
         if status == "failed":
             print("KCOLAB_BACKUP_EXTRACT_FAILED", flush=True)
             return 1
+        if status == "current":
+            print("KCOLAB_BACKUP_CURRENT %d" % (sessions or 0), flush=True)
+            return 0
         if status in ("new", "legacy") and sessions:
             print(
                 "KCOLAB_BACKUP_RESTORED_%s %d core" % (status.upper(), sessions),
@@ -1414,6 +1432,10 @@ def restore(
     if "KCOLAB_BACKUP_BUSY" in output:
         say("Checkpoint restore skipped: a box-side upload is busy.")
         return 0
+    current = re.search(r"KCOLAB_BACKUP_CURRENT\s+(\d+)", output)
+    if current:
+        say(f"Chats are already up to date with the newest GitHub checkpoint ({int(current.group(1))} chats).")
+        return 1
     match = re.search(r"KCOLAB_BACKUP_RESTORED_(?:NEW|LEGACY)\s+(\d+)", output)
     if not match:
         if "KCOLAB_BACKUP_EMPTY" in output:

@@ -616,22 +616,19 @@ def start(
         else:
             on_log("SSH is not answering yet; the tunnel may still be registering.")
 
-        if _box_has_state(cfg.ssh_alias):
-            on_log("The box already has persisted chats - no restore needed.")
-        else:
-            restored = False
+        restored = False
+        try:
+            checkpoint.restore(cfg.ssh_alias, on_log)
+            restored = _box_has_state(cfg.ssh_alias)
+        except Exception as error:  # noqa: BLE001 - the box is usable either way
+            detail = error.pretty() if isinstance(error, KcolabError) else str(error)
+            on_log(f"GitHub checkpoint restore skipped: {detail}")
+        if not restored and before:
             try:
-                checkpoint.restore(cfg.ssh_alias, on_log)
-                restored = _box_has_state(cfg.ssh_alias)
+                persistence.restore_previous(creds, slug, before, cfg.ssh_alias, on_log)
             except Exception as error:  # noqa: BLE001 - the box is usable either way
                 detail = error.pretty() if isinstance(error, KcolabError) else str(error)
-                on_log(f"GitHub checkpoint restore skipped: {detail}")
-            if not restored and before:
-                try:
-                    persistence.restore_previous(creds, slug, before, cfg.ssh_alias, on_log)
-                except Exception as error:  # noqa: BLE001 - the box is usable either way
-                    detail = error.pretty() if isinstance(error, KcolabError) else str(error)
-                    on_log(f"Previous session restore skipped: {detail}")
+                on_log(f"Previous session restore skipped: {detail}")
         try:
             persistence.seed_opencode(cfg.ssh_alias, on_log)
         except Exception as error:  # noqa: BLE001
@@ -980,31 +977,27 @@ def start_interactive(
                     detail = error.pretty() if isinstance(error, KcolabError) else str(error)
                     on_log(f"OpenCode chat restore skipped: {detail}")
     else:
-        # Kaggle's "Variables and Files" persistence keeps /kaggle/working
-        # across sessions. Only fall back to a version restore when the box
-        # came up empty (first interactive run after a batch session).
-        if _box_has_state(cfg.ssh_alias):
-            on_log("Kaggle persistence carried your chats over - no restore needed.")
-        else:
-            restored = False
+        # Always compare against the newest GitHub checkpoint: Kaggle's carried-
+        # over /kaggle/working can contain a stale old chat DB after a restart.
+        restored = False
+        try:
+            checkpoint.restore(cfg.ssh_alias, on_log)
+            restored = _box_has_state(cfg.ssh_alias)
+        except Exception as error:  # noqa: BLE001 - the box is usable either way
+            _raise_if_tailscale_gone(
+                lane.host, lane_tunnel, "during the checkpoint restore"
+            )
+            detail = error.pretty() if isinstance(error, KcolabError) else str(error)
+            on_log(f"GitHub checkpoint restore skipped: {detail}")
+        if not restored:
             try:
-                checkpoint.restore(cfg.ssh_alias, on_log)
-                restored = _box_has_state(cfg.ssh_alias)
-            except Exception as error:  # noqa: BLE001 - the box is usable either way
+                persistence.restore_previous(creds, slug, before, cfg.ssh_alias, on_log)
+            except Exception as error:  # noqa: BLE001
                 _raise_if_tailscale_gone(
-                    lane.host, lane_tunnel, "during the checkpoint restore"
+                    lane.host, lane_tunnel, "during the previous-session restore"
                 )
                 detail = error.pretty() if isinstance(error, KcolabError) else str(error)
-                on_log(f"GitHub checkpoint restore skipped: {detail}")
-            if not restored:
-                try:
-                    persistence.restore_previous(creds, slug, before, cfg.ssh_alias, on_log)
-                except Exception as error:  # noqa: BLE001
-                    _raise_if_tailscale_gone(
-                        lane.host, lane_tunnel, "during the previous-session restore"
-                    )
-                    detail = error.pretty() if isinstance(error, KcolabError) else str(error)
-                    on_log(f"Previous session restore skipped: {detail}")
+                on_log(f"Previous session restore skipped: {detail}")
         try:
             persistence.seed_opencode(cfg.ssh_alias, on_log)
         except Exception as error:  # noqa: BLE001
